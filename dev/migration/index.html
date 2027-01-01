@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-import-reads-a-walkers-limits-a-catalogs-kind-and-a-whole-delay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import reads a walker's limits, a catalog's kind and a whole delay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-time-to-collision-along-the-road-can-be-measured-between-the-boxes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3098,6 +3109,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-import-reads-a-walkers-limits-a-catalogs-kind-and-a-whole-delay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import reads a walker's limits, a catalog's kind and a whole delay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-time-to-collision-along-the-road-can-be-measured-between-the-boxes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3669,6 +3691,46 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-ssv2-import-reads-a-walkers-limits-a-catalogs-kind-and-a-whole-delay">An ssv2 import reads a walker's limits, a catalog's kind and a whole delay<a class="headerlink" href="#an-ssv2-import-reads-a-walkers-limits-a-catalogs-kind-and-a-whole-delay" title="Permanent link">&para;</a></h2>
+<p>Three kinds of ssv2 scenario import differently (#4528):</p>
+<ul>
+<li>A pedestrian's bounds are the limits ssv2 holds the walker to, its
+  controller's <code>maxDeceleration</code>, <code>maxAcceleration</code> and <code>maxSpeed</code>
+  properties (a catalog controller's with its entry's parameters and the
+  reference's assignments). <code>pedestrian_decel_max_mps2</code> used to be ssv2's
+  default, 10 m/s², whatever the controller said; it is now the hardest
+  <code>maxDeceleration</code> (10 m/s² for a walker that gives none, or gives <code>INF</code> or
+  a negative one). A <code>pedestrian_accel_max_mps2</code> is added where a controller
+  gives <code>maxAcceleration</code>, and <code>pedestrian_lateral_speed_max_mps</code> is held to
+  the largest <code>maxSpeed</code>. A scenario whose walkers' controllers give none of
+  these imports as before. A <code>ScenarioModifier</code> or distribution that varies
+  one of these properties now makes one document per case, as a variation
+  read where the document writes no expression does.</li>
+<li>An entity from a catalog entry that is not found used to be taken for a
+  pedestrian, prop or vehicle by words in the catalog's and the entry's
+  names, with a note. Where a catalog of that name was read, it now has the
+  kind of that catalog's other entries; otherwise it is still guessed by the
+  names, now with a warning.</li>
+<li>A delay on a <code>SimulationTimeCondition</code> whose threshold is a parameter or
+  an expression is added to it as written: it used to be rounded to six
+  significant digits (<code>delay: 0.1234567</code> on <code>$t0</code> was <code>${t0 + 0.123457}</code>,
+  now <code>${t0 + 0.1234567}</code>).</li>
+<li>An ego whose controller names Autoware or sets <code>isEgo</code> through a
+  parameter (inline, or a catalog entry's, with the reference's
+  assignments) is now driven by Autoware (<code>driven_by</code>): the parameter used
+  to be compared as written, so such an ego was not.</li>
+</ul>
+<p>What to do:</p>
+<ul>
+<li><strong>Re-import</strong> an ssv2 scenario whose walkers' controllers give those
+  properties, whose catalog entries were not found, or whose time
+  conditions are delayed by such a delay, to get the new bounds, kinds and
+  times; one imported before keeps the old ones.</li>
+<li><strong>Give the catalog</strong> (<code>--package</code>, <code>--catalog</code>) where an import warns
+  <code>taken for a ... by its catalog entry's name</code>, to have the kind read from
+  it. The warning, a note before, is printed with <code>-q</code>; <code>--strict</code> does not
+  count it.</li>
+</ul>
 <h2 id="a-time-to-collision-along-the-road-can-be-measured-between-the-boxes">A time to collision along the road can be measured between the boxes<a class="headerlink" href="#a-time-to-collision-along-the-road-can-be-measured-between-the-boxes" title="Permanent link">&para;</a></h2>
 <p><code>ttc</code> with <code>measure: lane</code> and <code>edge_to_edge: true</code>
 (<code>TimeToCollisionCondition(coordinate_system=LANE, edge_to_edge=True)</code>) used to
@@ -4587,7 +4649,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 15:44:29 UTC"><span class="timeago" datetime="2027-01-01T15:44:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 15:44:29 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:07:01 UTC"><span class="timeago" datetime="2027-01-01T16:07:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:07:01 UTC">2027-01-01</span>
   </span>
 
     

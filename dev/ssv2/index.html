@@ -2737,6 +2737,13 @@ do something differently, the conversion says so (see
 <li><code>$(find-pkg-share NAME)</code> and <code>$(ros2 pkg prefix --share NAME)</code>: give each
   package as <code>--package NAME=DIR</code> (its share directory). Others are looked up
   on <code>AMENT_PREFIX_PATH</code>. <code>--catalog FILE</code> adds a catalog file.</li>
+<li>An entity from a catalog entry that is not found is left at its kind: that of
+  its catalog's other entries, where a catalog of that name was read (from any
+  of the <code>CatalogLocations</code> or a <code>--catalog</code> file). Where none was, or the
+  catalog holds no entities or entities of more than one kind, a warning
+  says its kind is a
+  guess by the catalog's and the entry's names (<code>pedestrian</code> or <code>walker</code>: a
+  pedestrian; <code>misc</code> or <code>obstacle</code>: a prop; else a vehicle).</li>
 <li>Variations (<code>ScenarioModifiers</code>, a deterministic distribution) become the
   document's parameters and sweep where it can carry them. <code>--expand</code> writes
   one document per case into the directory <code>-o</code> names, in ssv2's order.</li>
@@ -2795,7 +2802,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 </tr>
 <tr>
 <td>conditions (time, reach, distance, relative distance, speed, relative speed, acceleration, standstill, collision, headway, TTC, storyboard element state, signals, parameters), with <code>delay</code> and <code>conditionEdge</code></td>
-<td>the framework's conditions; an edge as a change it has seen</td>
+<td>the framework's conditions; an edge as a change it has seen; a delayed <code>SimulationTimeCondition</code> greater than a time later by the delay (an expression threshold <code>${t0 * 2}</code> delayed 1 s is <code>${(t0 * 2) + 1}</code>), any other delayed condition <code>persistent</code> for the delay</td>
 </tr>
 <tr>
 <td>numeric parameters and <code>${...}</code> expressions</td>
@@ -2857,9 +2864,21 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 <li>ssv2's traffic signals show nothing until the scenario sets them. The
   document sets CARLA's signals green and freezes them before anything else.</li>
 <li>The preview's driver needs bounds on what other road users may do. The
-  document gives them as parameters: the hardest
+  document gives them as parameters: for vehicles, the hardest
   <code>Performance.maxDeceleration</code> for braking, and the editor starter's
-  published lateral bound.</li>
+  published lateral bound. For pedestrians, the limits ssv2 holds a walker
+  to, its controller's <code>maxDeceleration</code>, <code>maxAcceleration</code> and <code>maxSpeed</code>
+  properties (ssv2's defaults 10 m/s², 10 m/s² and 50 m/s where one gives
+  none; <code>INF</code> bounds nothing): the hardest <code>maxDeceleration</code> for braking
+  (<code>pedestrian_decel_max_mps2</code>), the hardest <code>maxAcceleration</code>
+  (<code>pedestrian_accel_max_mps2</code>, only where a controller gives one), and for
+  the lateral bound the fastest the scenario walks one (1.4 m/s where it
+  walks none faster), held to the largest <code>maxSpeed</code>
+  (<code>pedestrian_lateral_speed_max_mps</code>). A controller from a catalog is read
+  with its entry's parameters and the reference's assignments. A negative
+  limit is warned of and bounds nothing, as <code>INF</code> does: that walker counts
+  with ssv2's default. A controller an <code>AssignControllerAction</code> assigns, in
+  the <code>Init</code> or during the run, is not read.</li>
 <li>A scenario id the framework reserves (<code>lane_change</code>, <code>cut_in</code>, …) gets a
   <code>_ssv2</code> suffix.</li>
 <li>A <code>SpeedCondition</code> whose threshold is a speed the scenario commands (`speed<blockquote>
@@ -3137,7 +3156,7 @@ lane. From there it drives the lanes it drives in ssv2.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 15:44:29 UTC"><span class="timeago" datetime="2027-01-01T15:44:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 15:44:29 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:07:01 UTC"><span class="timeago" datetime="2027-01-01T16:07:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:07:01 UTC">2027-01-01</span>
   </span>
 
     
