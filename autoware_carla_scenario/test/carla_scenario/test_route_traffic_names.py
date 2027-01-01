@@ -344,7 +344,10 @@ class TestParsing:
         assert spec is not None
         options = {f.name: tuple(o.value for o in f.options or ()) for f in spec.fields}
         assert options["route_approach"] == PATH_APPROACHES
-        assert options["route_turn"] == TURNS
+        # A path through a junction may turn round (#3608); the ego's way
+        # (TURNS) may not.
+        assert options["route_turn"] == ("any", *PATH_TURNS)
+        assert "u_turn" not in TURNS
 
 
 class TestSearch:

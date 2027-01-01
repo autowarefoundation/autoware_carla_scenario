@@ -185,7 +185,18 @@ class BackendDriven(DrivenEntity):
     def turn_at_junction(
         self, world: "carla.World", direction: TurnDirection, **kwargs: Any
     ) -> None:
-        """Go *direction* at the next junction ahead."""
+        """Go *direction* at the next junction ahead.
+
+        Raises:
+            ValueError: For :attr:`TurnDirection.U_TURN`, which no backend
+                drives: the Turn at Junction action lays a U-turn's path
+                itself (:class:`~..actions.junction_u_turn.JunctionUTurnAction`).
+        """
+        if direction is TurnDirection.U_TURN:
+            raise ValueError(
+                "turn_at_junction: a U-turn is not a traffic backend's; "
+                "TurnAction(direction=U_TURN) lays its path itself"
+            )
         self._resolve_backend().turn_at_junction(self, world, direction, **kwargs)
 
     def follow_route(self, world: "carla.World", stops: List["Lanelet2Pose"]) -> None:

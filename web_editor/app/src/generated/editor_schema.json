@@ -930,7 +930,8 @@
               "right",
               "straight",
               "kerb",
-              "offside"
+              "offside",
+              "u_turn"
             ],
             "title": "Turn",
             "type": "string"
@@ -1572,7 +1573,7 @@
       },
       "MapRef": {
         "additionalProperties": false,
-        "description": "The map the scenario runs on.\n\nMirrors the framework's ``map`` Hydra config group.  ``group`` names an\nexisting built-in group (e.g. ``nishishinjuku``) so an exported package can\njust select it; the paths are carried too so the editor can load the\nLanelet2 map for spawn previews without composing Hydra.\n\n``source`` names a git repository instead of a path, and is the same string\nthe framework's ``map.source`` takes -- so a scenario authored against a\npublished HD map exports to a package that finds the same map on any\nmachine, rather than to one that names a file only this machine has.\n\n``directory`` names a map directory on this machine instead, read in place\n-- the framework's ``map.directory``.",
+        "description": "The map the scenario runs on.\n\nMirrors the framework's ``map`` Hydra config group.  ``group`` names an\nexisting built-in group (e.g. ``nishishinjuku``) so an exported package can\njust select it; the paths are carried too so the editor can load the\nLanelet2 map for spawn previews without composing Hydra.\n\n``source`` names a git repository instead of a path, and is the same string\nthe framework's ``map.source`` takes -- so a scenario authored against a\npublished HD map exports to a package that finds the same map on any\nmachine, rather than to one that names a file only this machine has.\n\n``directory`` names a map directory on this machine instead, read in place\n-- the framework's ``map.directory``.\n\nA map named by ``source`` or ``directory`` is run through a group of its\nown that the export ships (:func:`~.hydra_config.own_map_group`), so\n``group`` says nothing there and may be left empty (``\"\"``): a group\nleft on the default would read as the map being that group's.",
         "properties": {
           "group": {
             "default": "nishishinjuku",
@@ -4626,6 +4627,10 @@
             {
               "value": "offside",
               "label": "Across opposite traffic"
+            },
+            {
+              "value": "u_turn",
+              "label": "U-turn"
             }
           ],
           "unit": "",
@@ -8798,10 +8803,14 @@
             {
               "value": "straight",
               "label": "Straight"
+            },
+            {
+              "value": "u_turn",
+              "label": "U-turn (not the ego)"
             }
           ],
           "unit": "",
-          "help": "",
+          "help": "U-turn: turn round in the junction -- through a path of the map's there that turns round (165 degrees or more, whichever road it leads onto), else along a turn laid from the end of the approach lane to the lane beside it running the other way.  Another vehicle only, not the ego.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -8823,6 +8832,51 @@
           "minimum": null,
           "exclusive_minimum": 0.0,
           "maximum": null
+        },
+        {
+          "name": "speed_ms",
+          "label": "U-turn speed",
+          "kind": "number",
+          "default": 3.0,
+          "options": [],
+          "unit": "m/s",
+          "help": "A U-turn only (ignored by a left, right or straight turn): how fast it goes, from when the card fires, along its lane to the junction, round and on after -- so trigger it near the junction.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "radius_m",
+          "label": "U-turn radius",
+          "kind": "number",
+          "default": null,
+          "options": [],
+          "unit": "m",
+          "help": "A U-turn where the map has no U-turn lanelet (ignored otherwise): the tightest radius the vehicle turns at, 1 m at least and at most half the distance across between the two lanes' centrelines.  Turning round takes twice it across, so a junction with less room is refused (no three-point turn).  Leave empty for the largest that fits.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 1.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "distance_after_m",
+          "label": "Distance after U-turn",
+          "kind": "number",
+          "default": 10.0,
+          "options": [],
+          "unit": "m",
+          "help": "A U-turn only (ignored by a left, right or straight turn): how far it goes on along the lane it turned round onto before it stops.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
         }
       ],
       "scope": "actor",
@@ -8834,7 +8888,7 @@
       "actor_optional": false,
       "default_phase": "pre_tick",
       "vertex_conditions": false,
-      "description": "Route the actor through the next junction in a direction.",
+      "description": "Route the actor through the next junction in a direction, or turn it round there (U-turn: another vehicle only, placed along the path at a speed, its indicator on, and stopped after it).",
       "actor_required": true
     },
     {
@@ -10707,7 +10761,7 @@
           "default": "start",
           "options": [],
           "unit": "",
-          "help": "start, end, segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, junction:K:centre or cross:K:<approach>[:<turn>[:<path>]] -- where that path through junction K crosses the route (K from 0; a path only after left, right or straight).",
+          "help": "start, end, segment:K:start, segment:K:end, junction:K:entry, junction:K:exit, junction:K:centre or cross:K:<approach>[:<turn>[:<path>]] -- where that path through junction K crosses the route (K from 0; a path only after a turn: left, right, straight, kerb, offside or u_turn).",
           "required": false,
           "place": "watched",
           "item_fields": [],

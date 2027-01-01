@@ -742,6 +742,13 @@ _TURN_DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("straight", "Straight"),
 )
 
+#: The Turn at Junction card also turns round in it (``TurnDirection.U_TURN``,
+#: #3608) -- another vehicle, not the ego.
+_JUNCTION_TURNS: tuple[SelectOption, ...] = (
+    *_TURN_DIRECTIONS,
+    SelectOption("u_turn", "U-turn (not the ego)"),
+)
+
 
 def _coordinate_system_field(route: bool = False) -> FieldSpec:
     """Return the frame select the three distance conditions share.
@@ -1699,6 +1706,11 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_turn_action",
         target="..actions:TurnAction",
+        argmap=(
+            ("speed_ms", "speed"),
+            ("radius_m", "radius"),
+            ("distance_after_m", "distance_after"),
+        ),
         visual_kind="instant",
         fields=(
             FieldSpec(
@@ -1706,7 +1718,15 @@ register_action_spec(
                 label="Direction",
                 kind="select",
                 default="left",
-                options=_TURN_DIRECTIONS,
+                options=_JUNCTION_TURNS,
+                help=(
+                    "U-turn: turn round in the junction -- through a path "
+                    "of the map's there that turns round (165 degrees or "
+                    "more, whichever road it leads onto), else along a turn "
+                    "laid from the end of the approach lane to the lane "
+                    "beside it running the other way.  Another vehicle only, "
+                    "not the ego."
+                ),
             ),
             FieldSpec(
                 name="search_distance",
@@ -1718,8 +1738,63 @@ register_action_spec(
                 required=False,
                 help="How far ahead to look for the next junction.",
             ),
+            FieldSpec(
+                name="speed_ms",
+                label="U-turn speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                # actions.turn.DEFAULT_U_TURN_SPEED_MS: the registry imports
+                # no action.
+                default=3.0,
+                unit="m/s",
+                required=False,
+                help=(
+                    "A U-turn only (ignored by a left, right or straight "
+                    "turn): how fast it goes, from when the card fires, along "
+                    "its lane to the junction, round and on after -- so "
+                    "trigger it near the junction."
+                ),
+            ),
+            FieldSpec(
+                name="radius_m",
+                label="U-turn radius",
+                kind="number",
+                # actions.u_turn.MIN_RADIUS_M.
+                minimum=1.0,
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "A U-turn where the map has no U-turn lanelet (ignored "
+                    "otherwise): the tightest radius the vehicle turns at, "
+                    "1 m at least and at most half the distance across "
+                    "between the two lanes' centrelines.  Turning round takes "
+                    "twice it across, so a junction with less room is refused "
+                    "(no three-point turn).  Leave empty for the largest that "
+                    "fits."
+                ),
+            ),
+            FieldSpec(
+                name="distance_after_m",
+                label="Distance after U-turn",
+                kind="number",
+                minimum=0.0,
+                # actions.turn.DEFAULT_U_TURN_DISTANCE_AFTER_M.
+                default=10.0,
+                required=False,
+                unit="m",
+                help=(
+                    "A U-turn only (ignored by a left, right or straight "
+                    "turn): how far it goes on along the lane it turned "
+                    "round onto before it stops."
+                ),
+            ),
         ),
-        description="Route the actor through the next junction in a direction.",
+        description=(
+            "Route the actor through the next junction in a direction, or "
+            "turn it round there (U-turn: another vehicle only, placed along "
+            "the path at a speed, its indicator on, and stopped after it)."
+        ),
     )
 )
 
@@ -4824,6 +4899,7 @@ register_action_spec(
                     SelectOption("straight", "Straight"),
                     SelectOption("kerb", "Towards the kerb"),
                     SelectOption("offside", "Across opposite traffic"),
+                    SelectOption("u_turn", "U-turn"),
                 ),
                 help="Which way the path turns.",
             ),
@@ -6186,7 +6262,8 @@ register_condition_spec(
                     "junction:K:entry, junction:K:exit, junction:K:centre or "
                     "cross:K:<approach>[:<turn>[:<path>]] -- where that path "
                     "through junction K crosses the route (K from 0; a path "
-                    "only after left, right or straight)."
+                    "only after a turn: left, right, straight, kerb, offside "
+                    "or u_turn)."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

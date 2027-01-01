@@ -2531,6 +2531,9 @@ def build_turn_action(
         once=compiled.node.once,
         overrides=compiled.node.overrides,
         search_distance=params["search_distance"],
+        speed=params["speed_ms"],
+        radius=params["radius_m"],
+        distance_after=params["distance_after_m"],
     )
 
 

@@ -22,6 +22,42 @@ the lane measures only a target in the subject's lane, not one beside it.
   combination was never accepted. Re-import an ssv2 scenario to gain the
   condition it lost.
 
+## A path through a junction that turns round is a `u_turn`
+
+A junction path's `turn` and a crossing pose's, a `cross:` anchor's and a
+Set Traffic Signal card's `route_turn` take `u_turn`, and the Turn at
+Junction card's `direction` too (#3608): another vehicle turns round in the
+junction, through a U-turn lanelet the map has, else along a turn laid from
+the end of its approach lane
+([Turning round in a junction](trajectory.md#turning-round-in-a-junction-turn-at-junction-u_turn)).
+
+- **A path that turns round is no longer `left` or `right`.** A path
+  through a junction whose heading turns by at least 165 degrees
+  (`U_TURN_MIN_DEG`), from the end of the lane leading into it to the start
+  of the lane it leads onto, is classed `u_turn`, whatever its
+  `turn_direction` tag says and whichever road it leads onto (a U-turn
+  lanelet across any median, a hairpin onto a frontage road, a side road
+  forking back that sharply): `paths: [{turn: left}]`, a crossing pose's
+  `turn: left` and `route_turn: left` no longer pick it (name `u_turn`),
+  and the ego's way through a junction is never one, with any `turn`. A
+  path turning less is unchanged. On the fixture map one path turns round:
+  the car-park loop from lanelet 3002092 through 3002001 and 3002006 onto
+  3002020 (176 degrees). It is a `u_turn` now, not `right`: the one ego route
+  through it no longer matches `turn: right` or `turn: any`, and crossing
+  paths entering there are `u_turn` rather than `right`.
+- **The ego does not turn round**: `turn: u_turn` on a junction segment, and
+  a Turn at Junction card with `direction: u_turn` on the ego, are refused
+  with a message saying so.
+- **The Turn at Junction card has three more fields**, `speed_ms` (default
+  3), `radius_m` (default empty) and `distance_after_m` (default 10), which
+  only a U-turn reads (a left, right or straight card ignores them, and
+  does not check their bounds); `TurnAction` takes `speed`, `radius` and
+  `distance_after`. A card written before is unchanged.
+- **`TurnDirection` has a `U_TURN` member**, which no traffic backend's
+  `turn_at_junction` takes (a `ValueError` saying so, from
+  `traffic.base.refuse_u_turn`): code that maps every member
+  to something of its own has one more to map.
+
 ## An ssv2 import waits on what a storyboard's flags and checks wait on now
 
 The ssv2 importer translates the storyboard in passes, each reading what
