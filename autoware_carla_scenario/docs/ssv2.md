@@ -106,7 +106,10 @@ Where the frameworks differ, the document does what ssv2 does:
   ssv2 keeps it. A lane change ends at its `targetLaneOffset`
   (`target_lane_offset_m`; 0, the new lane's centre, for one that kept an
   offset and gives none), and a `TeleportAction` during the run at the place's
-  offset (`lane_offset_m`). An ego no Autoware drives keeps one only along a
+  offset (`lane_offset_m`; 0 for one that kept an offset). A road user keeps
+  an offset from its spawn, and from any action that gives it one: a lane
+  change's `targetLaneOffset` or a teleport off the centre, which the
+  TrafficManager keeps until it is given another. An ego no Autoware drives keeps one only along a
   route; an ego Autoware drives and pedestrians are given none.
 * A `ReachPositionCondition` at a `LanePosition` off the centreline (`offset`)
   is a `distance` to that point (its `t`), the straight-line distance ssv2
