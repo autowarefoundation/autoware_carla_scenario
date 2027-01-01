@@ -1104,7 +1104,7 @@ pub fn standing_aside(
 }
 
 /// `(A,)` whether a disc is a road user forecast to come into the ego's way
-/// ahead ([`crate::rollout::RolloutInputs::actor_crossing`]): ahead of the
+/// ahead (what [`crossing_lead`] keeps the ego behind): ahead of the
 /// ego's front, outside the ego's width round the route now, coming nearer
 /// the route on its forecast's next row, and inside that width on a later
 /// row. What is in the way already is
@@ -1152,6 +1152,53 @@ pub fn crossing_ahead(
                     .any(|row| row[k] != padding && inside(row[k]))
         })
         .collect()
+}
+
+/// The nearest road user coming across ahead ([`crossing_ahead`]), per row
+/// of the forecast, as [`crate::rollout::RolloutInputs`] carries it:
+/// where its near edge is along the route (`+inf` on a row with none), its
+/// speed along the route as its forecast moves it, and the hardest it may
+/// brake (`decel_max_mps2` of its slice, `+inf` with none given). All
+/// empty with none on any row.
+pub fn crossing_lead(
+    centres: &[Vec<P2>],
+    radii: &[f64],
+    slices: &[ActorSlice],
+    crossing: &[bool],
+    table: &RouteTable,
+    step_s: f64,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    if !crossing.iter().any(|c| *c) {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let n = centres.len();
+    let station = |t: usize, k: usize| table.project(centres[t][k]).0;
+    let mut at = vec![f64::INFINITY; n];
+    let mut speed = vec![0.0; n];
+    let mut brake = vec![f64::INFINITY; n];
+    for t in 0..n {
+        for (k, _) in crossing.iter().enumerate().filter(|(_, c)| **c) {
+            let near = station(t, k) - radii[k];
+            if near < at[t] {
+                at[t] = near;
+                let (from, to) = if t + 1 < n {
+                    (t, t + 1)
+                } else {
+                    (t.saturating_sub(1), t)
+                };
+                speed[t] = if to > from {
+                    (station(to, k) - station(from, k)) / step_s
+                } else {
+                    0.0
+                };
+                brake[t] = slices
+                    .get(k)
+                    .and_then(|s| s.decel_max_mps2)
+                    .unwrap_or(f64::INFINITY);
+            }
+        }
+    }
+    (at, speed, brake)
 }
 
 /// `(A,)` whether a disc is a road user coming up from behind

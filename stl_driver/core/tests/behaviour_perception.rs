@@ -8,8 +8,9 @@ use common::scenario::{curved_route, straight_route, Scenario};
 use stl_driver_core::frenet::RouteTable;
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::perception::{
-    coming_from_behind, crossing_ahead, footprint_discs, forecast_actors, pad_actor_discs,
-    read_traffic_light, Actor, ActorForecast, LightObservation, LightState, SAME_STOP_LINE_M,
+    coming_from_behind, crossing_ahead, crossing_lead, footprint_discs, forecast_actors,
+    pad_actor_discs, read_traffic_light, Actor, ActorForecast, ActorSlice, LightObservation,
+    LightState, SAME_STOP_LINE_M,
 };
 use stl_driver_core::rollout::N_PARAMS;
 use stl_driver_core::signals::col;
@@ -746,5 +747,61 @@ fn a_road_user_coming_across_into_the_way_ahead_is_crossing() {
     assert_eq!(
         crossing_ahead(&centres, &radii, &table(), 0.0, &config.limits),
         expected
+    );
+}
+
+#[test]
+fn the_nearest_road_user_crossing_ahead_is_kept_behind_as_a_lead() {
+    let config = config();
+    let dt = config.horizon.step_s;
+    let n = config.horizon.n_steps;
+    let centres: Vec<Vec<[f64; 2]>> = (0..n)
+        .map(|t| {
+            let t = t as f64 * dt;
+            vec![
+                [30.0 + 2.0 * t, 3.5 - 1.2 * t],
+                [20.0, 3.5 - 1.2 * t],
+                [10.0, 0.0],
+            ]
+        })
+        .collect();
+    let radii = vec![0.5, 0.5, 0.5];
+    let slices = vec![
+        ActorSlice {
+            decel_max_mps2: Some(6.0),
+            ..Default::default()
+        },
+        ActorSlice {
+            decel_max_mps2: None,
+            ..Default::default()
+        },
+        ActorSlice::default(),
+    ];
+    let (at, speed, brake) = crossing_lead(
+        &centres,
+        &radii,
+        &slices,
+        &[true, false, false],
+        &table(),
+        dt,
+    );
+    assert_eq!(at.len(), n);
+    assert!((at[0] - 29.5).abs() < 0.05, "{}", at[0]);
+    assert!((speed[0] - 2.0).abs() < 0.05, "{}", speed[0]);
+    assert_eq!(brake[0], 6.0);
+    let (at, _, brake) = crossing_lead(
+        &centres,
+        &radii,
+        &slices,
+        &[true, true, false],
+        &table(),
+        dt,
+    );
+    assert!((at[0] - 19.5).abs() < 0.05);
+    assert!(brake[0].is_infinite());
+    assert!(
+        crossing_lead(&centres, &radii, &slices, &[false; 3], &table(), dt)
+            .0
+            .is_empty()
     );
 }

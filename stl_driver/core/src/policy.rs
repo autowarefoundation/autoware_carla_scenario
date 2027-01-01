@@ -29,8 +29,9 @@ use crate::passing::{
     PassingHistory, SetOut, ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
-    actors_in_rig, coming_from_behind, crossing_ahead, forecast_actors, goes_on_green_arrow,
-    pad_actors, read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, crossing_ahead, crossing_lead, forecast_actors,
+    goes_on_green_arrow, pad_actors, read_traffic_light, standing_aside, Actor, LightObservation,
+    TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
@@ -1593,6 +1594,14 @@ impl StlDriver {
         let following =
             coming_from_behind(&centres, &radii, table, *station0, input.speed_mps, config);
         let crossing = crossing_ahead(&centres, &radii, table, *station0, &config.limits);
+        let (crossing_station_m, crossing_speed_mps, crossing_brake_mps2) = crossing_lead(
+            &centres,
+            &radii,
+            &slices,
+            &crossing,
+            table,
+            config.horizon.step_s,
+        );
         let roles = excused
             .iter()
             .zip(following)
@@ -1705,7 +1714,9 @@ impl StlDriver {
                 Some(_) => config.paced_progress_target_m(target_speed, speed_mps),
             },
             actor_role: roles,
-            actor_crossing: crossing,
+            crossing_station_m,
+            crossing_speed_mps,
+            crossing_brake_mps2,
             route_end_station_m: Some(self.stop_before_m(table, *station0, speed_mps)),
             speed_zones: turn_zone(config, turn)
                 .into_iter()

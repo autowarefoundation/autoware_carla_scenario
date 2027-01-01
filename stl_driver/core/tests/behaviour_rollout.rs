@@ -1234,42 +1234,33 @@ fn a_follower_counts_once_it_is_clear_ahead() {
 }
 
 #[test]
-fn a_road_user_crossing_ahead_is_kept_a_stopping_distance_off() {
-    // A disc 25 m ahead, 3 m to the side, held there as a cyclist about to
-    // come across: clear of the ego at 6 m/s by the clearance alone, but
-    // not by the distance the ego needs to stop within its braking bound.
+fn a_road_user_crossing_ahead_is_kept_the_rss_distance_as_a_lead() {
+    // A cyclist coming across 25 m ahead, at 6 m/s: as a lead that may stop
+    // at once, the RSS safe distance is more than the 25 m there is, and
+    // `safe_headway` says so -- as a soft rule, not `collision_free`.
     let config = config();
-    let scenario = Scenario {
-        actors: vec![(25.0, 3.0, 0.6)],
-        ..Scenario::default()
-    };
-    let mut inputs = scenario.inputs(&config);
-    let alone = least_clearance(&HOLD, &inputs);
-    assert!(alone > 0.0);
-    inputs.actor_crossing = vec![true];
-    let crossing = least_clearance(&HOLD, &inputs);
     let limits = &config.limits;
-    let rho = limits.rss_response();
-    let v = scenario.speed0_mps;
-    let a = limits.rss_response_accel_mps2;
-    let rss = v * rho + 0.5 * a * rho * rho + (v + rho * a).powi(2) / (2.0 * limits.max_decel_mps2);
-    assert!(crossing < alone - 0.5 * rss, "{alone} {crossing} {rss}");
-    // One going on ahead as fast as the ego, able to brake no harder than
-    // the ego: its own way braking is credited, and little is kept on top.
-    let mut moving = inputs.clone();
+    let n = config.horizon.n_steps;
+    let scenario = Scenario::default();
+    let mut inputs = scenario.inputs(&config);
+    let free = min(&rollout(&HOLD, &inputs, &config).column(col::HEADWAY_SLACK));
+    assert!(free > 0.0);
+    inputs.crossing_station_m = vec![25.0; n];
+    inputs.crossing_speed_mps = vec![0.0; n];
+    inputs.crossing_brake_mps2 = vec![f64::INFINITY; n];
+    let signal = rollout(&HOLD, &inputs, &config);
+    assert!(min(&signal.column(col::HEADWAY_SLACK)) < 0.0);
+    assert!(min(&signal.column(col::CLEARANCE)) > 0.0);
+    // Far enough ahead, or credited with its own way going on along the
+    // route and braking within a bound, it leaves room.
+    let mut going_on = inputs.clone();
     let dt = config.horizon.step_s;
-    for (t, row) in moving.actor_centres.iter_mut().enumerate() {
-        row[0][0] = 25.0 + v * (t + 1) as f64 * dt;
-    }
-    moving.actor_slices = vec![stl_driver_core::perception::ActorSlice {
-        decel_max_mps2: Some(limits.max_decel_mps2),
-        ..Default::default()
-    }];
-    let mut unflagged = moving.clone();
-    unflagged.actor_crossing = Vec::new();
-    let credited = least_clearance(&HOLD, &moving);
-    let base = least_clearance(&HOLD, &unflagged);
-    assert!(base - credited < 0.5 * rss, "{base} {credited} {rss}");
+    going_on.crossing_station_m = (0..n)
+        .map(|t| 25.0 + scenario.speed0_mps * t as f64 * dt)
+        .collect();
+    going_on.crossing_speed_mps = vec![scenario.speed0_mps; n];
+    going_on.crossing_brake_mps2 = vec![limits.max_decel_mps2; n];
+    assert!(min(&rollout(&HOLD, &going_on, &config).column(col::HEADWAY_SLACK)) > 0.0);
 }
 
 #[test]

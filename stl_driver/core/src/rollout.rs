@@ -137,12 +137,20 @@ pub struct RolloutInputs {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub actor_role: Vec<ActorRole>,
-    /// `(A,)` whether each disc is a road user forecast to come into the
-    /// ego's way ahead ([`crate::perception::crossing_ahead`]): while it
-    /// is ahead, `collision_free` keeps the ego's stopping distance to it on
-    /// top of the clearance. Missing entries (and an empty list) are not.
+    /// `(T,)` the nearest road user forecast to come across into the ego's
+    /// way ahead ([`crate::perception::crossing_lead`]), per row: where it
+    /// is along the route (its near edge), m, `+inf` with none; empty for
+    /// none at all. `safe_headway` keeps the RSS safe distance to it as to
+    /// a lead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "jsonf::vec")]
+    pub crossing_station_m: Vec<f64>,
+    /// `(T,)` its speed along the route, m/s, as its forecast moves it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub actor_crossing: Vec<bool>,
+    pub crossing_speed_mps: Vec<f64>,
+    /// `(T,)` the hardest it may brake, m/s² (its kind's `decel_max_mps2`),
+    /// `+inf` where none is given: it may stop at once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "jsonf::vec")]
+    pub crossing_brake_mps2: Vec<f64>,
     /// Station of the end of a route that ends; `+inf` when it goes on, and
     /// `None` reads as `+inf`.
     #[serde(default, with = "jsonf::opt")]
@@ -1649,12 +1657,17 @@ pub fn turnable_rollout<R: Real>(
         let lateral = EgoLateral {
             normal: [-tangent[1].v(), tangent[0].v()],
             velocity_mps: speed.v() * state.offset_s[t].v(),
-            speed_mps: speed.v(),
             step_s: config.horizon.step_s,
         };
         let (clearance, obstruction) =
             clearance(position, heading, t, inputs, roles, &lateral, config);
         let headway = headway_slack(station, speed, t, inputs, limits);
+        // A road user coming across ahead is kept the same distance as a
+        // lead ([`crossing_slack`]).
+        let headway = match crossing_slack(station, speed, t, inputs, limits) {
+            Some(crossing) if crossing.v() < headway.v() => crossing,
+            _ => headway,
+        };
         let lead_room = headway_slack(
             station,
             R::cst(inputs.lead_speed_mps[t].max(0.0)),
@@ -2053,9 +2066,7 @@ fn clearance<R: Real>(
     let ego = EgoBox::at(position.map(|x| x.v()), heading.map(|x| x.v()), limits);
     let ego_radius = ego.half[0].hypot(ego.half[1]);
     let margin = |a: usize, shape: &ActorShape| {
-        limits.clearance_m()
-            + rss_lateral_extra_m(&ego, shape, t, a, inputs, lateral, limits)
-            + crossing_extra_m(&ego, shape, t, a, inputs, lateral, limits)
+        limits.clearance_m() + rss_lateral_extra_m(&ego, shape, t, a, inputs, lateral, limits)
     };
     // (value, actor disc, feature, whether the cap stands in for a disc
     // left out, the disc's margin where it was worked out)
@@ -2124,8 +2135,6 @@ fn clearance<R: Real>(
 struct EgoLateral {
     normal: P2,
     velocity_mps: f64,
-    /// The ego's speed on the row, m/s.
-    speed_mps: f64,
     /// The spacing of the rows, s.
     step_s: f64,
 }
@@ -2192,74 +2201,6 @@ fn rss_lateral_extra_m(
         lateral_travel_m(ego_toward, ego_bound, ego_bound, rho),
         bounds.travel_m(-side * actor_mps, rho, beyond),
     )
-}
-
-/// How much further than the clearance `collision_free` keeps disc `a` of
-/// row `t` from the ego for a road user forecast to come into its way ahead
-/// (`RolloutInputs::actor_crossing`), m, while the disc is ahead of the
-/// ego's front; 0 otherwise. It is the RSS safe longitudinal distance
-/// (Shalev-Shwartz, Shammah & Shashua 2017, Definition 1), as
-/// `safe_headway` reckons it from a lead: the ego's way through the response
-/// time at `rss_response_accel_mps2` and then braking at `max_decel_mps2`,
-/// less the way the road user goes on along the ego's heading braking at its
-/// kind's `decel_max_mps2` (with none given, it may stop at once), its speed
-/// along the heading as its prediction moves it between rows.
-///
-/// Its nominal prediction crosses the ego's way, and what it may do within
-/// the scenario's ranges can bring it there sooner: planned against that
-/// prediction alone, the ego sped up to get past ahead of a slow crosser
-/// speeding up, and braked far past its bound once the crosser was in its
-/// way (Odaiba, NXF-DART-1: a cyclist setting off across 34 m ahead). Kept
-/// a stopping distance from it, the ego can always give way within its
-/// braking bound.
-fn crossing_extra_m(
-    ego: &EgoBox<f64>,
-    shape: &ActorShape,
-    t: usize,
-    a: usize,
-    inputs: &RolloutInputs,
-    lateral: &EgoLateral,
-    limits: &Limits,
-) -> f64 {
-    if !inputs.actor_crossing.get(a).copied().unwrap_or(false) {
-        return 0.0;
-    }
-    let (centre, reach) = match *shape {
-        ActorShape::Box {
-            centre,
-            heading,
-            half,
-        } => (centre, half_extent(ego.heading, heading, half)),
-        ActorShape::Circle { centre, radius } => (centre, radius),
-    };
-    let along = ego.heading;
-    let ahead = (centre[0] - ego.centre[0]) * along[0] + (centre[1] - ego.centre[1]) * along[1];
-    if ahead - reach <= ego.half[0] {
-        return 0.0;
-    }
-    let rows = &inputs.actor_centres;
-    let (from, to) = if t == 0 { (0, 1) } else { (t - 1, t) };
-    let away_mps = match (rows.get(from), rows.get(to)) {
-        (Some(p), Some(q)) if rows.len() > 1 => {
-            let v = [
-                (q[a][0] - p[a][0]) / lateral.step_s,
-                (q[a][1] - p[a][1]) / lateral.step_s,
-            ];
-            (v[0] * along[0] + v[1] * along[1]).max(0.0)
-        }
-        _ => 0.0,
-    };
-    let brake = inputs
-        .actor_slices
-        .get(a)
-        .and_then(|s| s.decel_max_mps2)
-        .unwrap_or(f64::INFINITY);
-    let speed = lateral.speed_mps.max(0.0);
-    let rho = limits.rss_response();
-    let accel = limits.rss_response_accel_mps2;
-    let reaction = speed * rho + 0.5 * accel * rho * rho;
-    let ours = (speed + rho * accel).powi(2) / (2.0 * limits.max_decel_mps2);
-    (reaction + ours - away_mps * away_mps / (2.0 * brake)).max(0.0)
 }
 
 /// The ego's box on a row: its centre, unit heading, and half its length
@@ -2525,16 +2466,70 @@ fn headway_slack<R: Real>(
     inputs: &RolloutInputs,
     limits: &Limits,
 ) -> R {
+    let lead_brake = inputs.lead_brake_mps2.unwrap_or(f64::INFINITY);
+    rss_slack(
+        station,
+        speed,
+        inputs.lead_station_m[t],
+        inputs.lead_speed_mps[t],
+        lead_brake,
+        limits,
+    )
+}
+
+/// [`headway_slack`] to the road user coming across ahead on row `t`
+/// (`RolloutInputs::crossing_station_m`): the RSS safe longitudinal
+/// distance (Shalev-Shwartz, Shammah & Shashua 2017, Definition 1) kept to
+/// it as to a lead, less its own way along the route braking at its kind's
+/// bound. `None` with no such road user on the row.
+///
+/// Planned against its nominal prediction alone, the ego sped up to get
+/// past ahead of a slow cyclist setting off across the road 34 m ahead,
+/// and braked far past its bound once the cyclist, speeding up, was in its
+/// way (Odaiba, NXF-DART-1). Kept this distance, it can give way within
+/// its bound. As `safe_headway` is, it is no hard rule: a road user met
+/// closer than it -- a vehicle cutting in -- is given way to as the plan
+/// can, not by the emergency plan.
+fn crossing_slack<R: Real>(
+    station: R,
+    speed: R,
+    t: usize,
+    inputs: &RolloutInputs,
+    limits: &Limits,
+) -> Option<R> {
+    let at = *inputs.crossing_station_m.get(t)?;
+    if !at.is_finite() {
+        return None;
+    }
+    let speed_along = inputs.crossing_speed_mps.get(t).copied().unwrap_or(0.0);
+    let brake = inputs
+        .crossing_brake_mps2
+        .get(t)
+        .copied()
+        .unwrap_or(f64::INFINITY);
+    Some(rss_slack(station, speed, at, speed_along, brake, limits))
+}
+
+/// How much more room than the RSS safe longitudinal distance the ego at
+/// `station`, going `speed`, has behind something at `lead` going
+/// `lead_speed` and able to brake at `lead_brake`, m, saturated at the cap;
+/// exactly the cap with nothing there (`lead` not finite).
+fn rss_slack<R: Real>(
+    station: R,
+    speed: R,
+    lead: f64,
+    lead_speed: f64,
+    lead_brake: f64,
+    limits: &Limits,
+) -> R {
     let cap = limits.saturation_m;
-    let lead = inputs.lead_station_m[t];
     if !lead.is_finite() {
         return R::cst(cap);
     }
-    let lead_speed = inputs.lead_speed_mps[t].max(0.0);
+    let lead_speed = lead_speed.max(0.0);
     let rho = limits.rss_response();
     let accel = limits.rss_response_accel_mps2;
     let brake = limits.max_decel_mps2;
-    let lead_brake = inputs.lead_brake_mps2.unwrap_or(f64::INFINITY);
     let reaction = speed * rho + 0.5 * accel * rho * rho;
     let ours = (speed + rho * accel).square() / (2.0 * brake);
     let required = (reaction + ours - lead_speed * lead_speed / (2.0 * lead_brake))

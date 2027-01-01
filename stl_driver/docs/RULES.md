@@ -721,16 +721,19 @@ kinds given).
 **RSS ahead, across the way.**  A road user ahead of the ego's front,
 outside the ego's width round the route, coming nearer the route on its
 forecast's next row and inside that width on a later row -- one forecast to
-come across into the ego's way (`perception::crossing_ahead`) -- is kept,
-while it is ahead, the RSS safe longitudinal distance (Definition 1) on top
-of the clearance, as `safe_headway` keeps it from a lead: the ego's way
-through the response time at `rss_response_accel_mps2` and braking at
-`max_decel_mps2`, less the way the road user goes on along the ego's
-heading braking at its kind's `decel_max_mps2` (with none given, it may stop
-at once).  Planned against its nominal prediction alone, the ego sped up to
-get past ahead of a slow cyclist setting off across 34 m ahead, and braked
-far past its bound once the cyclist, speeding up, was in its way
-(NXF-DART-1); kept that distance, it can always give way within its bound.
+come across into the ego's way (`perception::crossing_ahead`) -- is kept
+the RSS safe longitudinal distance (Definition 1) by `safe_headway`, as a
+lead is: the nearest such road user on each row (`perception::crossing_lead`)
+is a lead at its near edge along the route, going on along it as its
+forecast moves it and able to brake at its kind's `decel_max_mps2` (with
+none given, it may stop at once).  Planned against its nominal prediction
+alone, the ego sped up to get past ahead of a slow cyclist setting off
+across 34 m ahead, and braked far past its bound once the cyclist, speeding
+up, was in its way (NXF-DART-1); kept that distance, it can give way within
+its bound.  It is `safe_headway`'s, not `collision_free`'s: a road user met
+closer than that distance -- a vehicle cutting in close ahead -- is given
+way to as the plan can, not by the emergency plan (kept by
+`collision_free`, the ego braked at 6.5 m/s² from the start of a cut-in).
 What stands at the side, or goes on along it, is not crossing: its
 prediction does not come into the way.
 
