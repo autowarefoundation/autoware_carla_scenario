@@ -186,8 +186,8 @@ driver:
   policy_timestep_s: 0.1     # a positive multiple of the 0.05 s tick; others are refused
   image_quality: 90          # JPEG quality, a whole number in 1-100
   warmup_s: 0.0              # run-up onto the spawn pose; see "Warming up a policy"
-  route_horizon_m: 80.0
-  route_resolution_m: 2.0
+  route_horizon_m: 80.0      # the route runs out to and including it
+  route_resolution_m: 2.0    # its spacing: 80/2 is 41 points, the last at 80 m
   rear_axle_offset_m: null   # null: from the wheels, else the box
   send_ground_truth: false
   send_renderer_data: true       # CARLA ground truth: lights, traffic, speed limit
@@ -1382,7 +1382,9 @@ local frame and is converted to the rig frame before the controller tracks it.
 The route starts **level with the rig**: its first waypoint is the rear axle's
 projection onto the ego's lane, at rig `x` of about zero, not the actor origin's,
 which is `rear_axle_offset_m` further ahead. From there the waypoints follow the lane
-`route_resolution_m` apart, for `route_horizon_m`; where a lane splits between the
+`route_resolution_m` apart, out to and including `route_horizon_m` (80 m at 2 m is 41
+points, the last at 80 m), however the road ahead is made -- along the ego's lane,
+along a route line, or walked on past its end; where a lane splits between the
 rig and the actor origin, the route keeps to the lane the actor is on. At the very
 start of the road network, where no lane leads in, it starts at the actor origin's
 waypoint instead, so a policy should project the rig onto the route rather than assume
