@@ -6,6 +6,7 @@ from typing import Optional, get_args
 
 import pytest
 
+from autoware_carla_scenario.authoring.registry import FieldSpec
 from autoware_carla_scenario.route.model import (
     KERB_SIDE,
     OPPOSITE_SIDE,
@@ -198,3 +199,150 @@ class TestAdapters:
         expected: TurnIndicatorState,
     ) -> None:
         assert on_map(requested, lambda: traffic) is expected
+
+
+class TestParsePlacementSide:
+    """``route.model.parse_placement_side`` wraps ``SideByTraffic.parse``
+    and answers as it did before: the same values, the same refusals."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("left", "left"),
+            ("right", "right"),
+            (" left ", "left"),
+            ("kerb", "kerb"),
+            ("opposite", "opposite"),
+            ("offside", "opposite"),
+            (" offside", "opposite"),
+            ("kerb\n", "kerb"),
+        ],
+    )
+    def test_values(self, value: str, expected: str) -> None:
+        assert parse_placement_side("side", value) == expected
+
+    @pytest.mark.parametrize(
+        "value", ["Left", "KERB", "OFFSIDE", "", "verge", None, 1, True, ["kerb"]]
+    )
+    def test_refusals_list_the_placement_sides(self, value: object) -> None:
+        with pytest.raises(ValueError) as refused:
+            parse_placement_side("ego_stops[0].side", value)
+        assert str(refused.value) == (
+            "ego_stops[0].side must be one of "
+            f"['left', 'right', 'kerb', 'opposite'], got {value!r}"
+        )
+        assert refused.value.__cause__ is None
+
+
+class TestLenientRule:
+    """The readers that survey a map read any rule but ``LHT`` as
+    right-hand traffic, as they did before they used ``TrafficSide``."""
+
+    @pytest.mark.parametrize(
+        ("rule", "expected"),
+        [
+            ("LHT", TrafficSide.RIGHT),
+            ("RHT", TrafficSide.LEFT),
+            (None, TrafficSide.LEFT),
+            ("", TrafficSide.LEFT),
+            ("lht", TrafficSide.LEFT),
+            (" LHT", TrafficSide.LEFT),
+            ("XHT", TrafficSide.LEFT),
+        ],
+    )
+    def test_from_opendrive_rule_lenient(
+        self, rule: Optional[str], expected: TrafficSide
+    ) -> None:
+        assert TrafficSide.from_opendrive_rule_lenient(rule) is expected
+
+    @pytest.mark.parametrize(
+        ("attributes", "forward_lanes"),
+        [
+            ({}, (-1,)),
+            ({"rule": "RHT"}, (-1,)),
+            ({"rule": "LHT"}, (1,)),
+            # Neither stripped nor upper-cased, as before: right-hand.
+            ({"rule": "lht"}, (-1,)),
+            ({"rule": " LHT "}, (-1,)),
+            ({"rule": "XHT"}, (-1,)),
+        ],
+    )
+    def test_light_lanes_forward(
+        self, attributes: dict[str, str], forward_lanes: tuple[int, ...]
+    ) -> None:
+        from types import SimpleNamespace
+        from typing import cast
+
+        from autoware_carla_scenario.maps.road_network import OpenDriveRoad
+        from autoware_carla_scenario.utils.light_lanes import _forward
+
+        # A stand-in road: _forward reads only its XML element's attributes.
+        road = cast(OpenDriveRoad, SimpleNamespace(xml=attributes))
+        forward = tuple(lane for lane in (-1, 1) if _forward(road, lane))
+        assert forward == forward_lanes
+
+    @pytest.mark.parametrize(
+        ("rule", "left"),
+        [
+            ("", False),
+            (' rule="RHT"', False),
+            (' rule="LHT"', True),
+            # Stripped and upper-cased, as before.
+            (' rule="lht"', True),
+            (' rule=" lht "', True),
+            (' rule="XHT"', False),
+            (' rule=""', False),
+        ],
+    )
+    def test_sumo_network_rule(self, rule: str, left: bool) -> None:
+        from autoware_carla_scenario.traffic.sumo.network import _drives_on_the_left
+
+        opendrive = (
+            f'<OpenDRIVE><road id="1" junction="-1"{rule}><lanes>'
+            '<laneSection s="0"><left><lane id="1" type="driving"/></left>'
+            '<center><lane id="0" type="none"/></center>'
+            "</laneSection></lanes></road></OpenDRIVE>"
+        )
+        assert _drives_on_the_left(opendrive) is left
+
+
+class TestPlacementSideSelects:
+    """Every select of a placement's side takes ``offside`` for
+    ``opposite`` (#3783), and the editor schema says so."""
+
+    @staticmethod
+    def _side_fields() -> list[tuple[str, FieldSpec]]:
+        from autoware_carla_scenario.authoring import registry
+
+        fields: list[tuple[str, FieldSpec]] = []
+        for type_id in ("construction_zone", "urban_construction_zone"):
+            spec = registry.get_action_spec(type_id)
+            assert spec is not None
+            fields += [(type_id, f) for f in spec.fields if f.name == "side"]
+        adjacent = registry.get_binding_spec("adjacent")
+        assert adjacent is not None
+        fields += [("adjacent", f) for f in adjacent.fields if f.name == "side"]
+        return fields
+
+    def test_the_opposite_option_has_offside(self) -> None:
+        fields = self._side_fields()
+        assert len(fields) == 3
+        for where, field in fields:
+            options = {o.value: o.aliases for o in field.options}
+            assert options["opposite"] == ("offside",), where
+            assert all(
+                not aliases for value, aliases in options.items() if value != "opposite"
+            ), where
+
+    def test_the_editor_schema_carries_the_alias(self) -> None:
+        from autoware_carla_scenario.authoring.editor_schema import editor_schema
+
+        schema = editor_schema()
+        spec = next(a for a in schema["actions"] if a["type_id"] == "construction_zone")
+        side = next(f for f in spec["fields"] if f["name"] == "side")
+        assert {o["value"]: o.get("aliases") for o in side["options"]} == {
+            "right": None,
+            "left": None,
+            "kerb": None,
+            "opposite": ["offside"],
+        }

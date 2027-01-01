@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 from ...atomic_file import make_staging_dir
+from ...traffic_side import TrafficSide
 from ...utils.cache_entry import publish_entry
 from ...utils.opendrive import sanitize_opendrive
 from ...utils.process_group import kill_group
@@ -456,7 +457,10 @@ def _drives_on_the_left(opendrive: str) -> bool:
     """Whether a road of the OpenDRIVE text *opendrive* that has a driving
     lane is left-hand traffic (``rule="LHT"``; OpenDRIVE's default is
     ``RHT``).  Read as a stream, whatever namespace the tags are in (OpenDRIVE
-    1.8 gives them a default one).  ``False`` for text that does not parse."""
+    1.8 gives them a default one).  A rule is stripped and upper-cased, and
+    any but ``LHT`` is right-hand traffic
+    (:meth:`~...traffic_side.TrafficSide.from_opendrive_rule_lenient`).
+    ``False`` for text that does not parse."""
     left_road = False
     try:
         for event, element in ElementTree.iterparse(
@@ -466,7 +470,10 @@ def _drives_on_the_left(opendrive: str) -> bool:
             if event == "start":
                 if tag == "road":
                     rule = (element.get("rule") or "RHT").strip().upper()
-                    left_road = rule == "LHT"
+                    left_road = (
+                        TrafficSide.from_opendrive_rule_lenient(rule)
+                        is TrafficSide.RIGHT
+                    )
                 elif tag == "lane" and left_road:
                     if element.get("type") == "driving":
                         return True

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 import numpy as np
 import numpy.typing as npt
 
+from ..traffic_side import TrafficSide
 from .traffic_light import owned_by_another_element, signal_elements
 
 if TYPE_CHECKING:
@@ -243,8 +244,11 @@ def _lane(road: OpenDriveRoad, s: float, lane_id: int) -> Optional[OpenDriveLane
 def _forward(road: OpenDriveRoad, lane_id: int) -> bool:
     """Whether lane *lane_id* of *road* is driven along ``s``: the right
     (negative) lanes in right-hand traffic, the left in left-hand
-    (:func:`~..coordinate.transform.road_traffic_rule`)."""
-    return lane_id > 0 if road.xml.get("rule", "RHT") == "LHT" else lane_id < 0
+    (:func:`~..coordinate.transform.road_traffic_rule`).  Any rule but
+    ``LHT`` reads as right-hand traffic
+    (:meth:`~..traffic_side.TrafficSide.from_opendrive_rule_lenient`)."""
+    traffic = TrafficSide.from_opendrive_rule_lenient(road.xml.get("rule"))
+    return lane_id > 0 if traffic is TrafficSide.RIGHT else lane_id < 0
 
 
 def _out_of_junction(

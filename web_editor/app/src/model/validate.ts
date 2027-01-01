@@ -25,6 +25,7 @@ import {
   type FieldSpec,
   type JsonSchema,
   kindText,
+  optionOf,
   schema,
 } from "./schema";
 
@@ -217,7 +218,7 @@ export function checkFields(
           err(f, "should be true or false");
         break;
       case "select":
-        if (f.options.length && !f.options.some((o) => o.value === String(v)))
+        if (f.options.length && !optionOf(f, String(v)))
           err(f, `'${v}' is not one of ${f.options.map((o) => o.value).join(", ")}`);
         break;
       case "entity":

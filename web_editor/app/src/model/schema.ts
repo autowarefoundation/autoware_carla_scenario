@@ -30,6 +30,9 @@ export type FieldKind =
 export interface SelectOption {
   value: string;
   label: string;
+  /** Other words a document may write for it, read as `value` (`offside`
+   * for a placement's `opposite`); the select offers `value` only. */
+  aliases?: string[];
 }
 
 export interface FieldSpec {
@@ -219,6 +222,12 @@ export const constraintSpec = (type: string): ConstraintSpec | undefined =>
 export const bindingSpec = (type: string): BindingSpec | undefined => bindingIndex.get(type);
 
 /** The entity kinds, in the order the editor offers them. */
+/** The option of select field `f` that `value` names: its own value, or one
+ * of its aliases. */
+export function optionOf(f: FieldSpec, value: string): SelectOption | undefined {
+  return f.options.find((o) => o.value === value || (o.aliases ?? []).includes(value));
+}
+
 export const ENTITY_KINDS: readonly string[] = schema.entity_kinds.kinds;
 
 /** The kind an entity acts as when matched against an action's actor_kinds
