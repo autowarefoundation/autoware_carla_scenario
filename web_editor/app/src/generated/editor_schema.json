@@ -11455,7 +11455,7 @@
             }
           ],
           "unit": "",
-          "help": "In a straight line between the two, or along the road they share.  They agree on a straight road and differ on a curve, where the straight line reads short.  Along the road needs a loaded map, and has no answer while the two are on different roads.  Along the route measures along the scenario's route or across it (Component: longitudinal or lateral), following it through a turn: whether a road user crossing the road the route turns into is in the ego's way, and ahead of it.  It needs the scenario's route.",
+          "help": "In a straight line between the two, or along the road they share.  They agree on a straight road and differ on a curve, where the straight line reads short.  Along the road needs a loaded map, and has no answer while the two are on different roads.  Along the route measures along the scenario's route or across it (Component: longitudinal or lateral), following it through a turn: whether a road user crossing the road the route turns into is in the ego's way, and ahead of it.  It needs the scenario's route search.",
           "required": true,
           "place": "watched",
           "item_fields": [],

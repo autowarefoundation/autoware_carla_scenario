@@ -1187,8 +1187,9 @@ ego's left. So "npc1 came into the ego's way ahead of it" is
              rule: greater_than, distance: 0.0}
 ```
 
-It needs the scenario's route, as `route_progress` does; a headway and a
-time to collision refuse it.
+It needs the scenario's route, as `route_progress` does: in a document with
+no route search the validator refuses it at its `measure`, wherever the
+condition is. A headway and a time to collision refuse it.
 
 A pedestrian routed in `driver` mode is walked by CARLA's own walker
 controller (`controller.ai.walker`) where the map has a pedestrian navigation

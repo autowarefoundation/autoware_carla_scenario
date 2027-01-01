@@ -4720,7 +4720,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     is only known when it runs.  Every route vertex and ``route_progress``
     condition needs a route search to be measured on, and every anchor and
     junction index they name has to exist in its pattern -- which, unlike the
-    map, is known here.
+    map, is known here.  So does an ``entity_distance`` along the route
+    (``measure: route``).
     """
     route = document.route
     segments = len(route.segments) if route is not None else 0
@@ -4930,6 +4931,22 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 node.id,
                 node.params.get("route_pose"),
                 "A route pose is",
+            )
+        # Along the route, an entity distance projects both onto the route's
+        # reference line, which a run without a route search has none of: it
+        # would raise on its first check (#4662).
+        if (
+            route is None
+            and node.type == "entity_distance"
+            and str(_value(node, "measure")) == "route"
+        ):
+            out.error(
+                f"{path}.measure",
+                "An entity distance along the route is measured on the "
+                "scenario's route, and this scenario has no route search: "
+                "measure in a straight line or along the road, or add a route "
+                "search.",
+                node.id,
             )
 
     # A route arrival time measures its point the way route progress does.

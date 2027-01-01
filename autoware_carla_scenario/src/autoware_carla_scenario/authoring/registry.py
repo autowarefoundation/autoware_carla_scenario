@@ -755,7 +755,7 @@ def _coordinate_system_field(route: bool = False) -> FieldSpec:
             "it (Component: longitudinal or lateral), following it through a "
             "turn: whether a road user crossing the road the route turns into "
             "is in the ego's way, and ahead of it.  It needs the scenario's "
-            "route."
+            "route search."
         )
     return FieldSpec(
         name="measure",
