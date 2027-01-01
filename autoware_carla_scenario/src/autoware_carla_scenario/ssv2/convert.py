@@ -60,13 +60,12 @@ from typing import (
     Union,
 )
 
-
 from ..action_state import ActionState
-from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
 from ..authoring.road_user_bounds import (
     EGO_DECEL_PARAMETER,
     EGO_PACE_DECEL_PARAMETER,
 )
+from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
