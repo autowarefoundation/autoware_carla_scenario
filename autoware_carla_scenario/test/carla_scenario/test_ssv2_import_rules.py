@@ -1257,6 +1257,34 @@ def test_a_relative_clearance_with_a_lane_range_is_left_out() -> None:
     assert any("RelativeLaneRange" in e for e in _errors(c))
 
 
+def test_a_free_space_distance_along_the_lane_imports_as_a_valid_card() -> None:
+    """#4661: a free-space RelativeDistanceCondition in the lane frame is
+    measured between the boxes along the road, not refused as an invalid
+    card."""
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "RelativeDistanceCondition": {
+                        "entityRef": "npc",
+                        "freespace": True,
+                        "relativeDistanceType": "longitudinal",
+                        "coordinateSystem": "lane",
+                        "rule": "lessThan",
+                        "value": 5,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["measure"] == "lane"
+    assert node.params["edge_to_edge"] is True
+    assert validate_document(c.document).errors == ()
+
+
 def test_the_distance_to_a_misc_object_is_measured() -> None:
     tree = _with_failure(
         _entity_condition(
@@ -1576,6 +1604,45 @@ def test_a_teleport_to_the_centre_ends_a_spawn_offset() -> None:
     c = _convert(tree)
     (warp,) = [a for a in c.document.actions if a.type == "teleport"]
     assert warp.params["lane_offset_m"] == 0.0
+
+
+def _offset_by_a_lane_change(tree: dict[str, Any]) -> dict[str, Any]:
+    """*tree* with npc, spawned on its lane's centre, changing lanes to end
+    0.8 m right of the new lane's centre (a targetLaneOffset) first."""
+    change = _lane_change_on_reaching(183, 20.0, 184)
+    event = _story(change)["Act"][-1]["ManeuverGroup"][0]["Maneuver"][0]["Event"][0]
+    lateral = event["Action"][0]["PrivateAction"]["LateralAction"]
+    lateral["LaneChangeAction"]["targetLaneOffset"] = -0.8
+    _story(tree)["Act"].insert(-1, _story(change)["Act"][-1])
+    return tree
+
+
+def test_a_teleport_to_the_centre_ends_a_lane_change_s_offset() -> None:
+    """#4660: the offset a lane change's targetLaneOffset gives is kept by the
+    traffic backend until it is given another, as a spawn offset is."""
+    c = _convert(_offset_by_a_lane_change(_teleported_npc(0.0)))
+    assert _errors(c) == []
+    assert _lane_change_of(c).params["target_lane_offset_m"] == -0.8
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert warp.params["lane_offset_m"] == 0.0
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_lane_change_back_ends_a_lane_change_s_offset() -> None:
+    """#4660: a later lane change with no targetLaneOffset ends on the new
+    lane's centre, as ssv2 ends it."""
+    back = _lane_change_on_reaching(184, 60.0, 183)
+    act = _story(back)["Act"][-1]
+    act["name"] = act["ManeuverGroup"][0]["name"] = "back"
+    tree = _offset_by_a_lane_change(_base())
+    _story(tree)["Act"].append(act)
+    c = _convert(tree)
+    assert _errors(c) == []
+    changes = [a for a in c.document.actions if a.type == "lane_change"]
+    assert [a.params["target_lane_offset_m"] for a in changes] == [-0.8, 0.0]
+    assert changes[1].params["direction"] == "left"
+    assert "lane_offset" not in {a.type for a in c.document.actions}
+    assert validate_document(c.document).errors == ()
 
 
 def test_a_teleport_on_the_centre_of_one_that_keeps_none_is_left_as_it_is() -> None:

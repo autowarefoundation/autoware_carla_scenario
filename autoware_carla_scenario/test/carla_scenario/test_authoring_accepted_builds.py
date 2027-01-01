@@ -631,7 +631,8 @@ def test_validator_refuses_an_action_on_lanelet_0(
             },
             "stop_lanelets",
         ),
-        # Along the road is one-dimensional, between centres (#1097).
+        # Along the road is one-dimensional (#1097); a TTC there is between
+        # centres.
         (
             {
                 "type": "entity_distance",
@@ -643,18 +644,6 @@ def test_validator_refuses_an_action_on_lanelet_0(
                 },
             },
             "distance_type",
-        ),
-        (
-            {
-                "type": "entity_distance",
-                "params": {
-                    "source": "car",
-                    "target": "ped",
-                    "measure": "lane",
-                    "edge_to_edge": True,
-                },
-            },
-            "edge_to_edge",
         ),
         (
             {
@@ -692,18 +681,6 @@ def test_validator_refuses_an_action_on_lanelet_0(
                 },
             },
             "signed",
-        ),
-        (
-            {
-                "type": "entity_distance",
-                "params": {
-                    "source": "car",
-                    "target": "ped",
-                    "measure": "lane",
-                    "edge_to_edge": "On",
-                },
-            },
-            "edge_to_edge",
         ),
         (
             {
@@ -757,6 +734,33 @@ def test_a_signed_component_in_the_entity_or_route_frame_is_accepted_and_builds(
     )
     report = validate_document(document)
     assert not [i for i in report.errors if i.path.endswith(".signed")], _errors(report)
+    compiled = compile_document(document.model_copy(deep=True))
+    instantiate_condition(compiled.pass_conditions[0], BuildContext(scenario=None))
+
+
+@pytest.mark.parametrize("signed", [False, True])
+@pytest.mark.usefixtures("unchecked")
+def test_an_entity_distance_between_boxes_along_the_road_is_accepted_and_builds(
+    signed: bool,
+) -> None:
+    # What an ssv2 free-space RelativeDistanceCondition in the lane frame
+    # imports as (#4661).
+    document = _document(
+        trigger={
+            "type": "entity_distance",
+            "params": {
+                "source": "car",
+                "target": "ped",
+                "measure": "lane",
+                "distance_type": "LONGITUDINAL",
+                "edge_to_edge": True,
+                "signed": signed,
+                "rule": "less_than",
+                "distance": 5.0,
+            },
+        }
+    )
+    assert validate_document(document).errors == ()
     compiled = compile_document(document.model_copy(deep=True))
     instantiate_condition(compiled.pass_conditions[0], BuildContext(scenario=None))
 

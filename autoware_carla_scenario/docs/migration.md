@@ -1,5 +1,20 @@
 # Migrating
 
+## An entity distance along the road can be measured between the boxes
+
+`entity_distance` with `measure: lane` and `edge_to_edge: true`
+(`EntityDistanceCondition(coordinate_system=LANE, edge_to_edge=True)`) used to
+be refused, by the validator and when the condition was built. It is now
+measured: the distance along the road less each box's reach along the way the
+subject faces, zero while the two overlap, keeping its side with `signed`, as
+`relative_clearance`'s `free_space` measures it. An ssv2 free-space
+`RelativeDistanceCondition` in the `lane` coordinate system, which imported as
+a card that did not validate, now imports as one that runs (#4661).
+
+- **Nothing to change** in a document that validated before: the combination
+  was never accepted. A `ttc` along the road is still measured between the
+  centres, and `edge_to_edge` with it is still refused.
+
 ## To 37.0.0: a crash report is sent as an outline
 
 With `SCENARIO_CRASH_REPORT_DSN` set, a crash report used to be sent whole,

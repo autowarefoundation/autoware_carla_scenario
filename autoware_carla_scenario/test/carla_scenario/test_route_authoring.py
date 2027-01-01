@@ -341,6 +341,61 @@ class TestValidation:
         assert any("Route vertices are placed" in m for m in messages)
         assert any("Route progress is measured" in m for m in messages)
 
+    @pytest.mark.parametrize("routed", [True, False])
+    def test_an_entity_distance_along_the_route_needs_a_route(
+        self, routed: bool
+    ) -> None:
+        """#4662: without a route search it raised on its first check; it is
+        refused at its measure wherever a condition goes: a trigger, a
+        waypoint condition, an assertion and inside a composition."""
+
+        def along_route() -> dict[str, Any]:
+            return {
+                "type": "entity_distance",
+                "params": {
+                    "source": "ego",
+                    "target": "walker",
+                    "measure": "route",
+                    "distance_type": "LONGITUDINAL",
+                    "rule": "less_than",
+                    "distance": 10.0,
+                },
+            }
+
+        raw = _raw()
+        if not routed:
+            del raw["route"]
+        raw["actions"][0]["trigger"] = along_route()
+        raw["actions"][0]["advance_conditions"][0]["condition"] = along_route()
+        raw["assertions"]["pass"].append(along_route())
+        raw["assertions"]["fail"].append({"type": "all", "children": [along_route()]})
+        document = ScenarioDocument.model_validate(raw)
+        found = {
+            i.path
+            for i in validate_document(document).errors
+            if i.message.startswith("An entity distance along the route")
+        }
+        expected = {
+            "actions[0].trigger.measure",
+            "actions[0].advance_conditions[0].condition.measure",
+            "assertions.pass[1].measure",
+            "assertions.fail[1].children[0].measure",
+        }
+        assert found == (set() if routed else expected)
+
+    def test_an_entity_distance_off_the_route_needs_none(self) -> None:
+        raw = _raw()
+        del raw["route"]
+        raw["assertions"]["pass"] = [
+            {
+                "type": "entity_distance",
+                "params": {"source": "ego", "target": "walker", "measure": measure},
+            }
+            for measure in ("entity", "lane")
+        ]
+        messages = _messages(ScenarioDocument.model_validate(raw))
+        assert not [m for m in messages if "entity distance along the route" in m]
+
     def test_an_anchor_or_junction_the_pattern_lacks(self) -> None:
         raw = _raw()
         raw["actions"][0]["trigger"]["params"]["anchor"] = "junction:1:entry"

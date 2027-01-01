@@ -66,6 +66,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
+| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces comes off, as for a `RelativeClearanceCondition`) |
 | `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | `/control/control_evaluator/metrics/left_uncrossable_boundary_distance`, `.../right_uncrossable_boundary_distance` | `area_distance` from the ego to the linestrings of `type=road_border` (`ground: LINESTRING`), `side: left` or `right`, `levels: plan`, by the same rule and value; every other control_evaluator metric is left out |
 | a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
@@ -106,8 +107,11 @@ Where the frameworks differ, the document does what ssv2 does:
   ssv2 keeps it. A lane change ends at its `targetLaneOffset`
   (`target_lane_offset_m`; 0, the new lane's centre, for one that kept an
   offset and gives none), and a `TeleportAction` during the run at the place's
-  offset (`lane_offset_m`). An ego no Autoware drives keeps one only along a
-  route; an ego Autoware drives and pedestrians are given none.
+  offset (`lane_offset_m`; 0 for one that kept an offset). A road user keeps
+  an offset from its spawn, and from any action that gives it one: a lane
+  change's `targetLaneOffset` or a teleport off the centre, which the
+  TrafficManager keeps until it is given another. An ego no Autoware drives
+  keeps one only along a route; an ego Autoware drives and pedestrians are given none.
 * A `ReachPositionCondition` at a `LanePosition` off the centreline (`offset`)
   is a `distance` to that point (its `t`), the straight-line distance ssv2
   measures: not whether the entity is on that lanelet near it, which an entity
