@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-import-places-relative-lane-positions-as-the-framework-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import places relative lane positions as the framework does
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3076,6 +3087,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-import-places-relative-lane-positions-as-the-framework-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import places relative lane positions as the framework does
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3625,6 +3647,40 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-ssv2-import-places-relative-lane-positions-as-the-framework-does">An ssv2 import places relative lane positions as the framework does<a class="headerlink" href="#an-ssv2-import-places-relative-lane-positions-as-the-framework-does" title="Permanent link">&para;</a></h2>
+<p>scenario_simulator_v2 does not implement <code>RelativeLanePosition</code>; the importer
+accepts it as an extension. It used to walk one itself: <code>dLane</code> lanes across
+from the reference entity's lanelet first, then <code>ds</code> along that lane, taking
+the first lanelet that follows (or precedes) past a lanelet's end. It now
+resolves one as OpenSCENARIO 1.x and the framework's <code>relative_lane_pose</code> do,
+with the framework's lanelet helpers
+(<code>trajectory.relative_lane.advance_along_lane</code> and <code>shift_lanes</code>): <code>ds</code> along
+the reference entity's lane first, then <code>dLane</code> lanes across, abreast of the
+point that comes to. Past a lanelet's end it takes the lanelet tagged
+<code>turn_direction: straight</code>, else the first, consistent with the route straight
+on the importer already gave a vehicle with no route (#4526). A pedestrian's
+default walk takes that lanelet at a fork too, and a world position is put on
+the lanelet the framework puts it on.</p>
+<ul>
+<li><strong>Re-import</strong> an ssv2 scenario with a <code>RelativeLanePosition</code> whose <code>ds</code>
+  runs past a fork or a merge, or with a <code>dLane</code>, to get the new place; one
+  imported before keeps the old. The scenarios in the test data and the
+  parity suite convert as before. On the Nishishinjuku map, from the start,
+  middle and end of every road lanelet with <code>ds</code> of ±20, ±60 and ±120 m:</li>
+<li>with no <code>dLane</code>, 674 of the 13,812 positions placed both ways move
+    (median 19 m, up to 178 m: the other branch of a fork or a merge), and
+    139 are placed one way only;</li>
+<li>with <code>dLane</code> ±1, where the lane change is now made at the end of <code>ds</code>
+    rather than at its start, 5,187 of the 7,016 positions placed both ways
+    move by more than 1 cm, and 1,172 by more than 1 m (median 5.2 m; 472
+    by more than 20 m);</li>
+<li>of the <code>dLane</code> ±1 positions placed one way only, 4,348 that the import
+    refused before are now placed, and 2,415 placed before are now refused
+    as unsupported, mostly where <code>ds</code> ends on a junction lanelet, which has
+    no lane beside it. A position whose straight branch dead-ends on the map
+    can newly be refused too: from lanelet 3002136 the way straight on runs
+    into 3002037, where the lane ends.</li>
+</ul>
 <h2 id="an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers">An ssv2 import's Axles turn the ego as the front axle steers<a class="headerlink" href="#an-ssv2-imports-axles-turn-the-ego-as-the-front-axle-steers" title="Permanent link">&para;</a></h2>
 <p>Without a <code>vehicle_info</code>, the ssv2 import used to give the ego's
 <code>specified_vehicle.minimum_turning_radius_m</code> from its <code>Axles</code> as
@@ -4496,7 +4552,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 15:06:37 UTC"><span class="timeago" datetime="2027-01-01T15:06:37+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 15:06:37 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 15:30:26 UTC"><span class="timeago" datetime="2027-01-01T15:30:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 15:30:26 UTC">2027-01-01</span>
   </span>
 
     
