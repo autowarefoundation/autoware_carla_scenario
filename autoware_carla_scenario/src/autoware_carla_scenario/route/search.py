@@ -460,7 +460,9 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
+            # A route that ends in this junction takes no exit of its own.
+            taken = exit_ if k + 1 < len(self.spec.segments) else None
+            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_, taken)
         if not self._junction_ok[key]:
             return False
         before = self.spec.segments[k - 1] if k > 0 else None
@@ -482,13 +484,22 @@ class _Search:
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
         exit_: Optional[ConstLanelet],
+        taken: Optional[ConstLanelet],
     ) -> bool:
+        """Whether *way*, entered from *entry* and left onto *exit_*, fits
+        *seg*; *taken* is the lanelet the route goes on to after it (``None``
+        when it ends in the junction)."""
         f = self.features
         if seg.turn != "any" and junction_turn(f, way) != seg.turn:
             return False
         # The ego does not turn round (#3608): a way through that does is
         # another vehicle's (a path with turn u_turn), whatever its tags say.
-        if f.u_turn_exit(way, entry) is not None:
+        # Onto the exit the route takes; a route ending in the junction, onto
+        # none of them.
+        if taken is not None:
+            if f.turns_round_onto(way, entry, taken):
+                return False
+        elif f.u_turn_exit(way, entry) is not None:
             return False
         if seg.length.min is not None or seg.length.max is not None:
             if not seg.length.contains(math.fsum(f.length(ll) for ll in way)):

@@ -116,7 +116,10 @@ __all__ = [
     "U_TURN_EXIT_FACING_DEG",
     "U_TURN_FAR_M",
     "U_TURN_MIN_DEG",
+    "U_TURN_NET_TOLERANCE_DEG",
     "path_heading_change",
+    "path_net_heading_change",
+    "turns_round",
     "UnsignalledStopLine",
     "approach_of",
     "junction_turn",
@@ -194,6 +197,20 @@ PATH_REACH_MAX_M = 500.0
 #: leading into it to the start of the lane it leads onto
 #: (:func:`path_heading_change`): a U-turn, whichever road it leads onto.
 U_TURN_MIN_DEG = 165.0
+#: How far short of :data:`U_TURN_MIN_DEG` (deg) the *net* heading change of
+#: a path that turns round may be (:func:`path_net_heading_change`: from the
+#: end of the lane into it straight to the start of the lane it leads onto,
+#: in [-180, 180]), so that a loop is no U-turn whatever its sum: a 270
+#: degree loop ends 90 degrees round, a 360 degree one (or a centreline
+#: backtracking along itself) where it began.  The net change is the summed
+#: one wrapped into [-180, 180], so beside a summed change of at least
+#: :data:`U_TURN_MIN_DEG` this bounds only how far past antiparallel a
+#: U-turn may end: within 30 degrees of antiparallel either way, twice the 15
+#: :data:`U_TURN_MIN_DEG` leaves short of it, which takes a summed change up
+#: to 210 degrees (a U-turn curling back in, onto a lane that starts at an
+#: angle) and refuses every loop from there on, 60 degrees clear of a
+#: 270-degree one.
+U_TURN_NET_TOLERANCE_DEG = 15.0
 #: Rounding (deg) a heading change of exactly :data:`U_TURN_MIN_DEG` is
 #: allowed, so that one is a U-turn however its sum of chords rounds.
 _ANGLE_TOLERANCE_DEG = 1e-6
@@ -276,10 +293,13 @@ class JunctionMember:
         approach: ``same``, ``left``, ``right`` or ``opposite``
             (:func:`approach_of`), by that lanelet's heading.
         turn: The turn of the whole path through the junction:
-            ``u_turn`` for one that turns round onto the road it came from,
-            the other way (:meth:`MapFeatures.u_turn_exit`), else
-            ``straight``, or the one non-straight ``turn_direction`` of its
-            lanelets (``mixed`` for both ways).
+            ``u_turn`` for one that turns round (:meth:`MapFeatures.u_turn_exit`):
+            its heading turns by at least :data:`U_TURN_MIN_DEG` from the end
+            of the lane leading into it to the start of the lane it leads
+            onto, summed along it and net (no loop), whichever road that
+            lane is on; else ``straight``, or the one non-straight
+            ``turn_direction`` of its lanelets (``mixed`` for both ways) --
+            a loop too.
         conflicts: Whether any lanelet of the path conflicts with the ego's
             way through.
     """
@@ -353,13 +373,15 @@ def _nearest_on_level(
         asked *= 2
 
 
-def _nearest_interior(
-    chain: list[tuple[float, float]], x: float, y: float
-) -> Optional[tuple[float, float, float]]:
-    """``(x, y, heading)`` of the point of polyline *chain* nearest ``(x, y)``
-    with the heading of its segment there, or ``None`` when that point is the
-    chain's first or last (the point lies beyond an end, not beside it) or
-    the chain has no length."""
+def _facing(
+    chain: list[tuple[float, float]], x: float, y: float, heading: float
+) -> tuple[float, float, float, bool]:
+    """``(cx, cy, facing, interior)`` of the point of polyline *chain*
+    nearest ``(x, y)``: where it is, how far (deg, 0 to 180) the heading of
+    its segment there is off *heading*, and whether it is within the chain:
+    not its clamped first or last point (the point lies beyond an end, not
+    beside it), nor a chain of no length.  How a U-turn asks which way a lane
+    runs beside its approach lane."""
     best: Optional[tuple[float, float, float, float, float]] = None
     travelled = 0.0
     for (x0, y0), (x1, y1) in zip(chain, chain[1:]):
@@ -373,9 +395,24 @@ def _nearest_interior(
         if best is None or gap < best[0]:
             best = (gap, travelled + u * span, cx, cy, math.atan2(y1 - y0, x1 - x0))
         travelled += span
-    if best is None or not 1e-3 < best[1] < travelled - 1e-3:
-        return None
-    return best[2], best[3], best[4]
+    if best is None:
+        return x, y, 0.0, False
+    facing = abs(math.degrees(normalize_angle_rad(best[4] - heading)))
+    return best[2], best[3], facing, 1e-3 < best[1] < travelled - 1e-3
+
+
+def _chained(lanelets: Sequence[ConstLanelet]) -> list[tuple[float, float]]:
+    """The centrelines of consecutive *lanelets* joined into one polyline, a
+    point within 1e-6 m of the one before it dropped."""
+    joined: list[tuple[float, float]] = []
+    for each in lanelets:
+        for point in _centreline(each):
+            if (
+                not joined
+                or math.hypot(point[0] - joined[-1][0], point[1] - joined[-1][1]) > 1e-6
+            ):
+                joined.append(point)
+    return joined
 
 
 def _is_barrier(line: ConstLineString3d) -> bool:
@@ -1763,57 +1800,76 @@ class MapFeatures:
         for a path that does not turn round.
 
         *path* is a run of junction lanelets, in order.  It turns round onto
-        a successor of its last outside the junction that is a road (the
-        first such by id) when the heading change from the end of *entry*
-        (by default the lane leading into *path*,
-        :meth:`straightest_previous`) along *path* to the start of that
-        successor (:func:`path_heading_change`) is at least
-        :data:`U_TURN_MIN_DEG` either way.  Nothing else counts: not its
-        ``turn_direction`` tags, not which road it leads onto -- the other
-        way of the approach road across a median of any width, a frontage
-        road, a road forking back that sharply -- nor any lane beside it.
+        the first successor of its last, by id, that it turns round onto
+        (:meth:`turns_round_onto`) from *entry* (by default the lane leading
+        into *path*, :meth:`straightest_previous`).  Nothing else counts:
+        not its ``turn_direction`` tags, not which road it leads onto -- the
+        other way of the approach road across a median of any width, a
+        frontage road, a road forking back that sharply -- nor any lane
+        beside it.
         """
         if not path:
             return None
         if entry is None:
             entry = self.straightest_previous(path[0])
         for leaving in sorted(self.following(path[-1]), key=lambda ll: int(ll.id)):
-            if self.is_junction(leaving) or not self.is_road(leaving):
-                continue
-            if abs(path_heading_change(path, entry, leaving)) >= (
-                U_TURN_MIN_DEG - _ANGLE_TOLERANCE_DEG
-            ):
+            if self.turns_round_onto(path, entry, leaving):
                 return leaving
         return None
+
+    def turns_round_onto(
+        self,
+        path: Sequence[ConstLanelet],
+        entry: Optional[ConstLanelet],
+        leaving: ConstLanelet,
+    ) -> bool:
+        """Whether a run of junction lanelets *path*, from *entry* (the lane
+        leading into it, if any), turns round onto *leaving*: a road outside
+        a junction, with the heading turning by at least
+        :data:`U_TURN_MIN_DEG` from the end of *entry* along *path* to the
+        start of *leaving*, summed and net (:func:`turns_round`: no loop)."""
+        return (
+            not self.is_junction(leaving)
+            and self.is_road(leaving)
+            and turns_round(path, entry, leaving)
+        )
+
+    def _straight_run(
+        self,
+        lanelet: ConstLanelet,
+        forward: bool,
+        reach: float,
+        seen: set[int],
+        walked: float = 0.0,
+    ) -> list[ConstLanelet]:
+        """The lanes straight after *lanelet* (*forward*) or before it,
+        outside junctions, nearest first: on while less than *reach* m is
+        walked (counted from *walked*), up to one already in *seen*, which
+        each one taken joins."""
+        step = self.straightest_following if forward else self.straightest_previous
+        run: list[ConstLanelet] = []
+        current = step(lanelet)
+        while (
+            current is not None
+            and walked < reach
+            and int(current.id) not in seen
+            and not self.is_junction(current)
+        ):
+            lane: ConstLanelet = current
+            run.append(lane)
+            seen.add(int(lane.id))
+            walked += self.length(lane)
+            current = step(lane)
+        return run
 
     def _probes_back(self, entry: ConstLanelet) -> list[tuple[float, float, float]]:
         """``(x, y, heading)`` at :data:`_U_TURN_PROBES_M` back from the end of
         *entry*, along it and the lanes straight before it outside junctions
         (as far as they go: at least the one nearest its end)."""
-        chain = [entry]
-        walked = self.length(entry)
-        current = self.straightest_previous(entry)
-        seen = {int(entry.id)}
-        while (
-            current is not None
-            and walked < max(_U_TURN_PROBES_M)
-            and int(current.id) not in seen
-            and not self.is_junction(current)
-        ):
-            back: ConstLanelet = current
-            chain.insert(0, back)
-            seen.add(int(back.id))
-            walked += self.length(back)
-            current = self.straightest_previous(back)
-        points: list[tuple[float, float]] = []
-        for each in chain:
-            for point in _centreline(each):
-                if (
-                    not points
-                    or math.hypot(point[0] - points[-1][0], point[1] - points[-1][1])
-                    > 1e-6
-                ):
-                    points.append(point)
+        before = self._straight_run(
+            entry, False, max(_U_TURN_PROBES_M), {int(entry.id)}, self.length(entry)
+        )
+        points = _chained([*reversed(before), entry])
         length = math.fsum(
             math.hypot(x1 - x0, y1 - y0)
             for (x0, y0), (x1, y1) in zip(points, points[1:])
@@ -1830,45 +1886,10 @@ class MapFeatures:
         """The centreline of *lanelet* joined to the lanes straight before
         and after it, outside junctions, as far as
         :data:`_U_TURN_EXIT_REACH_M` each way."""
-        before: list[ConstLanelet] = []
         seen = {int(lanelet.id)}
-        walked = 0.0
-        current = self.straightest_previous(lanelet)
-        while (
-            current is not None
-            and walked < _U_TURN_EXIT_REACH_M
-            and int(current.id) not in seen
-            and not self.is_junction(current)
-        ):
-            back: ConstLanelet = current
-            before.insert(0, back)
-            seen.add(int(back.id))
-            walked += self.length(back)
-            current = self.straightest_previous(back)
-        after: list[ConstLanelet] = []
-        walked = 0.0
-        current = self.straightest_following(lanelet)
-        while (
-            current is not None
-            and walked < _U_TURN_EXIT_REACH_M
-            and int(current.id) not in seen
-            and not self.is_junction(current)
-        ):
-            on: ConstLanelet = current
-            after.append(on)
-            seen.add(int(on.id))
-            walked += self.length(on)
-            current = self.straightest_following(on)
-        joined: list[tuple[float, float]] = []
-        for each in (*before, lanelet, *after):
-            for point in _centreline(each):
-                if (
-                    not joined
-                    or math.hypot(point[0] - joined[-1][0], point[1] - joined[-1][1])
-                    > 1e-6
-                ):
-                    joined.append(point)
-        return joined
+        before = self._straight_run(lanelet, False, _U_TURN_EXIT_REACH_M, seen)
+        after = self._straight_run(lanelet, True, _U_TURN_EXIT_REACH_M, seen)
+        return _chained([*reversed(before), lanelet, *after])
 
     def _back_beside(
         self,
@@ -1883,29 +1904,29 @@ class MapFeatures:
         At every probe the point of *chain* nearest it is within the chain
         (not its clamped first or last point: else the lane is staggered, or
         tapers away, there), facing at least :data:`U_TURN_EXIT_FACING_DEG`
-        from the probe's heading (else it is not antiparallel), at least
-        :data:`_U_TURN_ACROSS_MIN_M` (else the lanes overlap) and at most
-        *reach* across (else too far), on the same side at each.
+        from the probe's heading (:func:`_facing`; else it is not
+        antiparallel), at least :data:`_U_TURN_ACROSS_MIN_M` (else the lanes
+        overlap) and at most *reach* across (else too far), on the same side
+        at each.
         """
         acrosses: list[float] = []
         for px, py, heading in probes:
             back = math.hypot(px - probes[0][0], py - probes[0][1])
-            nearest = _nearest_interior(chain, px, py)
-            if nearest is None:
+            cx, cy, facing, interior = _facing(chain, px, py, heading)
+            if not interior:
                 return None, (
                     "does not reach abreast of the approach lane "
                     f"{back + _U_TURN_PROBES_M[0]:.0f} m back from its end "
                     "(staggered, or tapering away)"
                 )
-            cx, cy, other_heading = nearest
             hx, hy = math.cos(heading), math.sin(heading)
             dx, dy = cx - px, cy - py
-            facing = abs(math.degrees(normalize_angle_rad(other_heading - heading)))
             if facing < U_TURN_EXIT_FACING_DEG:
+                # A road forking back only when it does turn back.
+                forking = ": a road forking back" if facing >= _TURNING_BACK_DEG else ""
                 return None, (
                     f"is not antiparallel to it ({facing:.0f} degrees off its "
-                    f"heading, under {U_TURN_EXIT_FACING_DEG:g}: a road forking "
-                    "back)"
+                    f"heading, under {U_TURN_EXIT_FACING_DEG:g}{forking})"
                 )
             across = hx * dy - hy * dx
             if abs(across) < _U_TURN_ACROSS_MIN_M:
@@ -1930,6 +1951,17 @@ class MapFeatures:
             self._probes_back(entry), self._lane_chain(lanelet)
         )
         return why
+
+    def across_back_beside(
+        self, entry: ConstLanelet, lanelet: ConstLanelet
+    ) -> Optional[float]:
+        """The mean signed distance across (m, left positive) from the end of
+        *entry* to *lanelet* when it runs back beside it
+        (:meth:`back_beside_problem` finds nothing wrong), else ``None``."""
+        across, _why = self._back_beside(
+            self._probes_back(entry), self._lane_chain(lanelet)
+        )
+        return across
 
     def lane_back_beside(
         self, entry: ConstLanelet, reach: float = U_TURN_ACROSS_MAX_M
@@ -1965,9 +1997,11 @@ class MapFeatures:
     ) -> Optional[tuple[ConstLanelet, str]]:
         """``(lanelet, why)`` of the nearest road lanelet, outside a junction
         and within *reach* m of the end of *entry*, running the other way
-        there (more than 90 degrees off it where nearest), with why it does
-        not run back beside *entry* (:meth:`_back_beside`; ``""`` when it
-        does); ``None`` when there is none: a one-way road."""
+        there (more than 90 degrees off it where nearest, measured as
+        :meth:`_back_beside` measures it: :func:`_facing`, against the lane
+        joined to those straight before and after it), with why it does not
+        run back beside *entry* (:meth:`_back_beside`; ``""`` when it does);
+        ``None`` when there is none: a one-way road."""
         probes = self._probes_back(entry)
         x, y, heading = probes[0]
         level = _height_on(entry, _arc(entry, x, y)[0])
@@ -1979,58 +2013,19 @@ class MapFeatures:
                 continue
             if not self.is_road(nearby) or self.is_junction(nearby):
                 continue
-            points = _centreline(nearby)
-            s_near, _t = _arc(nearby, x, y)
-            turn = normalize_angle_rad(_heading_at(points, s_near) - heading)
-            if abs(math.degrees(turn)) <= 90.0:
+            chain = self._lane_chain(nearby)
+            _cx, _cy, facing, _interior = _facing(chain, x, y, heading)
+            if facing <= 90.0:
                 continue
-            _across, why = self._back_beside(probes, self._lane_chain(nearby), reach)
+            _across, why = self._back_beside(probes, chain, reach)
             return nearby, why
         return None
 
-    def u_turn_paths(
-        self, approach: ConstLanelet
-    ) -> list[tuple[list[ConstLanelet], ConstLanelet]]:
-        """The paths through the junction at the end of *approach* that turn
-        round (:meth:`u_turn_exit`), each with the lanelet it leaves onto:
-        every run of junction lanelets from a successor of *approach*, at
-        most :data:`_MAX_JUNCTION_HOPS` long, shortest first (then by ids).
-        """
-        found: list[tuple[list[ConstLanelet], ConstLanelet]] = []
-        stack: list[list[ConstLanelet]] = [
-            [ll] for ll in self.following(approach) if self.is_junction(ll)
-        ]
-        while stack:
-            path = stack.pop()
-            after = [ll for ll in self.following(path[-1]) if self.is_junction(ll)]
-            onward = [
-                ll
-                for ll in after
-                if all(int(ll.id) != int(p.id) for p in path)
-                and len(path) < _MAX_JUNCTION_HOPS
-            ]
-            stack.extend([*path, ll] for ll in onward)
-            leaving = self.u_turn_exit(path, approach)
-            if leaving is not None:
-                found.append((path, leaving))
-        found.sort(
-            key=lambda item: (
-                math.fsum(self.length(ll) for ll in item[0]),
-                [int(ll.id) for ll in item[0]],
-            )
-        )
-        return found
-
-    def turning_back_paths(
-        self, approach: ConstLanelet
-    ) -> list[tuple[list[ConstLanelet], float]]:
-        """``(path, degrees)`` of each run of junction lanelets from the end
-        of *approach* (as :meth:`u_turn_paths` walks them) whose heading
-        turns by at least :data:`_TURNING_BACK_DEG` from *approach* to a lane
-        it leads onto (:func:`path_heading_change`; *degrees* the most, by
-        size), a U-turn or not: what a refusal to turn round names when none
-        turns round (:meth:`u_turn_exit`).  Shortest first."""
-        found: list[tuple[list[ConstLanelet], float]] = []
+    def _junction_runs(self, approach: ConstLanelet) -> list[list[ConstLanelet]]:
+        """Every run of junction lanelets from a successor of *approach*, at
+        most :data:`_MAX_JUNCTION_HOPS` long and visiting none twice,
+        shortest first (then by ids)."""
+        runs: list[list[ConstLanelet]] = []
         stack: list[list[ConstLanelet]] = [
             [ll] for ll in self.following(approach) if self.is_junction(ll)
         ]
@@ -2043,19 +2038,49 @@ class MapFeatures:
                 and all(int(ll.id) != int(p.id) for p in path)
                 and len(path) < _MAX_JUNCTION_HOPS
             )
+            runs.append(path)
+        runs.sort(
+            key=lambda run: (
+                math.fsum(self.length(ll) for ll in run),
+                [int(ll.id) for ll in run],
+            )
+        )
+        return runs
+
+    def u_turn_paths(
+        self, approach: ConstLanelet
+    ) -> list[tuple[list[ConstLanelet], ConstLanelet]]:
+        """The paths through the junction at the end of *approach* that turn
+        round (:meth:`u_turn_exit`), each with the lanelet it leaves onto:
+        every run of junction lanelets from a successor of *approach*, at
+        most :data:`_MAX_JUNCTION_HOPS` long, shortest first (then by ids;
+        :meth:`_junction_runs`).
+        """
+        return [
+            (path, leaving)
+            for path in self._junction_runs(approach)
+            if (leaving := self.u_turn_exit(path, approach)) is not None
+        ]
+
+    def turning_back_paths(
+        self, approach: ConstLanelet
+    ) -> list[tuple[list[ConstLanelet], float]]:
+        """``(path, degrees)`` of each run of junction lanelets from the end
+        of *approach* (:meth:`_junction_runs`, as :meth:`u_turn_paths` walks
+        them) whose heading turns by at least :data:`_TURNING_BACK_DEG` from
+        *approach* to a lane it leads onto (:func:`path_heading_change`;
+        *degrees* the most, by size), a U-turn or not: what a refusal to
+        turn round names when none turns round (:meth:`u_turn_exit`) -- one
+        short of a U-turn, or a loop.  Shortest first."""
+        found: list[tuple[list[ConstLanelet], float]] = []
+        for path in self._junction_runs(approach):
             turns = [
-                path_heading_change(path, approach, leaving)
+                abs(path_heading_change(path, approach, leaving))
                 for leaving in self.following(path[-1])
                 if not self.is_junction(leaving) and self.is_road(leaving)
             ]
-            if turns and max(abs(t) for t in turns) >= _TURNING_BACK_DEG:
-                found.append((path, max(abs(t) for t in turns)))
-        found.sort(
-            key=lambda each: (
-                math.fsum(self.length(ll) for ll in each[0]),
-                [int(ll.id) for ll in each[0]],
-            )
-        )
+            if turns and max(turns) >= _TURNING_BACK_DEG:
+                found.append((path, max(turns)))
         return found
 
     def _member_paths(
@@ -2364,6 +2389,27 @@ def map_features(
     return held
 
 
+def _path_headings(
+    path: Sequence[ConstLanelet],
+    entry: Optional[ConstLanelet],
+    leaving: Optional[ConstLanelet],
+) -> list[float]:
+    """The headings (rad) along a run of lanelets: the end heading of
+    *entry* (when given), each chord of their joined centreline, the start
+    heading of *leaving* (when given)."""
+    headings: list[float] = []
+    if entry is not None:
+        headings.append(_end_heading(entry))
+    for lanelet in path:
+        points = _centreline(lanelet)
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            if math.hypot(x1 - x0, y1 - y0) > 1e-6:
+                headings.append(math.atan2(y1 - y0, x1 - x0))
+    if leaving is not None:
+        headings.append(_start_heading(leaving))
+    return headings
+
+
 def path_heading_change(
     path: Sequence[ConstLanelet],
     entry: Optional[ConstLanelet] = None,
@@ -2378,18 +2424,44 @@ def path_heading_change(
     The lanes on either side give the path's headings where it starts and
     ends: a chord of a coarse centreline alone misses half the turn made
     along it."""
-    headings: list[float] = []
-    if entry is not None:
-        headings.append(_end_heading(entry))
-    for lanelet in path:
-        points = _centreline(lanelet)
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            if math.hypot(x1 - x0, y1 - y0) > 1e-6:
-                headings.append(math.atan2(y1 - y0, x1 - x0))
-    if leaving is not None:
-        headings.append(_start_heading(leaving))
+    headings = _path_headings(path, entry, leaving)
     return math.degrees(
         math.fsum(normalize_angle_rad(b - a) for a, b in zip(headings, headings[1:]))
+    )
+
+
+def path_net_heading_change(
+    path: Sequence[ConstLanelet],
+    entry: Optional[ConstLanelet] = None,
+    leaving: Optional[ConstLanelet] = None,
+) -> float:
+    """The net heading change (deg, left positive, in [-180, 180]) through a
+    run of lanelets: from the first heading :func:`path_heading_change`
+    reads straight to its last, whatever the path does between -- a loop
+    of a whole turn reads 0, one of three quarters -90."""
+    headings = _path_headings(path, entry, leaving)
+    if len(headings) < 2:
+        return 0.0
+    return math.degrees(normalize_angle_rad(headings[-1] - headings[0]))
+
+
+def turns_round(
+    path: Sequence[ConstLanelet],
+    entry: Optional[ConstLanelet] = None,
+    leaving: Optional[ConstLanelet] = None,
+) -> bool:
+    """Whether a run of lanelets turns round: its heading changes by at
+    least :data:`U_TURN_MIN_DEG` either way summed along it
+    (:func:`path_heading_change`), and by at least :data:`U_TURN_MIN_DEG`
+    less :data:`U_TURN_NET_TOLERANCE_DEG` net (:func:`path_net_heading_change`),
+    so a loop of 270 degrees or more -- or a centreline backtracking along
+    itself -- does not, whatever its sum."""
+    if abs(path_heading_change(path, entry, leaving)) < (
+        U_TURN_MIN_DEG - _ANGLE_TOLERANCE_DEG
+    ):
+        return False
+    return abs(path_net_heading_change(path, entry, leaving)) >= (
+        U_TURN_MIN_DEG - U_TURN_NET_TOLERANCE_DEG - _ANGLE_TOLERANCE_DEG
     )
 
 

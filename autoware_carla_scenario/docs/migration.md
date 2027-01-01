@@ -1,5 +1,35 @@
 # Migrating
 
+## A junction loop is no `u_turn`; a U-turn prefers the road's own other way
+
+A path through a junction is a `u_turn` now only when its heading turns by
+at least 165 degrees both summed along it and net, straight from the end of
+the lane into it to the start of the lane it leads onto: the net change must
+be at least 150 degrees (165 less `U_TURN_NET_TOLERANCE_DEG`, 15), so the
+path ends within 30 degrees of antiparallel (#4691;
+[Turning round in a junction](trajectory.md#turning-round-in-a-junction-turn-at-junction-u_turn)).
+
+- **A loop is classed by its tags again.** A 270-degree cloverleaf ramp, a
+  whole-turn loop, or a centreline backtracking along itself summed 165
+  degrees or more and was a `u_turn`; it is now `left`, `right` or
+  `straight` by its `turn_direction` tags, as before #3608, and an ego route
+  may take it. Nothing changes on the fixture map: its one path that turns
+  round, the car-park loop onto 3002020, turns 176 degrees and is still a
+  `u_turn`.
+- **The ego's way is refused only for the exit the route takes.** A way
+  through a junction that turns round onto one successor, but not onto the
+  one the route goes on along, is no longer refused; a route ending in the
+  junction is still refused if the way turns round onto any of them.
+- **A Turn at Junction `u_turn` takes the road's own other way first.** Of
+  several paths that turn round, it takes one onto a lane running back
+  beside the approach lane, on the side its opposite traffic keeps to,
+  before a shorter side road forking back; the shortest only when none does.
+- **Refusals read differently.** A laid turn's refusal names the lane as
+  "lanelet N, the lane beside the end of the approach lane (lanelet M)",
+  adds "a road forking back" only for a lane 135 degrees or more off the
+  approach lane, and names a loop as one; code matching the old messages
+  needs updating.
+
 ## A path through a junction that turns round is a `u_turn`
 
 A junction path's `turn` and a crossing pose's, a `cross:` anchor's and a

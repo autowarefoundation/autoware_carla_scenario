@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Optional
 
 import pytest
 
@@ -53,8 +54,11 @@ from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
 from autoware_carla_scenario.route.geometry import (
     U_TURN_MIN_DEG,
+    U_TURN_NET_TOLERANCE_DEG,
     MapFeatures,
     path_heading_change,
+    path_net_heading_change,
+    turns_round,
 )
 from autoware_carla_scenario.route.model import PATH_TURNS, parse_route_search
 from autoware_carla_scenario.route.search import find_route_matches
@@ -510,12 +514,16 @@ def _divided(
     stagger: float = 40.0,
     pocket: float = 0.0,
     narrowing: float = 0.0,
+    fork_back: Optional[Pose] = None,
 ) -> Any:
     """A divided road, its median *gap* m wide at the junction: the U-turn
     lanelet 20 (tagged ``left``) round its end onto the westbound 11, which
     starts at x = *stagger* (the U-turn running straight on to it), and
     whose median widens by *narrowing* m over the 30 m behind the junction;
-    the approach's last part shifts across by *pocket* m."""
+    the approach's last part shifts across by *pocket* m.  With *fork_back*,
+    a side road forks back to the right too: junction lanelet 30 (tagged
+    ``right``) from (40, 0) heading east to *fork_back*, and lane 31 on from
+    it for 40 m."""
     radius = (3.5 + gap) / 2.0
     y_west = 2.0 * radius
     lanes = _approach(0.0, pocket=pocket)
@@ -543,6 +551,12 @@ def _divided(
         if stagger < 40.0:
             turn = _joined(turn, _straight(40.0, y_west, math.pi, 40.0 - stagger))
         lanes.append((D_U, turn, {"turn_direction": "left"}))
+    if fork_back is not None:
+        x, y, heading = fork_back
+        lanes += [
+            (F_TURN, _bent((40.0, 0.0, 0.0), fork_back), {"turn_direction": "right"}),
+            (F_ON, _straight(x, y, heading, 40.0), {}),
+        ]
     return _road_map(lanes)
 
 
@@ -690,6 +704,232 @@ class TestTurningRound:
         assert features.u_turn_exit(turn) is not None
 
 
+#: The loop lanelet of :func:`_looped` and the lane on from it.
+L_TURN, L_ON = 40, 41
+
+
+def _arc_left(start: Pose, radius: float, degrees: float) -> list[Pose]:
+    """``(x, y, heading)`` along an arc turning left by *degrees* from
+    *start*, of *radius*."""
+    x, y, heading = start
+    cx, cy = x - radius * math.sin(heading), y + radius * math.cos(heading)
+    count = max(2, int(abs(degrees) / 7.5) + 1)
+    out = []
+    for k in range(count):
+        h = heading + math.radians(degrees) * k / (count - 1)
+        out.append((cx + radius * math.sin(h), cy - radius * math.cos(h), h))
+    return out
+
+
+def _looped(centre: list[Pose], tag: str, onward: float, *, two_way: bool) -> Any:
+    """The approach, the straight junction lanelet 2 and lane 3 on from it,
+    junction lanelet 40 (tagged *tag*) along *centre* from the approach's
+    end, lane 41 on from it for *onward* m, and the road's westbound lanes
+    at y = 3.5 when *two_way*."""
+    lanes = _approach(0.0)
+    lanes += [
+        (D_JE, _straight(40.0, 0.0, 0.0, 20.0), {"turn_direction": "straight"}),
+        (D_E2, _straight(60.0, 0.0, 0.0, 40.0), {}),
+        (L_TURN, centre, {"turn_direction": tag}),
+    ]
+    if two_way:
+        lanes += [
+            (F_W2, _straight(100.0, 3.5, math.pi, 40.0), {}),
+            (F_JW, _straight(60.0, 3.5, math.pi, 20.0), {"turn_direction": "straight"}),
+            (F_W, _straight(40.0, 3.5, math.pi, 40.0), {}),
+        ]
+    x, y, heading = centre[-1]
+    lanes.append((L_ON, _straight(x, y, heading, onward), {}))
+    return _road_map(lanes)
+
+
+#: A loop's centreline from the approach's end, its tag and how far the
+#: lane on from it runs: a cloverleaf ramp looping 270 degrees left to turn
+#: right, and a whole turn (two half circles, onto a lane parallel to the
+#: approach).
+_LOOPS = {
+    "270": (_arc_left((40.0, 0.0, 0.0), 8.0, 270.0), "right", 5.0),
+    "360": (
+        _joined(
+            _arc_left((40.0, 0.0, 0.0), 8.0, 180.0),
+            _arc_left((40.0, 16.0, math.pi), 4.0, 180.0),
+        ),
+        "left",
+        20.0,
+    ),
+}
+
+
+class TestLoops:
+    """A path turns round only when its heading changes by at least
+    ``U_TURN_MIN_DEG`` both summed along it and net (within
+    ``U_TURN_NET_TOLERANCE_DEG``): a loop of 270 degrees or more, or a
+    centreline backtracking along itself, is no U-turn, whatever its sum.
+    It is classed by its tags, as any path that does not turn round."""
+
+    def test_the_tolerance(self) -> None:
+        assert U_TURN_NET_TOLERANCE_DEG == 15.0
+
+    @pytest.mark.parametrize("loop", sorted(_LOOPS))
+    def test_a_loop_is_no_u_turn(self, load_map: Any, loop: str) -> None:
+        centre, tag, onward = _LOOPS[loop]
+        manager = load_map(_looped(centre, tag, onward, two_way=False))
+        features = manager.features
+        turn = [_lanelet(manager, L_TURN)]
+        entry, leaving = _lanelet(manager, D_E), _lanelet(manager, L_ON)
+        summed = path_heading_change(turn, entry, leaving)
+        assert summed == pytest.approx(float(loop), abs=1.0)
+        assert path_net_heading_change(turn, entry, leaving) == pytest.approx(
+            float(loop) - 360.0, abs=1.0
+        )
+        assert not turns_round(turn, entry, leaving)
+        assert features.u_turn_exit(turn) is None
+        assert features.u_turn_paths(entry) == []
+        # Classed by its tags, as before U-turns were told apart (#4692).
+        assert _turn_of(manager, L_TURN) == tag
+        assert any(L_TURN in way for way in _ego_ways(manager, tag))
+        assert any(L_TURN in way for way in _ego_ways(manager, "any"))
+        # With no lane the other way either, the refusal names the loop.
+        with pytest.raises(ValueError) as raised:
+            _plan_from(manager)
+        assert (
+            f"its lanelet {L_TURN} turns by {abs(summed):.0f} degrees, a loop"
+            in str(raised.value)
+        )
+
+    def test_the_plan_lays_a_turn_rather_than_take_a_loop(self, load_map: Any) -> None:
+        centre, tag, onward = _LOOPS["270"]
+        manager = load_map(_looped(centre, tag, onward, two_way=True))
+        plan = _plan_from(manager)
+        assert not plan.mapped
+        assert plan.exit_id == F_W
+
+    @pytest.mark.parametrize(
+        "degrees, onward, u_turn",
+        [(180.0, 10.0, True), (200.0, 10.0, True), (215.0, 5.0, False)],
+    )
+    def test_how_far_past_antiparallel(
+        self, load_map: Any, degrees: float, onward: float, u_turn: bool
+    ) -> None:
+        # A turn curling back in ends within 30 degrees of antiparallel
+        # (net at least U_TURN_MIN_DEG - U_TURN_NET_TOLERANCE_DEG) to turn
+        # round: up to a summed 210 degrees.
+        centre = _arc_left((40.0, 0.0, 0.0), 4.0, degrees)
+        manager = load_map(_looped(centre, "left", onward, two_way=False))
+        assert _turn_of(manager, L_TURN) == ("u_turn" if u_turn else "left")
+        turn = [_lanelet(manager, L_TURN)]
+        entry, leaving = _lanelet(manager, D_E), _lanelet(manager, L_ON)
+        assert path_heading_change(turn, entry, leaving) == pytest.approx(degrees)
+        assert turns_round(turn, entry, leaving) is u_turn
+
+    def test_a_centreline_backtracking_along_itself(self) -> None:
+        # Out, back and out again along one line, each reversal to the left:
+        # it reads a whole turn summed, none net.
+        def lane(*points: tuple[float, float]) -> Any:
+            return SimpleNamespace(
+                centerline=[SimpleNamespace(x=x, y=y) for x, y in points]
+            )
+
+        entry = lane((-10.0, 0.0), (0.0, 0.0))
+        path = [lane((0.0, 0.0), (10.0, 0.0), (0.0, 0.01), (10.0, -0.01))]
+        leaving = lane((10.0, -0.01), (20.0, -0.01))
+        assert path_heading_change(path, entry, leaving) == pytest.approx(360.0)
+        assert path_net_heading_change(path, entry, leaving) == pytest.approx(0.0)
+        assert not turns_round(path, entry, leaving)
+
+
+class TestTheExitTaken:
+    """The ego's way through a junction is refused as a U-turn only when it
+    turns round onto the exit the route takes, not onto another successor."""
+
+    def test_a_way_turning_round_onto_another_lane_is_still_routed(
+        self, load_map: Any
+    ) -> None:
+        # Junction lanelet 40 bends back by 170 degrees; lane 41 carries on
+        # that way (a U-turn), lane 42 bends away to 120 (none).
+        end: Pose = (43.0, 8.0, math.radians(170.0))
+        away = math.radians(120.0)
+        lanes = _approach(0.0)
+        lanes += [
+            (D_JE, _straight(40.0, 0.0, 0.0, 20.0), {"turn_direction": "straight"}),
+            (D_E2, _straight(60.0, 0.0, 0.0, 40.0), {}),
+            (L_TURN, _bent((40.0, 0.0, 0.0), end), {"turn_direction": "left"}),
+            (L_ON, _straight(*end, 40.0), {}),
+            (
+                42,
+                [end]
+                + [
+                    (43.0 + d * math.cos(away), 8.0 + d * math.sin(away), away)
+                    for d in (2.0, 12.0, 22.0, 32.0)
+                ],
+                {},
+            ),
+        ]
+        manager = load_map(_road_map(lanes))
+        features = manager.features
+        turn = [_lanelet(manager, L_TURN)]
+        entry = _lanelet(manager, D_E)
+        assert {int(ll.id) for ll in features.following(turn[0])} == {L_ON, 42}
+        assert features.turns_round_onto(turn, entry, _lanelet(manager, L_ON))
+        assert not features.turns_round_onto(turn, entry, _lanelet(manager, 42))
+        # As another vehicle's path it turns round (onto 41).
+        assert _turn_of(manager, L_TURN) == "u_turn"
+        spec = parse_route_search(
+            {
+                "segments": [
+                    {"kind": "lane"},
+                    {"kind": "junction", "turn": "left"},
+                    {"kind": "lane", "length": {"max": 10.0}},
+                ]
+            }
+        )
+        ways = [
+            tuple(m.lanelet_ids)
+            for m in find_route_matches(
+                spec, manager.lanelet_map, manager.routing_graph, features=features
+            )
+        ]
+        assert (D_E, L_TURN, 42) in ways
+        assert all(L_ON not in way for way in ways)
+        # A route ending in the junction takes no exit: it might turn round.
+        assert all(L_TURN not in way for way in _ego_ways(manager, "left"))
+
+
+class TestTheRoadsOwnOtherWay:
+    """Of the paths that turn round, the plan takes one onto the road's own
+    other way -- a lane running back beside the approach lane, on the side
+    its opposite traffic keeps to -- before a side road forking back that
+    sharply, however much shorter or nearer that is; the shortest only when
+    none runs back beside it."""
+
+    @pytest.mark.parametrize("end", [(41.0, -5.0), (42.0, -6.5)])
+    def test_over_a_shorter_fork(self, load_map: Any, end: tuple[float, float]) -> None:
+        manager = load_map(_divided(3.0, fork_back=(*end, math.radians(-170.0))))
+        features = manager.features
+        approach = _lanelet(manager, D_E)
+        found = features.u_turn_paths(approach)
+        # Both turn round, and the fork is the shorter.
+        assert [([int(ll.id) for ll in p], int(x.id)) for p, x in found] == [
+            ([F_TURN], F_ON),
+            ([D_U], D_W),
+        ]
+        assert _turn_of(manager, F_TURN) == _turn_of(manager, D_U) == "u_turn"
+        # Both run back beside the approach lane, the fork on the kerb side.
+        assert features.across_back_beside(approach, _lanelet(manager, D_W)) > 0.0
+        assert features.across_back_beside(approach, _lanelet(manager, F_ON)) < 0.0
+        plan = _plan_from(manager)
+        assert plan.mapped
+        assert (plan.junction_ids, plan.exit_id) == ((D_U,), D_W)
+
+    def test_the_shortest_when_none_runs_back_beside(self, load_map: Any) -> None:
+        # A U-turn across a median past U_TURN_ACROSS_MAX_M, and a fork on
+        # the kerb side: neither is the road's own other way abreast.
+        manager = load_map(_divided(35.0, fork_back=(41.0, -5.0, math.radians(-170.0))))
+        plan = _plan_from(manager)
+        assert plan.mapped
+        assert (plan.junction_ids, plan.exit_id) == ((F_TURN,), F_ON)
+
+
 _FORK_ANGLES = [140.0, 145.0, 150.0, 155.0, 160.0]
 _SHARP_FORK_ANGLES = [165.0, 170.0]
 _FORK_ENDS = [(43.0, 8.0), (42.0, 6.5)]
@@ -784,7 +1024,10 @@ class TestLaidTurnChecks:
         with pytest.raises(ValueError) as raised:
             _plan_from(manager)
         message = str(raised.value)
-        assert f"lanelet {D_W}, does not reach abreast" in message
+        assert (
+            f"u_turn: lanelet {D_W}, the lane beside the end of the approach "
+            f"lane (lanelet {D_E}), does not reach abreast"
+        ) in message
         assert "staggered" in message
         assert "one-way" not in message
 
@@ -799,12 +1042,17 @@ class TestLaidTurnChecks:
                     (1, _straight(0.0, 0.0, 0.0, 40.0), {}),
                     (7, _straight(0.0, -3.5, 0.0, 40.0), {}),
                     (8, _straight(40.0, 0.5, math.pi, 40.0), {}),
+                    (9, _straight(45.0, -3.0, math.radians(150.0), 40.0), {}),
                 ]
             )
         )
         lane = _lanelet(beside, 1)
-        assert "is not antiparallel to it (0 degrees" in (
-            beside.features.back_beside_problem(lane, _lanelet(beside, 7))
+        same_way = beside.features.back_beside_problem(lane, _lanelet(beside, 7))
+        assert "is not antiparallel to it (0 degrees" in same_way
+        # A road forking back only when it does turn back.
+        assert "forking" not in same_way
+        assert "(150 degrees off its heading, under 165: a road forking back)" in (
+            beside.features.back_beside_problem(lane, _lanelet(beside, 9))
         )
         assert "overlaps it (0.50 m across" in (
             beside.features.back_beside_problem(lane, _lanelet(beside, 8))
@@ -813,6 +1061,28 @@ class TestLaidTurnChecks:
         assert "is too far across (38.5 m" in far.features.back_beside_problem(
             _lanelet(far, D_E), _lanelet(far, D_W)
         )
+
+    def test_the_other_way_is_measured_as_back_beside_measures_it(
+        self, load_map: Any
+    ) -> None:
+        # The lane running the other way, named by nearest_other_way, is
+        # judged against the same lane chain and heading _back_beside uses.
+        manager = load_map(
+            _road_map(
+                [
+                    (1, _straight(0.0, 0.0, 0.0, 40.0), {}),
+                    (9, _straight(45.0, -3.0, math.radians(150.0), 40.0), {}),
+                ]
+            )
+        )
+        features = manager.features
+        lane = _lanelet(manager, 1)
+        found = features.nearest_other_way(lane)
+        assert found is not None
+        other, why = found
+        assert int(other.id) == 9
+        assert why == features.back_beside_problem(lane, other)
+        assert "150 degrees off its heading" in why
 
     def test_a_short_approach_probes_the_lanes_before_it(self, load_map: Any) -> None:
         manager = load_map(_forked((43.0, 8.0, math.radians(150.0)), approach=1.5))
