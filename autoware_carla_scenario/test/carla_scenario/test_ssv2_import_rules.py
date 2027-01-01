@@ -1101,9 +1101,7 @@ def test_an_autoware_ego_brakes_no_harder_than_autoware_s_limit() -> None:
     assert not {"ego_decel_max_mps2", "ego_pace_decel_mps2"} & autopilot
 
 
-@pytest.mark.parametrize(
-    ("shape", "spawned_kmh"), [("step", 36.0), ("linear", 0.0)]
-)
+@pytest.mark.parametrize(("shape", "spawned_kmh"), [("step", 36.0), ("linear", 0.0)])
 def test_an_initial_speed_taken_on_at_a_rate_starts_from_rest(
     shape: str, spawned_kmh: float
 ) -> None:
