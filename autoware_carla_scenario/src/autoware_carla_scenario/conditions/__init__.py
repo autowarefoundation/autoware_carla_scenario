@@ -65,6 +65,7 @@ from .entity_filter import (
 )
 from .map_area import AreaGround, MapArea, map_area_from_fields
 from .place_clear import PlaceClearCondition
+from .relative_clearance import RelativeClearanceCondition
 from .route_arrival_time import RouteArrivalTimeCondition
 from .route_progress import RouteProgressCondition
 from .ecu_value import EcuValueCondition
@@ -110,6 +111,7 @@ __all__ = [
     "MapArea",
     "map_area_from_fields",
     "PlaceClearCondition",
+    "RelativeClearanceCondition",
     "PlaceSightCondition",
     "RelativeDistanceType",
     "RelativeSpeedCondition",

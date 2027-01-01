@@ -418,7 +418,11 @@ export function renameEntity(doc: ScenarioDocument, from: string, to: string): v
   if (doc.ui?.actor_order)
     doc.ui.actor_order = doc.ui.actor_order.map((x) => (x === from ? to : x));
   for (const { fields, params } of paramHolders(doc))
-    for (const f of fields) if (f.kind === "entity" && params[f.name] === from) params[f.name] = to;
+    for (const f of fields) {
+      if (f.kind === "entity" && params[f.name] === from) params[f.name] = to;
+      else if (f.kind === "entity_list" && Array.isArray(params[f.name]))
+        params[f.name] = params[f.name].map((x: unknown) => (x === from ? to : x));
+    }
 }
 
 /** Remove an action and the action_state references to it. */
@@ -432,6 +436,12 @@ export function removeAction(doc: ScenarioDocument, id: string): void {
 export function removeEntity(doc: ScenarioDocument, id: string): void {
   for (const a of doc.actions.filter((x) => x.actor === id)) removeAction(doc, a.id);
   doc.entities = doc.entities.filter((e) => e.id !== id);
+  // A set of entities loses it; a single entity field is left for the
+  // validator to point at, as before.
+  for (const { fields, params } of paramHolders(doc))
+    for (const f of fields)
+      if (f.kind === "entity_list" && Array.isArray(params[f.name]))
+        params[f.name] = params[f.name].filter((x: unknown) => x !== id);
 }
 
 /** Replace the condition with `id` wherever it is (null removes it). */
