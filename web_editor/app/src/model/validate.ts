@@ -400,6 +400,17 @@ export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null):
   const plainEntityIds = new Set(doc.entities.map((e) => e.id));
   const ctx: FieldContext = { entityIds, plainEntityIds, actionIds, controllers, map };
 
+  // A map named by its source or directory may leave its group empty; one
+  // named by neither needs a group (the validator's _check_map_named).
+  const m = doc.map;
+  if (m && typeof m.group === "string" && !m.group.trim() && !m.source && !m.directory)
+    out.push({
+      level: "error",
+      path: "map.group",
+      message:
+        "The map is not named: give its group (a built-in map such as 'nishishinjuku'), or the directory or source of its files.",
+    });
+
   const seen = new Map<string, string>();
   const noteId = (id: string, where: string) => {
     const before = seen.get(id);

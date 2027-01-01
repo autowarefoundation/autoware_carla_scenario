@@ -229,3 +229,21 @@ describe("browser validation", () => {
     expect("invalid" in doc.assertions).toBe(false);
   });
 });
+
+describe("a map named by nothing", () => {
+  const withMap = (m: Record<string, unknown>) => {
+    const doc = structuredClone(starter);
+    doc.map = { ...doc.map, ...m };
+    return validateDocument(doc, map).filter((i) => i.path === "map.group");
+  };
+  it("is refused with no group, source or directory", () => {
+    expect(withMap({ group: " ", source: null, directory: null })).toHaveLength(1);
+  });
+  it("is fine named by its directory or source", () => {
+    expect(withMap({ group: "", directory: "/maps/here" })).toEqual([]);
+    expect(withMap({ group: "", source: "https://example.com/map.git" })).toEqual([]);
+  });
+  it("is fine named by its group", () => {
+    expect(withMap({ group: "nishishinjuku" })).toEqual([]);
+  });
+});
