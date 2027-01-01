@@ -3007,7 +3007,21 @@ batch ends. A host without room fails the run before it starts
    move over the gap. A walker CARLA reports standing (one on its AI
    controller) is then not known yet on its first tick back (its
    acceleration on its first two)
-   (<a href="https://github.com/autowarefoundation/autoware_carla_scenario/issues/4359">#4359</a>).</li>
+   (<a href="https://github.com/autowarefoundation/autoware_carla_scenario/issues/4359">#4359</a>).
+   So do the actions that read a walker on some ticks only: <code>SetSpeedAction</code>
+   and <code>SpeedCapAction</code> relative to one (absent, hidden, or not the
+   selector's pick meanwhile), <code>PlayMotionAction</code>'s wait for its pedestrian
+   to stand (not checked while a repeating one plays), and a vehicle looking
+   at a walker in its way. The two speed actions forget the walker on a tick
+   they do not read it. Each vehicle (and each routed walker looking ahead of
+   itself) measures with a reader of its own, which starts over after a step
+   longer than one and a half of its own shortest step between reads -- or
+   of the world's tick, before it has taken one -- so a vehicle that has just
+   begun to look at a walker CARLA reports standing does not know its speed
+   until a later look (its third, if it looks only every other tick). A
+   relative speed not known yet commands nothing, and a speed cap sends
+   nothing and leaves what it sent last
+   (<a href="https://github.com/autowarefoundation/autoware_carla_scenario/issues/4600">#4600</a>).</li>
 <li>Each time the motion it holds is about to run out, it asks for more,
    generated from the motion shown so far.</li>
 </ol>
@@ -3152,7 +3166,7 @@ cache, are <code>backends.ardy</code> of the config (<a href="../backends/">Back
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 03:30:13 UTC"><span class="timeago" datetime="2026-12-28T03:30:13+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 03:30:13 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 01:16:34 UTC"><span class="timeago" datetime="2027-01-01T01:16:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 01:16:34 UTC">2027-01-01</span>
   </span>
 
     
