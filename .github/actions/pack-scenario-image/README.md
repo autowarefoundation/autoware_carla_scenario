@@ -34,5 +34,11 @@ framework's dependency closure, the framework wheels, the scenario -- ordered
 so that rebuilding a scenario against an unchanged lock and framework leaves
 the first three untouched, and pulling the new image transfers only the last.
 
+The runtime image carries no apt packages, git and git-lfs included, so it
+cannot fetch a map named by `map.source`: mount the map (`map.directory`) or a
+map cache filled on the host, as
+["Maps from a repository"](../../../autoware_carla_scenario/docs/docker.md#maps-from-a-repository)
+shows.
+
 Inputs, outputs, sizing, and how to build the same image by hand are documented
 in [`autoware_carla_scenario/docs/docker.md`](../../../autoware_carla_scenario/docs/docker.md).

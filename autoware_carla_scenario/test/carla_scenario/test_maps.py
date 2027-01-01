@@ -3470,6 +3470,30 @@ def _git_only_path(tmp_path: Path) -> str:
     return str(bin_dir)
 
 
+def test_without_git_a_cold_map_says_what_to_do_and_a_warm_one_resolves(
+    origin_repo: Path,
+    cache: GitMapCache,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A packed scenario image has no git (#4152): a map not yet cached is
+    refused naming the fixes, and one already in the cache still resolves."""
+    pinned = _uri(origin_repo, ref=_head(origin_repo))
+    with_git = os.environ["PATH"]
+    no_git = tmp_path / "no-git-bin"
+    no_git.mkdir()
+    monkeypatch.setenv("PATH", str(no_git))
+    with pytest.raises(MapCacheError, match="git is not installed") as caught:
+        resolve_map(pinned, cache=cache)
+    assert "map.directory" in str(caught.value)
+
+    monkeypatch.setenv("PATH", with_git)  # To fill the cache.
+    resolve_map(pinned, cache=cache)
+    monkeypatch.setenv("PATH", str(no_git))
+    resolved = resolve_map(pinned, cache=cache)
+    assert resolved.lanelet2_path.read_text() == _OSM
+
+
 class TestGitLfs:
     """git-lfs is needed for the maps that keep their files in it, and no others."""
 

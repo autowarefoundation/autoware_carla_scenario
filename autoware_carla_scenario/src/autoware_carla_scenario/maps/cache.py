@@ -1299,7 +1299,9 @@ class GitMapCache:
             )
         except FileNotFoundError as exc:
             raise MapCacheError(
-                "git is not installed, so a map repository cannot be cloned."
+                "git is not installed (or not on PATH), so a map repository "
+                "cannot be cloned: install git and git-lfs, or name a local "
+                "copy of the map with map.directory (docs/maps.md)."
             ) from exc
         except subprocess.TimeoutExpired:
             # Not chained: the timeout's message is the whole command line,

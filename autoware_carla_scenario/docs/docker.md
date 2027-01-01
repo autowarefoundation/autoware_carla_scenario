@@ -41,7 +41,7 @@ Only installed code:
 | Present | Absent |
 | --- | --- |
 | `/opt/venv` — the framework, the scenario package, their dependencies (typesafe-carla, with its native library, among them) | Source trees, `pyproject.toml`, tests, docs, git history |
-| | `uv`, wheels, build caches, a C compiler, any apt package at all |
+| | `uv`, wheels, build caches, a C compiler, any apt package at all (git and git-lfs among them, so a `map.source` map is [not fetched in the image](#maps-from-a-repository)) |
 
 The entry point is the `scenario` CLI and the working directory is `/work`,
 where Hydra writes its run directory.
@@ -479,3 +479,58 @@ Without `--network host`, pass the server address explicitly with
 `server.host=<address> server.port=2000`. Hydra writes under the working
 directory, so `/work` needs a volume for the results to outlive the container —
 the image runs as UID 1000, which must be able to write to it.
+
+### Maps from a repository
+
+A map named by `map.source` (a `git+https://...` URI, as `map=town10hd_opt`
+and most Scenario Editor exports name theirs) is fetched with git and git-lfs
+([HD Maps from a Git Repository](maps.md)), and the image has neither. A run
+whose map is not already on disk therefore stops at map resolution:
+
+```text
+MapCacheError: git is not installed (or not on PATH), so a map repository cannot be cloned: ...
+```
+
+Fetch the map on the host instead and hand it to the container, one of two
+ways.
+
+**Mount the map directory.** `map.directory` wins over `map.source`
+([From a local directory](maps.md#from-a-local-directory)), so the source the
+map group names needs no clearing. Any copy of the map directory will do; this
+one is where Autoware's setup unpacks it:
+
+```bash
+docker run --rm \
+  --network host \
+  --volume "$HOME/autoware_data/maps/autoware_maps/Town10HD_Opt:/maps/Town10HD_Opt:ro" \
+  --volume "$PWD/outputs:/work/outputs" \
+  my-scenario:latest \
+  scenario=my_scenario/default map=town10hd_opt map.directory=/maps/Town10HD_Opt
+```
+
+Nothing is cloned and no revision is recorded, so the run is not pinned to
+the source's commit: it reads whatever the directory holds.
+
+**Mount a filled map cache.** Resolve the map once on the host (run the
+scenario there, or `resolve_map(source)` from Python), then mount the cache
+root and point `AUTOWARE_DATA_DIR` at it ([Where maps are
+cached](maps.md#where-maps-are-cached); the cache is its `maps`
+subdirectory, or the directory `AUTOWARE_CARLA_SCENARIO_MAP_CACHE` names):
+
+```bash
+docker run --rm \
+  --network host \
+  --volume "$HOME/autoware_data:/autoware_data" \
+  --env AUTOWARE_DATA_DIR=/autoware_data \
+  --volume "$PWD/outputs:/work/outputs" \
+  my-scenario:latest \
+  scenario=my_scenario/default map=town10hd_opt
+```
+
+A source the cache already holds at its commit, with its files checked out,
+resolves without running git, so the run keeps its pin. A different commit, a
+map not resolved yet, or a `refresh` still needs git and fails as above.
+Mount the cache read-write where you can: the framework keeps what it derives
+from a map (its OpenDRIVE taken from CARLA, for one) beside it, and takes its
+lock file there. The container's user (UID 1000, or `--user`) must be able to
+read it, and to write it when mounted read-write.
