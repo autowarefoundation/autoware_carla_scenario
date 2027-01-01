@@ -252,6 +252,32 @@ def test_a_file_changed_since_the_record_is_collected(
     assert f"{TESTS}/test_limit.py" in selection["files"]
 
 
+@pytest.mark.parametrize(
+    ("source", "fixed"),
+    [
+        ("def test_a():\n    pkg.code()\n", True),
+        (
+            "import math\n_X = [math.pi]\n@mark.parametrize('x', _X)\ndef t(x): ...\n",
+            True,
+        ),
+        ("from pkg import X\n@mark.parametrize('x', X)\ndef t(x): ...\n", False),
+        ("import pkg.a\n@mark.parametrize('x', [pkg.a.X])\ndef t(x): ...\n", False),
+        # Through the file's own names.
+        (
+            "from pathlib import Path\ndef f():\n    return [*Path().glob('*')]\n"
+            "_X = f()\n@mark.parametrize('x', _X)\ndef t(x): ...\n",
+            False,
+        ),
+        ("from . import X\n@pytest.fixture(params=X)\ndef f(x): ...\n", False),
+        ("def pytest_generate_tests(metafunc): ...\n", False),
+    ],
+)
+def test_a_file_has_fixed_tests_if_nothing_outside_it_adds_to_them(
+    source: str, fixed: bool
+) -> None:
+    assert select_tests._has_fixed_tests(source) is fixed
+
+
 def test_a_run_leaves_out_the_selections_tests_and_files(tmp_path: Path) -> None:
     for name in ("one", "two"):
         (tmp_path / f"test_{name}.py").write_text(

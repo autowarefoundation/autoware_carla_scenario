@@ -15,9 +15,9 @@ record (``.github/workflows/ci.yml``):
   code that uses them instead.  Following whole modules would select nearly
   every test, as the package's ``__init__`` imports most of it.
 
-A test the record does not know runs, if its file changed since the record or has
-another test to run: a file with neither is not even collected, as collecting the
-whole suite takes longer than most selections take to run.  A change whose reach is not known (a
+A test the record does not know runs.  A test file with nothing to run is not even
+collected, as collecting the whole suite takes longer than most selections take to
+run: see :func:`_files_to_ignore`.  A change whose reach is not known (a
 configuration or data file, the lock, a ``conftest.py``) runs every test, and
 so does a missing record.  What the selection still misses, the nightly run,
 which runs everything, catches.
@@ -66,6 +66,11 @@ _HERE = Path(__file__).resolve().parent
 _PACKAGE = "autoware_carla_scenario/src/"
 _TESTS = "autoware_carla_scenario/test/"
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+#: The modules whose values are the same on every run of a test file's import.
+_INERT = {"__future__", "numpy", "pytest"} | (
+    sys.stdlib_module_names
+    - {"glob", "importlib", "inspect", "io", "os", "pathlib", "pkgutil", "subprocess"}
+)
 #: The ``.pth`` file that records the processes; it does nothing on its own.
 #: One a run: the tests of this module start a run within the run.
 _START_FILE = f"autoware_carla_scenario_record_process_{os.getpid()}.pth"
@@ -587,9 +592,56 @@ def affected_tests(root: Path, record: Record, base: str) -> set[str] | str:
     return selected
 
 
+def _has_fixed_tests(source: str) -> bool:
+    """Whether the tests of a test file follow from its own *source*.
+
+    Those parametrized over what the framework or a file holds do not: a change
+    elsewhere adds to them.  What the parameters are made of is followed
+    through the file, by name.
+    """
+    tree = ast.parse(source)
+    outside = {"open", "__file__", "globals", "vars"}
+    made_of: defaultdict[str, set[str]] = defaultdict(set)
+    pending: list[str] = []
+
+    def names(node: ast.AST) -> set[str]:
+        return {found.id for found in ast.walk(node) if isinstance(found, ast.Name)}
+
+    for statement in tree.body:
+        for name in _bound_names(statement):
+            made_of[name] |= names(statement)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.partition(".")[0] not in _INERT:
+                    outside.add(alias.asname or alias.name.partition(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or (node.module or "").partition(".")[0] not in _INERT:
+                outside.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, (ast.ClassDef, *_FUNCTIONS)):
+            if node.name == "pytest_generate_tests":
+                return False
+            made_of[node.name] |= names(node)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "parametrize":
+                pending += names(node)
+            elif node.func.attr == "fixture":
+                pending += names(node)
+    seen: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name not in seen:
+            seen.add(name)
+            pending += made_of.get(name, ())
+    return not seen & outside
+
+
 def _files_to_ignore(root: Path, record: Record, left_out: set[str]) -> list[str]:
-    """The test files with nothing to run: no recorded test that is not left
-    out, and none added since the record."""
+    """The test files with nothing to run: every recorded test is left out, and
+    there can be no other.
+
+    That is a file as it was when recorded, whose tests its source fixes.
+    """
     blobs = {}
     for entry in _git(root, "ls-files", "-s", "-z", _TESTS).split("\0")[:-1]:
         details, file = entry.split("\t", 1)
@@ -599,6 +651,7 @@ def _files_to_ignore(root: Path, record: Record, left_out: set[str]) -> list[str
         file
         for file in {_file_of(test) for test in left_out} - kept
         if blobs.get(file) == record.blobs.get(file, "")
+        and _has_fixed_tests((root / file).read_text())
     )
 
 
