@@ -31,7 +31,13 @@ from .geometry import (
     _segment_intersection,
     shared_lead,
 )
-from .model import JunctionSegmentSpec, KerbPassSpec, RouteMatch
+from .model import (
+    BEND_HALF_WINDOW_M,
+    BEND_STEP_M,
+    JunctionSegmentSpec,
+    KerbPassSpec,
+    RouteMatch,
+)
 from .stop_index import light_clearance_m
 
 if TYPE_CHECKING:
@@ -207,6 +213,48 @@ class RouteFrame:
                 if best is None or width < best[0]:
                     best = (width, int(lanelet.id), s)
         return best
+
+    def tightest_bend(
+        self,
+        start: float,
+        end: float,
+        half_window_m: float = BEND_HALF_WINDOW_M,
+        step_m: float = BEND_STEP_M,
+    ) -> Optional[tuple[float, int, float]]:
+        """``(radius, lanelet_id, route s)`` of the tightest bend of the
+        route's reference line between route s *start* and *end*, junctions
+        included; ``None`` where the line runs straight throughout (or is
+        too short to read a bend on).
+
+        The bend at route s ``s`` is the radius of the circle through the
+        line's points at ``s - half_window_m``, ``s`` and ``s + half_window_m``
+        (:data:`~.model.BEND_HALF_WINDOW_M`), read every *step_m*: not a
+        vertex's own angle, which a map's noise sets, but the turn the line
+        makes over a wheelbase or so, which a vehicle following it has to
+        make.  The window may reach past *start* and *end*, over the route's
+        lanelets; a point whose window runs off the reference line is not
+        read.
+        """
+        first = max(start, self._arc[0] + half_window_m)
+        last = min(end, self._arc[-1] - half_window_m)
+        if last < first:
+            return None
+        count = int(math.floor((last - first) / step_m + 1e-9))
+        stations = [first + i * step_m for i in range(count + 1)]
+        if stations[-1] < last - 1e-9:
+            stations.append(last)
+        best: Optional[tuple[float, float]] = None
+        for s in stations:
+            ax, ay, _ = self.reference(s - half_window_m)
+            bx, by, _ = self.reference(s)
+            cx, cy, _ = self.reference(s + half_window_m)
+            radius = _circumradius(ax, ay, bx, by, cx, cy)
+            if radius is not None and (best is None or radius < best[0]):
+                best = (radius, s)
+        if best is None:
+            return None
+        radius, s = best
+        return radius, self.locate(s)[0], s
 
     def route_s_of(self, lanelet_id: int, s: float) -> float:
         """Route s of the lanelet pose ``(lanelet_id, s)``, clamped to the route.
@@ -478,6 +526,7 @@ def ego_placement(
     side: str = "left",
     ego_width_m: Optional[float] = None,
     ego_length_m: Optional[float] = None,
+    ego_path_radius_m: Optional[float] = None,
 ) -> tuple[tuple[int, float], Optional[tuple[int, float]]]:
     """``((lanelet, s) of the ego's spawn, (lanelet, s) of its goal or None)``.
 
@@ -490,13 +539,18 @@ def ego_placement(
     routing graph must have a route (lane changes included) from the one to
     the other.  With *ego_width_m*, every lane of the route between the
     spawn and the goal (the route's end without one), outside junctions, must
-    be at least that wide (:meth:`RouteFrame.narrowest_lane`, #4295).
+    be at least that wide (:meth:`RouteFrame.narrowest_lane`, #4295).  With
+    *ego_path_radius_m* (the circle the ego's rear axle's centre draws at
+    full lock, :attr:`~.model.RouteSearchSpec.ego_path_radius_m`), the route
+    between them, junctions included, must bend no tighter
+    (:meth:`RouteFrame.tightest_bend`).
 
     Raises:
         ValueError: If the spawn is not on the route, not before the goal, has
             no lane *d_lane* across, or cannot reach the goal from there; or
             *side* is named by the traffic where nothing tells it; or a
-            lane of the route is narrower than *ego_width_m*.
+            lane of the route is narrower than *ego_width_m*; or the route
+            bends tighter than *ego_path_radius_m*.
     """
     # Every comparison with a NaN is false: without this, a NaN spawn_s
     # passes both checks below and locate() puts it on the last lanelet.
@@ -521,6 +575,7 @@ def ego_placement(
         spawn = _shift(frame, spawn[0], spawn[1], sign * d_lane)
     if not goal:
         _check_lane_width(frame, spawn_s, frame.length, ego_width_m)
+        _check_turning(frame, spawn_s, frame.length, ego_path_radius_m)
         no_goal: Optional[tuple[int, float]] = None
         return spawn, no_goal
     goal_s = goal_clear_of_stop_lines(
@@ -532,6 +587,7 @@ def ego_placement(
             f"spawn ({spawn_s:g} m)"
         )
     _check_lane_width(frame, spawn_s, goal_s, ego_width_m)
+    _check_turning(frame, spawn_s, goal_s, ego_path_radius_m)
     goal_at: Optional[tuple[int, float]] = frame.locate(goal_s)
     if d_lane and goal_at is not None:
         layer = frame.map.laneletLayer
@@ -578,6 +634,40 @@ def _check_lane_width(
             f"narrower than the ego ({ego_width_m:.3f} m): it cannot be driven "
             "inside its lane"
         )
+
+
+def _check_turning(
+    frame: RouteFrame, start: float, end: float, radius_m: Optional[float]
+) -> None:
+    """Refuse a route that bends, between route s *start* and *end*
+    (junctions included), tighter than the circle of *radius_m* the ego's
+    rear axle's centre draws at full lock (``None``: no check;
+    :meth:`RouteFrame.tightest_bend`)."""
+    if radius_m is None:
+        return
+    tightest = frame.tightest_bend(start, end)
+    if tightest is not None and tightest[0] < radius_m:
+        radius, lanelet_id, s = tightest
+        raise ValueError(
+            f"the route bends on a {radius:.2f} m radius at route s {s:.1f} m "
+            f"(lanelet {lanelet_id}), tighter than the ego turns ({radius_m:.3f} "
+            "m, its rear axle's centre at full lock): it cannot follow the route "
+            "there"
+        )
+
+
+def _circumradius(
+    ax: float, ay: float, bx: float, by: float, cx: float, cy: float
+) -> Optional[float]:
+    """The radius of the circle through the three points; ``None`` when they
+    are in a line (or two coincide)."""
+    cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    ab = math.hypot(bx - ax, by - ay)
+    bc = math.hypot(cx - bx, cy - by)
+    ca = math.hypot(ax - cx, ay - cy)
+    if abs(cross) <= 1e-12 * max(ab * ca, 1e-12) or min(ab, bc) <= 1e-9:
+        return None
+    return ab * bc * ca / (2.0 * abs(cross))
 
 
 def _lane_widths(

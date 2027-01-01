@@ -1805,6 +1805,142 @@ def test_an_unrouted_vehicle_added_off_the_lane_centre_keeps_it_once_added() -> 
     assert validate_document(c.document).errors == ()
 
 
+def _teleported_relative(position: dict[str, Any]) -> dict[str, Any]:
+    """The base scenario with npc teleported 3 s in to *position*."""
+    tree = _base()
+    teleport = {"PrivateAction": {"TeleportAction": {"Position": position}}}
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 3, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(_act("warp", "npc", [_event("warp", [when], teleport)]))
+    return tree
+
+
+def _infos(c: Conversion) -> list[str]:
+    return [str(d) for d in c.diagnostics if d.severity == "info"]
+
+
+def test_a_teleport_relative_to_an_entity_is_placed_where_it_is_as_it_fires() -> None:
+    """#4525: not from where the reference spawned."""
+    c = _convert(
+        _teleported_relative(
+            {
+                "RelativeObjectPosition": {
+                    "entityRef": "ego",
+                    "dx": 30,
+                    "dy": -1,
+                    "Orientation": {"type": "relative", "h": 0.1},
+                }
+            }
+        )
+    )
+    assert _errors(c) == []
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    # By the reference points ssv2 places by: npc's box centre 1.4 m ahead
+    # of its own (turned 0.1 rad), the ego's origin taken as its box centre,
+    # 1.4 m ahead of its reference point.
+    assert warp.params == {
+        "relative_to": {"entity": "ego", "dx": 29.993, "dy": -0.86, "dyaw": 0.1}
+    }
+    assert not any("from where ego spawns" in i for i in _infos(c))
+    assert any("against where ego is as it fires" in i for i in _infos(c))
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_teleport_along_an_entity_s_lane_keeps_the_offset_it_is_put_at() -> None:
+    c = _convert(
+        _teleported_relative(
+            {
+                "RelativeLanePosition": {
+                    "entityRef": "ego",
+                    "dLane": -1,
+                    "ds": 30,
+                    "offset": 0.5,
+                }
+            }
+        )
+    )
+    assert _errors(c) == []
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert warp.params == {
+        "relative_to": {"entity": "ego", "ds": 30.0, "offset": 0.5, "d_lane": -1},
+        "lane_offset_m": 0.5,
+    }
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_relative_position_with_an_absolute_heading_is_placed_as_it_spawns() -> None:
+    """relative_to says no absolute heading: from where the ego spawns, as
+    before, and said."""
+    c = _convert(
+        _teleported_relative(
+            {
+                "RelativeObjectPosition": {
+                    "entityRef": "ego",
+                    "dx": 30,
+                    "dy": 0,
+                    "Orientation": {"type": "absolute", "h": 0.0},
+                }
+            }
+        )
+    )
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert "relative_to" not in warp.params and warp.params["lanelet_id"] > 0
+    assert any("from where ego spawns" in i for i in _infos(c))
+
+
+def test_a_vehicle_added_relative_to_an_entity_is_placed_as_it_is_added() -> None:
+    tree = _base()
+    privates = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]
+    tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"] = [
+        p for p in privates if p["entityRef"] != "npc"
+    ]
+    add = {
+        "GlobalAction": {
+            "EntityAction": {
+                "entityRef": "npc",
+                "AddEntityAction": {
+                    "Position": {
+                        "RelativeLanePosition": {
+                            "entityRef": "ego",
+                            "dLane": 0,
+                            "ds": 40,
+                            "offset": 0,
+                        }
+                    }
+                },
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 5, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(_act("add", "npc", [_event("add", [when], add)]))
+    c = _convert(tree)
+    assert _errors(c) == []
+    (spawn,) = [a for a in c.document.actions if a.type == "spawn"]
+    assert spawn.params == {
+        "relative_to": {"entity": "ego", "ds": 40.0, "offset": 0.0, "d_lane": 0}
+    }
+    # Declared where the ego spawned, for a run that cannot place it.
+    npc = c.document.entity("npc")
+    assert npc is not None and npc.spawn.hidden and npc.spawn.lanelet_id > 0
+    (speed,) = [
+        a for a in c.document.actions if a.actor == "npc" and a.type == "set_speed"
+    ]
+    assert speed.params["target_speed_kmh"] > 0
+    assert not any("from where ego spawns" in i for i in _infos(c))
+    assert validate_document(c.document).errors == ()
+
+
 def _relative_to_the_ego(lanelet: int, s: float, ds: float, d_lane: int = 0) -> Any:
     """The base scenario with the ego on *lanelet* at *s* and the NPC placed
     ``ds`` on along its lane (``dLane`` lanes across) from it."""

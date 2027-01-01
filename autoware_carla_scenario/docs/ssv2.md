@@ -62,12 +62,12 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | `SpeedAction` (absolute, relative; step or rate) | `set_speed` / `set_relative_speed` / `walk_straight` |
 | `LaneChangeAction` | `lane_change`: a side, crossing from halfway along the distance it gives; to the lane it is on, `keep` |
 | `AcquirePositionAction`, `AssignRouteAction`, `FollowTrajectoryAction` | `routing` (an Autoware ego's goal) |
-| `AddEntityAction`, `DeleteEntityAction` | `spawn`, `despawn` |
+| `AddEntityAction`, `DeleteEntityAction` | `spawn`, `despawn`; a `RelativeObjectPosition` or `RelativeLanePosition` as its `relative_to` |
 | traffic signal state and controller actions | `traffic_signal`, `traffic_signal_controller` |
 | `exitSuccess` / `exitFailure`, the storyboard's stop trigger | pass and fail assertions |
 | conditions (time, reach, distance, relative distance, speed, relative speed, acceleration, standstill, collision, headway, TTC, storyboard element state, signals, parameters), with `delay` and `conditionEdge` | the framework's conditions; an edge as a change it has seen; a delayed `SimulationTimeCondition` greater than a time later by the delay (an expression threshold `${t0 * 2}` delayed 1 s is `${(t0 * 2) + 1}`), any other delayed condition `persistent` for the delay |
 | numeric parameters and `${...}` expressions | document parameters and expressions |
-| `TeleportAction` during the run | `teleport` (a vehicle, pedestrian or prop; not the ego) |
+| `TeleportAction` during the run | `teleport` (a vehicle, pedestrian or prop; not the ego); a `RelativeObjectPosition` or `RelativeLanePosition` as its `relative_to` |
 | `ManeuverGroup` `CatalogReference` | its maneuvers, with the parameters it assigns, declared by the entry or not |
 | `RelativeHeadingCondition(entity[, lane, s])` | `relative_heading`, in radians |
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
@@ -256,6 +256,25 @@ Where the frameworks differ, the document does what ssv2 does:
   and an added entity are placed with the box centre where ssv2 has it: the
   `Center`'s `x` along the entity's heading and `y` across it. Placed at
   ssv2's place, a vehicle whose `Center` is 1.4 m ahead sat 1.4 m behind.
+* ssv2 resolves a relative position when the action runs. In the init phase
+  that is where the reference entity spawns, and the spawn is placed from
+  there. A teleport during the run and an added entity are placed against
+  where the reference is as the action fires, with the card's `relative_to`
+  ([Placed against another entity](logical_scenarios.md#placed-against-another-entity-relative_to)):
+  a `RelativeObjectPosition` as `dx`, `dy` in its frame, a
+  `RelativeLanePosition` as `d_lane`, `ds`, `offset` along its lane, a
+  relative `Orientation` as `dyaw`. `dx` and `ds` are measured between the
+  reference points, with the reference's origin taken as its box centre.
+  Past a fork, the run goes on along the lane that turns least (then the
+  lowest id), as any relative lane place does, where the importer's own
+  placement from the spawn goes straight on: the two can differ there.
+  An added entity is declared where its place is from the reference's spawn,
+  which the run uses while the reference is not in the scene. A
+  `RelativeWorldPosition`, an absolute `Orientation` and a `dsLane` have no
+  `relative_to` form: the first two are placed from where the reference
+  spawns, as in the init phase, and a `dsLane` is left out (an
+  error). So a `RelativeWorldPosition` during the run still lands where the
+  reference started, not where it is as the action fires.
 
 Beyond what ssv2 runs, the importer accepts a `RelativeLanePosition`:
 scenario_simulator_v2 does not implement it (its interpreter throws

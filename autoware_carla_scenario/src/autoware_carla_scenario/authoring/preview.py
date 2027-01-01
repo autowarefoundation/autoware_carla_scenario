@@ -49,7 +49,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import math
 import os
 import shutil
 import sys
@@ -63,6 +62,7 @@ from ..hydra_override import (
     quote_value,
     refuse_interpolation,
 )
+from ..route.model import rear_axle_radius_m
 from .models import ScenarioDocument
 from .road_user_bounds import (
     EGO_ACCEL_PARAMETER,
@@ -169,17 +169,15 @@ def preview_policy_settings(document: ScenarioDocument) -> dict[str, Any]:
             "specified_vehicle a minimum_turning_radius_m"
         )
     wheelbase, track = vehicle.wheelbase_m, vehicle.wheel_tread_m
-    if wheelbase is not None and track is not None and radius > wheelbase:
-        rear_axle_m = math.sqrt(radius * radius - wheelbase * wheelbase) - track / 2.0
-        if rear_axle_m <= 0.0:
-            raise NoEgoTurning(
-                f"{document.id}: the ego {ego.id!r}'s specified_vehicle turns "
-                f"no circle: a {radius} m radius for a {wheelbase} m wheelbase "
-                f"and a {track} m track leaves the rear axle's centre none"
-            )
-        curvature = 1.0 / rear_axle_m
-    else:
-        curvature = 1.0 / radius
+    try:
+        # As a route search holds its routes to (route.ego_path_radius_m).
+        curvature = 1.0 / rear_axle_radius_m(radius, wheelbase, track)
+    except ValueError:
+        raise NoEgoTurning(
+            f"{document.id}: the ego {ego.id!r}'s specified_vehicle turns "
+            f"no circle: a {radius} m radius for a {wheelbase} m wheelbase "
+            f"and a {track} m track leaves the rear axle's centre none"
+        ) from None
     bounds = bounds_of_document(document.to_yaml_dict())
     if bounds["missing"]:
         raise NoRoadUserBounds(

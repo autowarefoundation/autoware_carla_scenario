@@ -2334,6 +2334,20 @@ class RouteSearch(_Node):
         kerb_pass: A road user passing the ego on its kerb side, and the
             room a match must have for it (:class:`KerbPass`); needs
             *ego_width_m*.  ``None`` checks no room.
+        ego_minimum_turning_radius_m: How tight the ego turns (m): the
+            circle its outer front wheel's centre draws at full lock, a
+            specified ego's ``minimum_turning_radius_m``.  A match whose
+            route bends tighter, between the ego's spawn and its goal,
+            junctions included, than the ego's rear axle's centre can follow
+            is skipped, as one too narrow for it is.  ``None`` checks no
+            bend.
+        ego_wheelbase_m: The ego's wheelbase (m), a specified ego's
+            ``wheelbase_m``: with *ego_wheel_tread_m*, what turns
+            *ego_minimum_turning_radius_m* into the rear axle's circle
+            (``sqrt(R^2 - L^2) - T / 2``); without them the search holds
+            the route to *ego_minimum_turning_radius_m* itself.
+        ego_wheel_tread_m: The ego's front track (m), a specified ego's
+            ``wheel_tread_m``; given with *ego_wheelbase_m* or not at all.
         kerb_offset: Whether each case is given the kerb's largest distance
             from the route's centreline over the route's first segment, from
             the ego's spawn to the segment's end, as
@@ -2360,6 +2374,13 @@ class RouteSearch(_Node):
     road_user_width_m: Optional[PositiveNumberOrExpression] = None
     ego_length_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
     kerb_pass: Optional[KerbPass] = None
+    ego_minimum_turning_radius_m: Optional[float] = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
+    ego_wheelbase_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    ego_wheel_tread_m: Optional[float] = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
     kerb_offset: bool = False
 
     @field_validator(
@@ -2381,6 +2402,9 @@ class RouteSearch(_Node):
         "ego_width_m",
         "road_user_width_m",
         "ego_length_m",
+        "ego_minimum_turning_radius_m",
+        "ego_wheelbase_m",
+        "ego_wheel_tread_m",
         mode="before",
     )(_refuse_bool)
     _read_side = field_validator("ego_spawn_side", mode="before")(

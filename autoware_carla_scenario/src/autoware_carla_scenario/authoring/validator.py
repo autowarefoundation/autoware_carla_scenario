@@ -66,6 +66,7 @@ from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
     parse_vertices,
+    relative_to_form,
     relative_vertex_problems,
     vertex_problems,
 )
@@ -1315,6 +1316,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_reverse(out, path, node)
     if node.type == "spawn":
         _check_spawn(out, path, node)
+    if node.type in ("spawn", "teleport"):
+        _check_relative_to(out, path, node)
     if node.type in ("spawn", "despawn"):
         _check_spawn_target(out, path, node)
     if node.type in ("construction_zone", "urban_construction_zone", "stalled_object"):
@@ -1731,6 +1734,82 @@ def _check_spawn(out: _Collector, path: str, node: ActionNode) -> None:
             out.error(f"{path}.{key}", f"{what} must not be negative.", node.id)
 
 
+def _relative_to(holder: object) -> Optional[dict[str, Any]]:
+    """The ``relative_to`` record of a Spawn or Teleport card, when it has
+    one (a mapping; another value is the field check's to report)."""
+    if not isinstance(holder, ActionNode) or holder.type not in ("spawn", "teleport"):
+        return None
+    record = holder.params.get("relative_to")
+    return record if isinstance(record, dict) else None
+
+
+def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
+    """A Spawn or Teleport card's ``relative_to`` (#4525) is written in one
+    form -- the entity's frame or its lane -- against an entity other than
+    the one the card places, and takes the place of the card's lanelet (and
+    route pose, and its s, t and heading): it is placed there as the card
+    fires, not on a lanelet.
+    That the entity exists is the record's field check."""
+    record = _relative_to(node)
+    if record is None:
+        return
+    where = f"{path}.relative_to"
+    try:
+        relative_to_form(record)
+    except ValueError as exc:
+        out.error(where, f"Relative to an entity: {exc}.", node.id)
+    entity = record.get("entity")
+    if (
+        not _is_blank(entity)
+        and node.actor is not None
+        and str(entity) == str(node.actor)
+    ):
+        out.error(
+            f"{where}.entity",
+            "A card cannot place its entity relative to itself: name another "
+            "entity.",
+            node.id,
+        )
+    given = []
+    if _has_lanelet(node):
+        given.append("a lanelet")
+    # Left at 0 (or empty), as a card's unused place fields are: any other
+    # value would be read nowhere.
+    # A ``${...}`` expression (a parameter, a swept value) counts as given.
+    # (``searches`` holds lanelet parameters only: a swept s, t or heading
+    # reaches the card as such an expression.)
+    for key in ("s", "t", "heading"):
+        raw = node.params.get(key)
+        value = _number(node.params, key)
+        if (value is not None and value != 0.0) or (
+            isinstance(raw, str) and "${" in raw
+        ):
+            given.append(key)
+    route = node.params.get("route_pose")
+    if node.type == "spawn" and route and not _is_blank(route):
+        given.append("a route pose")
+    if given:
+        out.error(
+            where,
+            "A place relative to an entity takes the place of the card's "
+            f"other place, but the card also gives {', '.join(given)}: clear "
+            "those, or the relative place.",
+            node.id,
+        )
+
+
+def _has_lanelet(node: ActionNode) -> bool:
+    """Whether *node*'s ``lanelet_id`` names a lanelet: above 0, or one the
+    sweep searches for or derives."""
+    choice = node.searches.get("lanelet_id")
+    if choice is not None and (choice.searching or choice.deriving):
+        return True
+    lanelet = node.params.get("lanelet_id")
+    if _is_blank(lanelet) or not _coercible_float(lanelet):
+        return False
+    return int(float(str(lanelet))) > 0
+
+
 def _check_spawn_target(out: _Collector, path: str, node: ActionNode) -> None:
     """A Spawn or Despawn card acts on a declared entity (its actor) or on a
     prop (its name), exactly one of the two, as SpawnAction and DespawnAction
@@ -1797,6 +1876,8 @@ def _has_place(node: ActionNode | ConditionNode) -> bool:
     lanelet the sweep searches for or derives (a missing default is
     :func:`_check_lanelet_slots`'s warning)."""
     params = node.params
+    if _relative_to(node) is not None:
+        return True
     route = params.get("route_pose")
     if route and not _is_blank(route):
         return True
@@ -5227,6 +5308,8 @@ def _check_required_lanelets(out: _Collector, document: ScenarioDocument) -> Non
             continue
         if _zone_on_route(holder):
             continue  # its lane is where its route pose lands
+        if _relative_to(holder) is not None:
+            continue  # placed against an entity as it fires
         out.error(
             slot.key,
             f"{field_spec.label} is required: pick a lanelet ({spec.title}).",
