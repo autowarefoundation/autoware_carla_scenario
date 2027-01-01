@@ -1149,7 +1149,10 @@ children:
 `signed` in the lane frame measures how far the target is ahead of the
 subject along the road, the way the subject faces, negative behind it
 (`coordinate.lane_distance.lane_offset`), so it reads the same whether the ego
-is moving or stopped. In the entity frame it keeps the side of a
+is moving or stopped. With `edge_to_edge` there, each box's reach along the
+way the subject faces comes off (a half length, or a half width for one
+square across), as `relative_clearance`'s `free_space` takes it, zero while
+the two overlap and keeping its side. In the entity frame it keeps the side of a
 `LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)
 positive, behind it (or to its right) negative; with `edge_to_edge`, the gap
 between the boxes keeps that side and is zero while they overlap along the
@@ -1184,8 +1187,10 @@ ego's left. So "npc1 came into the ego's way ahead of it" is
              rule: greater_than, distance: 0.0}
 ```
 
-It needs the scenario's route, as `route_progress` does; a headway and a
-time to collision refuse it.
+It needs the scenario's route, as `route_progress` does: in a document with
+no route search the validator refuses it at its `measure`, in a trigger, a
+waypoint condition, an assertion or a composition's child (not yet in a
+selector's `where`). A headway and a time to collision refuse it.
 
 A pedestrian routed in `driver` mode is walked by CARLA's own walker
 controller (`controller.ai.walker`) where the map has a pedestrian navigation

@@ -682,22 +682,89 @@ class TestRefusedCombinations:
 
         assert condition.get_details()["edge_to_edge"] is True
 
-    def test_a_lane_distance_cannot_be_edge_to_edge(self) -> None:
-        """Bumper to bumper along a curve needs the boxes put on the road.
+    def test_a_lane_distance_may_be_edge_to_edge(self) -> None:
+        """Between the boxes along the road is measured (#4661), as
+        RelativeClearanceCondition's free space is."""
+        condition = EntityDistanceCondition(
+            source="a",
+            target="b",
+            value=1.0,
+            edge_to_edge=True,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="both",
+        )
 
-        Refused rather than quietly measured centre to centre: that is wrong by
-        about a vehicle length, which at a close-quarters threshold is most of
-        the threshold.
-        """
-        with pytest.raises(ValueError, match="edge_to_edge is not available"):
-            EntityDistanceCondition(
-                source="a",
-                target="b",
-                value=1.0,
-                edge_to_edge=True,
-                coordinate_system=DistanceCoordinateSystem.LANE,
-                label="both",
-            )
+        assert condition.get_details()["edge_to_edge"] is True
+
+
+def _boxed(role: str, s: float, half_length: float = 2.0) -> MagicMock:
+    """A vehicle on :data:`ROAD`'s centre at *s*, facing along it, with a box
+    *half_length* m long either way of its middle and 1 m wide."""
+    pose = _at(s)
+    dx, dy = _road_direction(s)
+    actor = _actor(role, pose)
+    actor.get_transform.return_value = carla.Transform(
+        carla.Location(pose.x, pose.y, pose.z),
+        carla.Rotation(yaw=math.degrees(math.atan2(dy, dx))),
+    )
+    actor.bounding_box = carla.BoundingBox(
+        carla.Location(0.0, 0.0, 0.0), carla.Vector3D(half_length, 1.0, 0.75)
+    )
+    return actor
+
+
+class TestBetweenTheBoxesAlongTheRoad:
+    """#4661: an ssv2 ``freespace`` distance in the lane frame."""
+
+    @staticmethod
+    def _distance(world: MagicMock, **kwargs: object) -> float:
+        condition = EntityDistanceCondition(
+            source="Ego",
+            target="npc1",
+            value=0.0,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="boxes",
+            **kwargs,  # type: ignore[arg-type]
+        )
+        measured = condition._measure(world)
+        assert measured is not None
+        return measured
+
+    @staticmethod
+    def _reach(source: MagicMock, target: MagicMock, half_length: float) -> float:
+        """How far the two boxes reach along the way *source* faces: its half
+        length, and *target*'s box turned by the bend between them."""
+        turn = math.radians(
+            target.get_transform().rotation.yaw - source.get_transform().rotation.yaw
+        )
+        return 2.0 + half_length * abs(math.cos(turn)) + abs(math.sin(turn))
+
+    def test_each_box_s_reach_comes_off(self, loaded_map: MapManager) -> None:
+        source, target = _boxed("Ego", 10.0), _boxed("npc1", 30.0, half_length=2.5)
+        world = _world(source, target)
+
+        centres = self._distance(world)
+        boxes = self._distance(world, edge_to_edge=True)
+
+        assert centres == pytest.approx(20.0, abs=0.05)
+        # About a half length each: road 144 bends a little between them.
+        assert boxes == pytest.approx(centres - self._reach(source, target, 2.5))
+        assert boxes == pytest.approx(20.0 - 2.0 - 2.5, abs=0.3)
+
+    def test_signed_it_keeps_its_side(self, loaded_map: MapManager) -> None:
+        source, target = _boxed("Ego", 30.0), _boxed("npc1", 10.0)
+        world = _world(source, target)
+
+        behind = self._distance(world, signed=True)
+        boxes = self._distance(world, edge_to_edge=True, signed=True)
+
+        assert behind < 0
+        assert boxes == pytest.approx(behind + self._reach(source, target, 2.0))
+
+    def test_overlapping_boxes_are_nothing_apart(self, loaded_map: MapManager) -> None:
+        world = _world(_boxed("Ego", 10.0), _boxed("npc1", 13.0))
+
+        assert self._distance(world, edge_to_edge=True) == 0.0
 
 
 # ---------------------------------------------------------------------------

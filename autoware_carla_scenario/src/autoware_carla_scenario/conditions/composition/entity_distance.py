@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...coordinate.lane_distance import lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
 from ...entity_role import EntityRole
 from ...enum_settings import bool_setting, enum_setting
+from ...kinematics import Vector3
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
 from .base import CompositionCondition, DistanceCoordinateSystem
-from .distance_measure import RelativeDistanceType, separation
+from .distance_measure import RelativeDistanceType, half_extent_along, separation
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -36,7 +38,10 @@ class EntityDistanceCondition(CompositionCondition):
       and a following-distance or cut-in scenario means the second.
     * *edge_to_edge* measures between the bounding boxes rather than between
       the centres.  The difference is about a vehicle length, which at a 5 m
-      threshold is most of the threshold.
+      threshold is most of the threshold.  Along the road, each box's reach
+      along the way the source faces comes off, as
+      :class:`~autoware_carla_scenario.conditions.relative_clearance.RelativeClearanceCondition`'s
+      *free_space* takes it.
 
     This is the relational counterpart of
     :class:`~autoware_carla_scenario.conditions.composition.speed.SpeedCondition`:
@@ -55,8 +60,11 @@ class EntityDistanceCondition(CompositionCondition):
             A lane-frame distance is along the road by construction, so only
             the euclidean and longitudinal values mean anything there.
         edge_to_edge: Measure between the bounding boxes rather than the
-            centres, clamped at zero once they overlap.  Off by default,
-            OpenSCENARIO's ``freespace``, and not available in the lane frame.
+            centres, clamped at zero once they overlap.  Off by default;
+            OpenSCENARIO's ``freespace``.  In the lane frame the distance
+            along the road less each box's reach along the way the source
+            faces (a half length, or a half width for one square across),
+            keeping its sign when *signed*.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         signed: Measure which side of the source the target is on, rather
             than how far apart.  In the lane frame, ahead (positive) or behind
@@ -99,10 +107,6 @@ class EntityDistanceCondition(CompositionCondition):
               road is one-dimensional; there is no across-it to report.
             * a euclidean distance, or *vertical*, in the route frame, which
               has only its two ground-plane axes.
-            * *edge_to_edge* in the lane frame.  Bumper-to-bumper along a curve
-              needs the boxes projected onto the road, which this does not do,
-              and quietly measuring centre to centre instead would make a
-              close-quarters scenario pass for the wrong reason.
 
             Each is refused rather than resolved, because resolving it silently
             would leave the document saying something the run does not do.
@@ -177,12 +181,6 @@ class EntityDistanceCondition(CompositionCondition):
                 "no lateral component to report; measure the lateral offset in "
                 "the entity frame"
             )
-        if in_lane and edge_to_edge:
-            raise ValueError(
-                "edge_to_edge is not available in the lane frame: bumper to "
-                "bumper along a curve needs the bounding boxes projected onto "
-                "the road"
-            )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
         self._target = str(target)
@@ -242,16 +240,21 @@ class EntityDistanceCondition(CompositionCondition):
             # something -- unlike a headway, a separation has no direction.
             src_loc = source.get_location()
             tgt_loc = target.get_location()
+            yaw = float(source.get_transform().rotation.yaw)
+            along: Optional[float]
             if self._signed:
-                yaw = float(source.get_transform().rotation.yaw)
-                return lane_offset(
+                along = lane_offset(
                     CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
                     CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
                 )
-            return lane_separation(
-                CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0),
-                CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
-            )
+            else:
+                along = lane_separation(
+                    CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0),
+                    CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
+                )
+            if along is None or not self._edge_to_edge:
+                return along
+            return _free_along(source, target, along, yaw)
 
         if self._coordinate_system is DistanceCoordinateSystem.ROUTE:
             from .route_distance import route_place, route_separation  # noqa: PLC0415
@@ -311,3 +314,17 @@ class EntityDistanceCondition(CompositionCondition):
             ),
             elapsed_seconds=elapsed,
         )
+
+
+def _free_along(
+    source: "carla.Actor", target: "carla.Actor", along: float, yaw: float
+) -> float:
+    """*along*, a distance along the road from *source* to *target*, between
+    their bounding boxes: less each box's reach along the way the source faces
+    (*yaw*, degrees), clamped at zero while they overlap, keeping its sign --
+    as :class:`~..relative_clearance.RelativeClearanceCondition` measures free
+    space."""
+    heading = math.radians(yaw)
+    forward = Vector3(math.cos(heading), math.sin(heading), 0.0)
+    reach = half_extent_along(source, forward) + half_extent_along(target, forward)
+    return math.copysign(max(0.0, abs(along) - reach), along)
