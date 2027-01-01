@@ -289,7 +289,8 @@ def test_a_teleport_during_the_run_moves_the_entity() -> None:
     assert _errors(c) == []
     (action,) = [a for a in c.document.actions if a.type == "teleport"]
     assert action.actor == "npc"
-    assert (action.params["lanelet_id"], float(action.params["s"])) == (183, 90.0)
+    # The box centre, 1.4 m ahead of the reference point ssv2 places.
+    assert (action.params["lanelet_id"], float(action.params["s"])) == (183, 91.4)
     assert validate_document(c.document).errors == ()
 
 
@@ -1129,3 +1130,29 @@ def test_an_initial_speed_taken_on_at_a_rate_starts_from_rest(
     assert speed.params["target_speed_kmh"] == pytest.approx(36.0)
     if shape == "linear":
         assert speed.params["rate_kmh_s"] == pytest.approx(3.6)
+
+
+@pytest.mark.parametrize(
+    ("heading", "s", "t"), [(0.0, 12.0, 0.5), (math.pi, 8.0, -0.5)]
+)
+def test_an_entity_spawns_with_its_box_centre_where_ssv2_has_it(
+    heading: float, s: float, t: float
+) -> None:
+    # ssv2 places an entity by its reference point, with its box Center
+    # offset from it in the entity's frame; the framework places the centre.
+    tree = _base()
+    npc = next(
+        o
+        for o in tree["OpenSCENARIO"]["Entities"]["ScenarioObject"]
+        if o["name"] == "npc"
+    )
+    npc["Vehicle"]["BoundingBox"]["Center"] = {"x": 2.0, "y": 0.5, "z": 0.75}
+    init = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"][1]
+    lane = init["PrivateAction"][0]["TeleportAction"]["Position"]["LanePosition"]
+    lane["s"] = 10
+    lane["Orientation"]["h"] = heading
+    c = _convert(tree)
+    assert _errors(c) == []
+    (model,) = [e for e in c.document.entities if e.id == "npc"]
+    assert float(model.spawn.s.value) == pytest.approx(s)
+    assert model.spawn.t == pytest.approx(t)

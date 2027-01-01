@@ -1362,6 +1362,38 @@ class _Translation:
             model.spawn.heading,
         )
 
+    def _box_centred(self, place: _Place, name: str, path: str) -> _Place:
+        """*place*, where ssv2 puts entity *name*'s reference point, moved to
+        where the entity's box centre then is.
+
+        ssv2 places an entity by its reference point (a vehicle's rear axle),
+        and its ``BoundingBox`` ``Center`` is the box's offset from that point
+        in the entity's frame. The framework places an entity by its box
+        centre, so a vehicle spawned at ssv2's place sat that far behind."""
+        entity = self.entities.get(name)
+        if entity is None:
+            return place
+        centre = child(child(entity.node, "BoundingBox"), "Center")
+        if centre is None:
+            return place
+        try:
+            x = entity.values.number(attr(centre, "x", "0"))
+            y = entity.values.number(attr(centre, "y", "0"))
+        except Unsupported as why:
+            self.warn(path, f"placed by its reference point: {why}")
+            return place
+        if not (x or y):
+            return place
+        cos, sin = math.cos(place.heading), math.sin(place.heading)
+        along = round(x * cos - y * sin, 4)
+        across = round(x * sin + y * cos, 4)
+        s = place.s
+        if isinstance(s, str):
+            s = "${(" + s[2:-1] + ") + " + f"{along:g}" + "}" if along else s
+        else:
+            s = s + along
+        return _Place(place.lanelet_id, s, place.t + across, place.heading)
+
     def _relative(self, kind: str, body: Node, path: str) -> _Place:
         """A position relative to an entity, from where that entity spawns
         (ssv2 resolves it when the action runs: in the init phase, that is
@@ -1681,7 +1713,9 @@ class _Translation:
         kind, body = choice(action)
         inner_kind, inner = choice(body)
         if kind == "TeleportAction":
-            place = self.place(child(body, "Position"), path, expr=True)
+            place = self._box_centred(
+                self.place(child(body, "Position"), path, expr=True), name, path
+            )
             model.spawn = SpawnSpec(
                 lanelet_id=place.lanelet_id,
                 s=SValue(value=place.s),
@@ -2549,7 +2583,11 @@ class _Translation:
                 raise Unsupported("a teleport of no entity")
             if entity.kind == "ego":
                 raise Unsupported("a teleport of the ego during the run")
-            place = self.place(child(body, "Position"), path, expr=True)
+            place = self._box_centred(
+                self.place(child(body, "Position"), path, expr=True),
+                entity.name,
+                path,
+            )
             return (
                 "teleport",
                 {
@@ -2828,7 +2866,9 @@ class _Translation:
             if entity is None:
                 raise Unsupported(f"{name} is not an entity of the document")
             if action_kind == "AddEntityAction":
-                place = self.place(child(action, "Position"), path)
+                place = self._box_centred(
+                    self.place(child(action, "Position"), path), name, path
+                )
                 model = self.models[entity.id]
                 if model.kind == "ego":
                     raise Unsupported("adding the ego during the run")

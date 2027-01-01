@@ -48,11 +48,12 @@ needs no map.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..value_text import shown
+from .case_choice import override_key
 from .distributions import ValuesDistribution, enumerate_values
 from .grid_text import CASE_TAGS_KEY as CASE_TAGS_KEY
 from .grid_text import TAG_PATTERN as TAG_PATTERN
@@ -61,6 +62,8 @@ from .relations import (
     Relation,
     Term,
     constant_value,
+    element_value,
+    indexed_key,
     parse_relation,
     parse_term,
     type_of,
@@ -71,9 +74,11 @@ __all__ = [
     "Grid",
     "TAG_PATTERN",
     "case_values",
+    "config_held",
     "config_interpolated",
     "config_sources",
     "config_under",
+    "overridden_values",
     "parse_grid",
 ]
 
@@ -344,36 +349,91 @@ def _tag_filter(value: Any, tags: Mapping[str, Relation]) -> tuple[str, ...]:
     return wanted
 
 
+def overridden_values(
+    keys: Collection[str],
+    overrides: Sequence[str],
+    defaults: Mapping[str, Any],
+) -> dict[str, Any]:
+    """What *overrides* (the case's, then the run's; the last setting it
+    wins) set each of *keys* to, as Hydra reads them, as a relation's
+    constant (:func:`.relations.constant_value`); a key none sets is left
+    out.  An element key (``scenario.route.segment_ends[0]``,
+    :func:`.relations.indexed_key`) reads its list's override: its element
+    (:func:`.relations.element_value`), ``None`` past the list's end.  An
+    override setting a key to null (or deleting it) leaves it to *defaults*
+    (``sweep.defaults``), as a null config value does; an element of such a
+    list holds ``None``.  What ``sweep.relations``, ``sweep.tags`` and
+    ``sweep.derived`` read a case's overrides with (#4552, #4607)."""
+    from .interpolation import parsed_override  # noqa: PLC0415
+
+    wanted = set(keys)
+    # An element key (``scenario.route.segment_ends[0]``) reads its list's key.
+    elements: dict[str, list[tuple[str, int]]] = {}
+    for key in wanted:
+        at = indexed_key(key)
+        if at is not None:
+            elements.setdefault(at[0], []).append((key, at[1]))
+    values: dict[str, Any] = {}
+    for override in overrides:
+        name = override_key(override)
+        if name not in wanted and name not in elements:
+            continue
+        parsed = parsed_override(override)
+        if not parsed.sweep:
+            raw = None if parsed.delete else parsed.value
+            if name in wanted:
+                values[name] = constant_value(
+                    defaults.get(name) if raw is None else raw
+                )
+            for key, index in elements.get(name, ()):
+                values[key] = None if raw is None else element_value(raw, index)
+    return values
+
+
+def config_held(
+    config_value: Callable[[str], Any] | None,
+    config: Callable[[str], Any] | None,
+    key: str,
+) -> Any:
+    """What the config holds at *key*, as a relation's constant
+    (:func:`.relations.constant_value`), ``None`` when it holds none:
+    *config* is *config_value* under the case's overrides
+    (:func:`config_under`).  An element key reads its list's element
+    (``None`` past its end) -- or, when *config_value* interpolates it (or
+    its list), the element as the case's run resolves it, as a scalar key
+    is (#4567)."""
+    if config is None:
+        return None
+    at = indexed_key(key)
+    if at is not None and not config_interpolated(config_value, key):
+        return element_value(config(at[0]), at[1])
+    return constant_value(config(key))
+
+
 def case_values(
     keys: Sequence[str],
     overrides: Sequence[str],
     config_value: Callable[[str], Any] | None,
     defaults: Mapping[str, Any],
 ) -> Callable[[str], Any]:
-    """A reader of a case's value at a key: what *overrides* (the case's,
+    """A reader of a case's value at a key, as a relation's constant
+    (:func:`.relations.constant_value`): what *overrides* (the case's,
     then the run's; the last setting it wins) set it to, as Hydra reads
     them, else *config_value*'s, else ``None``.  Only *keys* are read out of
     the overrides; a key the config interpolates is resolved with all of
     them applied, as the case's run resolves it (:func:`config_under`,
     #4481).  An override setting a key to null (or deleting it)
     leaves it to the document's default, as a null config value does:
-    *defaults*' value (``sweep.defaults``), else ``None``."""
-    from .interpolation import parsed_override  # noqa: PLC0415
-
-    wanted = set(keys)
-    found: dict[str, Any] = {}
-    for override in overrides:
-        parsed = parsed_override(override)
-        key = parsed.key
-        if key not in wanted or parsed.sweep:
-            continue
-        found[key] = None if parsed.delete else parsed.value
+    *defaults*' value (``sweep.defaults``), else ``None``.  An element key
+    (``key[i]``) reads the case's list as ``sweep.relations`` do
+    (:func:`overridden_values`, :func:`config_held`; #4607): ``None`` past
+    its end, which the reader's caller refuses naming what reads it."""
+    found = overridden_values(keys, overrides, defaults)
     config = config_under(config_value, overrides)
 
     def value(key: str) -> Any:
         if key in found:
-            held = found[key]
-            return defaults.get(key) if held is None else held
-        return config(key) if config is not None else None
+            return found[key]
+        return config_held(config_value, config, key)
 
     return value

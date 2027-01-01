@@ -131,7 +131,8 @@ _DOUBLE_EPSILON: float = 2.220446049250313e-16
 _NON_FINITE_LOG_EVERY: int = 100
 
 #: The fields only the ``time_indexed`` controller reads, which a ``pid`` config
-#: setting away from their defaults is warned about (:meth:`ControlConfig.from_mapping`).
+#: setting away from their defaults is warned about (:meth:`ControlConfig.from_mapping`):
+#: the fields whose docstrings open with ``time_indexed``, a test checks.
 _TIME_INDEXED_FIELDS: Tuple[str, ...] = (
     "speed_kp",
     "speed_ki",
@@ -140,6 +141,7 @@ _TIME_INDEXED_FIELDS: Tuple[str, ...] = (
     "max_position_correction_mps",
     "speed_preview_s",
     "stop_distance_m",
+    "hold_speed_mps",
 )
 
 
@@ -224,8 +226,8 @@ class ControlConfig:
     which reads the plan spatially -- the speed at the point the vehicle is at -- and
     stops at the plan's first zero-speed point (or its end).  ``"time_indexed"``: the
     plan read on its own clock, a PI on the speed it has the vehicle at *now* plus a
-    pull towards where it has the vehicle now (the ``speed_*``, ``position_*`` and
-    ``stop_distance_m`` fields); what
+    pull towards where it has the vehicle now (the ``speed_*``, ``position_*``,
+    ``stop_distance_m`` and ``hold_speed_mps`` fields); what
     :class:`~..actions.routing.RoutingAction` (``follow`` mode) drives timed
     trajectories with."""
 

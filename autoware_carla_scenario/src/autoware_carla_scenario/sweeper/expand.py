@@ -106,16 +106,17 @@ from .grid import (
     CASE_TAGS_KEY,
     Grid,
     case_values,
+    config_held,
     config_interpolated,
     config_sources,
     config_under,
     number_text,
+    overridden_values,
     parse_grid,
 )
 from .interpolation import (
     DynamicInterpolation,
     Interpolations,
-    parsed_override,
     dotted_key,
     reads_interpolation,
 )
@@ -125,8 +126,6 @@ from .relations import (
     RelationSolver,
     RelationsUnsatisfiable,
     constant_value,
-    element_value,
-    indexed_key,
     parse_relations,
     type_of,
 )
@@ -646,8 +645,10 @@ def _grid_combinations(
         )
     names = sorted({key for term in grid.derived.values() for key in term.keys})
     # A key an argument sets, the combination or an earlier derived key
-    # reads as the case's own value.
+    # reads as the case's own value -- an element of a list an argument sets
+    # too (case_values, #4607).
     argued = {_override_key(o) for o in arguments}
+    argued |= set(overridden_values(names, arguments, grid.defaults))
     derived = list(grid.derived)
     for at, term in enumerate(grid.derived.values()):
         set_before = {*grid.enumerated, *derived[:at], *argued}
@@ -665,11 +666,13 @@ def _grid_combinations(
         # A key the config interpolates from one the combination sets reads
         # as the case's run resolves it (#4481).
         # The combination's own keys are read from it (Grid.combinations),
-        # so only the config is read under its overrides.
+        # before the reader: its overrides move the config's.  The config
+        # itself is passed, which knows what it interpolates (an element
+        # the config interpolates reads as the case's run resolves it,
+        # config_held, #4607).
         def value_in(pairs: Sequence[tuple[str, float]]) -> Callable[[str], Any]:
             combo = [f"{key}={number_text(value)}" for key, value in pairs]
-            config = config_under(config_value, [*combo, *arguments])
-            return case_values(names, arguments, config, grid.defaults)
+            return case_values(names, [*combo, *arguments], config_value, grid.defaults)
 
     return [
         [f"{key}={number_text(value)}" for key, value in pairs]
@@ -1218,26 +1221,9 @@ def _held_values(
     override setting a key to null (or deleting it) leaves it to *defaults*
     (``sweep.defaults``), as a null config value does."""
     wanted = set(keys)
-    # An element key (``scenario.route.segment_ends[0]``) reads its list's key.
-    elements: dict[str, list[tuple[str, int]]] = {}
-    for key in wanted:
-        at = indexed_key(key)
-        if at is not None:
-            elements.setdefault(at[0], []).append((key, at[1]))
-    values: dict[str, Any] = {}
-    for override in overrides:
-        name = _override_key(override)
-        if name not in wanted and name not in elements:
-            continue
-        parsed = parsed_override(override)
-        if not parsed.sweep:
-            raw = None if parsed.delete else parsed.value
-            if name in wanted:
-                values[name] = constant_value(
-                    defaults.get(name) if raw is None else raw
-                )
-            for key, index in elements.get(name, ()):
-                values[key] = None if raw is None else element_value(raw, index)
+    # An element key (``scenario.route.segment_ends[0]``) reads its list's
+    # key, as sweep.tags and sweep.derived read it (case_values, #4607).
+    values = overridden_values(wanted, overrides, defaults)
     # The others, from the config: one it interpolates reads as the case's
     # run resolves it -- unless from a key drawn after the relations judge
     # the case, which no case holds yet (#4481).
@@ -1251,15 +1237,9 @@ def _held_values(
     )
     config = config_under(config_value, overrides)
     for key in unset:
-        at = indexed_key(key)
-        if at is not None and config_interpolated(config_value, key):
-            # An element the config interpolates (or its list), read as the
-            # case's run resolves it, as a scalar key is (#4567).
-            values[key] = constant_value(config(key)) if config else None
-        elif at is not None:
-            values[key] = element_value(config(at[0]), at[1]) if config else None
-        else:
-            values[key] = constant_value(config(key)) if config else None
+        # An element the config interpolates (or its list) reads as the
+        # case's run resolves it, as a scalar key is (#4567).
+        values[key] = config_held(config_value, config, key)
     # In the order the keys were always given in.
     return {key: values[key] for key in wanted}
 
@@ -3007,7 +2987,15 @@ def _route_placer(
         if timeout is not None:
             # The route's own timeout (sweep.route.timeout): its time at the
             # speeds the search gives, rounded up to a tenth of a second.
-            values[TIMEOUT_KEY] = math.ceil(timeout * 10.0) / 10.0
+            # seconds() refuses an infinite one; its tenths must be finite
+            # too, or math.ceil raises a bare OverflowError (#4608).
+            tenths = timeout * 10.0
+            if not math.isfinite(tenths):
+                raise ValueError(
+                    "sweep.route.timeout gives a match a timeout of "
+                    f"{shown(timeout)} s, too long to round to a tenth of a second"
+                )
+            values[TIMEOUT_KEY] = math.ceil(tenths) / 10.0
         hit = _excluded_key(values, excluded)
         if hit is not None:
             logger.log(

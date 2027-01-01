@@ -180,6 +180,12 @@ Where the frameworks differ, the document does what ssv2 does:
   example) starts from rest: ssv2 runs it from the entity's speed as the run
   begins, so the vehicle pulls away at the rate. Spawned at the target, it
   was at speed at once.
+* ssv2 places an entity by its reference point (a vehicle's rear axle), its
+  box offset from it by the `BoundingBox` `Center`; the framework places an
+  entity by its box centre. A teleport, in the init phase or during the run,
+  and an added entity are placed with the box centre where ssv2 has it: the
+  `Center`'s `x` along the entity's heading and `y` across it. Placed at
+  ssv2's place, a vehicle whose `Center` is 1.4 m ahead sat 1.4 m behind.
 
 ## What the conversion says
 
@@ -199,11 +205,14 @@ map, with no Autoware, so every entity is an ssv2 NPC. `reference/` holds what
 ssv2 22.0.0 did with each one. `test_ssv2_parity.py` (marked `slow`) converts
 each scenario, runs it on the mini-carla with the ego on the TrafficManager
 (`ego.entity=autopilot`), and compares the two runs. It checks the verdict,
-and the ego's position up to the first junction.
+and the ego's position up to the first junction. It compares box centres:
+ssv2 records an entity's pose at its reference point, and the box centre is
+the `BoundingBox` `Center` from it.
 
 The verdicts agree in 9 of the 10 cases. Before the first junction, the ego
-is within 0.3–5 m of its position in ssv2: the largest gaps are its start
-and where it stops behind a vehicle. Each run's driver accounts for the
+is within about 1 m of its position in ssv2 while it drives; where it stops
+behind a vehicle, the TrafficManager's following distance leaves it up to
+about 5 m short of ssv2's. Each run's driver accounts for the
 remaining differences, not the conversion:
 
 * CARLA's TrafficManager slows to about 15 km/h at the yield signs in a
