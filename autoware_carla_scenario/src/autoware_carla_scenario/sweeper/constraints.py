@@ -13,7 +13,7 @@ combinations::
         - type: has_stop_line
         - type: has_traffic_light_stop_line
 
-    # Junction lanelet (turn_direction tagged, no neighbour untagged)
+    # Junction lanelet (turn_direction tagged, no approach lane)
     - type: is_junction
 
     # Traffic light on a junction — required for CARLA
@@ -379,13 +379,15 @@ class _JunctionConstraint(Constraint):
     """A constraint on the map's junction lanelets
     (:func:`~..lanelet_junction.is_junction_lanelet`), which depend on a
     lanelet's neighbours in the routing graph: a ``turn_direction``-tagged
-    turn pocket beside an untagged lane is no junction lanelet (#3083).
+    turn pocket beside an untagged lane, and the flare leading only into it,
+    are no junction lanelets (#3083).
 
     The IDs it matches are read when it is bound to a map
     (:func:`_bind_set_level_constraints`, which :func:`find_matching_lanelets`
     does), from the map's shared features
     (:meth:`~..route.geometry.MapFeatures.is_junction`) -- the judgment route
-    search and the bindings read; :meth:`evaluate` before that raises.
+    search and the bindings read.  :meth:`evaluate` before that binds it to
+    the loaded map (``MapManager``).
     """
 
     def _matches(self, features: Any, lanelet: ConstLanelet) -> bool:
@@ -411,14 +413,16 @@ class _JunctionConstraint(Constraint):
         _cache_ids(self, self.find_matching_ids(lanelet_map, routing_graph))
 
     def evaluate(self, lanelet: ConstLanelet) -> bool:
-        """Whether *lanelet* matches, on the map the constraint is bound to."""
+        """Whether *lanelet* matches, on the map the constraint is bound to:
+        unbound, the loaded map (``MapManager``), which it is bound to then."""
         try:
             matched: set[int] = object.__getattribute__(self, "_cached_ids")
         except AttributeError:
-            raise RuntimeError(
-                f"{type(self).__name__} reads the map's junction lanelets: bind "
-                "it to the map first (find_matching_lanelets does)"
-            ) from None
+            from ..coordinate.map_manager import MapManager  # noqa: PLC0415
+
+            manager = MapManager.get_instance()
+            self._bind_set_level(manager.lanelet_map, manager.routing_graph)
+            matched = object.__getattribute__(self, "_cached_ids")
         return int(lanelet.id) in matched
 
 
@@ -428,9 +432,10 @@ class IsJunctionConstraint(_JunctionConstraint):
 
     A lanelet is considered a junction lanelet when it has the
     ``turn_direction`` attribute in its tags, the convention of Lanelet2
-    maps for Autoware, and neither of its neighbours lacks it: a turn pocket
-    or turn-only lane before the intersection, tagged for the blinker beside
-    an ordinary lane, is an approach lane, not a junction lanelet (#3083;
+    maps for Autoware, and it is no approach lane: a turn pocket or
+    turn-only lane before the intersection, tagged for the blinker beside an
+    ordinary lane, and a tagged lanelet leading only into approach lanes,
+    are before the junction, not in it (#3083;
     :func:`~..lanelet_junction.is_junction_lanelet`).  It reads the map the
     constraint is bound to (:class:`_JunctionConstraint`).
 

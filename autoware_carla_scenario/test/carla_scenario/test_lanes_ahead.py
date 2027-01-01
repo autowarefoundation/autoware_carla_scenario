@@ -762,17 +762,18 @@ class TestLeftLanesAheadOnTheFixtureMap:
 
 @pytest.mark.usefixtures("nishishinjuku")
 class TestATurnBesideTheLaneOnTheFixtureMap:
-    """A turn through the junction ahead that ends beside the ego's lane is
-    one of its lanes, not the lane beside it."""
+    """A turn pocket forking off the ego's lane ahead, beside the lane it
+    forks off, is one of its lanes, not the lane beside it."""
 
-    #: From lanelet 3002156, the right turn 3002162 -> 3002161 runs beside
-    #: 3002160, which follows 3002156 before the junction.
-    SPAWN, LANE, TURN = 3002156, 3002160, 3002161
+    #: From lanelet 3002156, the flare 3002162 forks into the right-turn
+    #: pocket 3002161, which runs beside 3002160, which follows 3002156: both
+    #: before the junction, tagged ``turn_direction`` for the blinker (#3083).
+    SPAWN, LANE, FLARE, TURN = 3002156, 3002160, 3002162, 3002161
 
     def test_the_turn_is_beside_the_lane(self) -> None:
         reach = CutInConfig().lanes_ahead_m
-        assert self.LANE in lanes_ahead_before_junction(self.SPAWN, reach)
-        assert self.TURN not in lanes_ahead_before_junction(self.SPAWN, reach)
+        ahead = lanes_ahead_before_junction(self.SPAWN, reach)
+        assert {self.LANE, self.FLARE, self.TURN} <= set(ahead)
         mm = MapManager.get_instance()
         lane = mm.lanelet_map.laneletLayer[self.LANE]
         assert int(mm.routing_graph.adjacentRight(lane).id) == self.TURN

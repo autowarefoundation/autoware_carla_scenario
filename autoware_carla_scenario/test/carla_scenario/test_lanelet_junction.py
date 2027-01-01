@@ -17,6 +17,7 @@ with its outer W lane tagged (and on the nishishinjuku fixture map:
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Optional, cast
@@ -29,8 +30,10 @@ from autoware_carla_scenario.conditions.map_area import (
     MapArea,
     area_lanelet_ids,
 )
+from autoware_carla_scenario import lanelet_junction
 from autoware_carla_scenario.lanelet_junction import (
     TURN_DIRECTION_TAG,
+    is_approach_lanelet,
     is_junction_lanelet,
     neighbour,
 )
@@ -76,9 +79,6 @@ def _every_reader_agrees(lanelet_map: Any, graph: Any) -> set[int]:
     """Assert every reader's answer on every lanelet; the junction lanelets."""
     features = MapFeatures(lanelet_map, graph)
     constraint = IsJunctionConstraint()
-    # It reads the junction lanelets of the map it is bound to.
-    with pytest.raises(RuntimeError, match="bind it to the map first"):
-        constraint.evaluate(lanelet_map.laneletLayer[rm.W_IN2])
     constraint._bind_set_level(lanelet_map, graph)
     areas = set(area_lanelet_ids(lanelet_map, MapArea(AreaGround.JUNCTION), graph))
     inside_ids: set[int] = set()
@@ -181,6 +181,9 @@ class _Row:
     def adjacentRight(self, lanelet: Any) -> Any:  # noqa: N802 -- Lanelet2's name
         return None
 
+    def following(self, lanelet: Any) -> list[Any]:
+        return []
+
 
 def test_the_lane_count_stops_at_a_lane_in_the_junction() -> None:
     """An ordinary lane, a pocket beside it, a second pocket beyond: the
@@ -197,6 +200,151 @@ def test_the_lane_count_stops_at_a_lane_in_the_junction() -> None:
     assert _lane_count(lane, None, graph) == 2
     assert _lane_count(pocket, None, graph) == 2
     assert _lane_count(second, None, graph) is None
+
+
+class _Lanes:
+    """A routing graph of stand-in lanelets: each an id and a tag map, its
+    neighbours (``beside``: id -> (left id, right id)) and its following
+    lanelets (``ahead``: id -> ids)."""
+
+    def __init__(
+        self,
+        tags: dict[int, Optional[str]],
+        ahead: dict[int, list[int]],
+        beside: Optional[Mapping[int, tuple[Optional[int], Optional[int]]]] = None,
+    ) -> None:
+        self.lanes: dict[int, Any] = {
+            i: SimpleNamespace(
+                id=i, attributes={} if tag is None else {TURN_DIRECTION_TAG: tag}
+            )
+            for i, tag in tags.items()
+        }
+        self._ahead = ahead
+        self._beside: Mapping[int, tuple[Optional[int], Optional[int]]] = beside or {}
+
+    def _side(self, lanelet: Any, index: int) -> Any:
+        there = self._beside.get(lanelet.id, (None, None))[index]
+        return None if there is None else self.lanes[there]
+
+    def left(self, lanelet: Any) -> Any:
+        return self._side(lanelet, 0)
+
+    def right(self, lanelet: Any) -> Any:
+        return self._side(lanelet, 1)
+
+    def adjacentLeft(self, lanelet: Any) -> Any:  # noqa: N802 -- Lanelet2's name
+        return None
+
+    def adjacentRight(self, lanelet: Any) -> Any:  # noqa: N802 -- Lanelet2's name
+        return None
+
+    def following(self, lanelet: Any) -> list[Any]:
+        return [self.lanes[i] for i in self._ahead.get(lanelet.id, [])]
+
+    def junction(self, *order: int) -> dict[int, bool]:
+        """Each lanelet's junction status, asked in *order* (default: by id)."""
+        ids = order or tuple(sorted(self.lanes))
+        graph: Any = self
+        return {i: is_junction_lanelet(self.lanes[i], graph) for i in ids}
+
+
+def _flared_pocket() -> _Lanes:
+    """Road 1 forks into lane 2 and flare 3; the flare leads into pocket 4,
+    which runs beside lane 5 (2's successor); the pocket and lane 5 lead into
+    junction lanelets 6 and 7."""
+    return _Lanes(
+        tags={1: None, 2: None, 3: "right", 4: "right", 5: None, 6: "right", 7: None},
+        ahead={1: [2, 3], 2: [5], 3: [4], 4: [6], 5: [7]},
+        beside={4: (5, None), 5: (None, 4)},
+    )
+
+
+def test_a_flare_leading_only_into_a_pocket_is_an_approach_lane() -> None:
+    """The tagged flare a pocket forks off its lane through has no neighbour,
+    but leads only into the pocket: it is before the junction too, so the
+    junction starts where the pocket ends, not at the fork."""
+    lanes = _flared_pocket()
+    assert lanes.junction() == {
+        1: False,
+        2: False,
+        3: False,
+        4: False,
+        5: False,
+        6: True,
+        7: False,
+    }
+    graph: Any = lanes
+    assert is_approach_lanelet(lanes.lanes[3], graph)
+    assert not is_approach_lanelet(lanes.lanes[6], graph)
+    # The flare has no lane beside it: one lane.
+    assert _lane_count(lanes.lanes[3], None, graph) == 1
+
+
+def test_a_lanelet_leading_into_a_junction_lanelet_too_is_in_the_junction() -> None:
+    """Every lanelet it leads into must be an approach lane: one that also
+    leads into a junction lanelet is in the junction."""
+    lanes = _Lanes(
+        tags={1: "right", 2: "right", 3: "left", 4: None},
+        ahead={1: [2, 3]},
+        beside={2: (4, None), 4: (None, 2)},
+    )
+    assert lanes.junction(1, 2, 3) == {1: True, 2: False, 3: True}
+
+
+def test_a_loop_of_tagged_lanelets_stays_in_the_junction() -> None:
+    """The least fixed point: lanelets leading only into each other never
+    reach a lane of the road, so none is an approach lane."""
+    lanes = _Lanes(tags={1: "left", 2: "left"}, ahead={1: [2], 2: [1]})
+    assert lanes.junction() == {1: True, 2: True}
+    # ... and one of them leading into a pocket as well still does not.
+    lanes = _Lanes(
+        tags={1: "left", 2: "left", 3: "left", 4: None},
+        ahead={1: [2, 3], 2: [1]},
+        beside={3: (4, None)},
+    )
+    assert lanes.junction() == {1: True, 2: True, 3: False, 4: False}
+
+
+def test_the_answer_does_not_depend_on_the_order_it_is_asked_in() -> None:
+    """A chain of flares longer than the rule reads: each answer is its own,
+    whichever lanelet is asked first."""
+    depth = lanelet_junction.MAX_APPROACH_LANELETS + 10
+    tags: dict[int, Optional[str]] = {i: "right" for i in range(1, depth + 1)}
+    tags[0] = None
+    ahead = {i: [i + 1] for i in range(1, depth)}
+    # The last of the chain is a pocket, beside lane 0.
+    beside = {depth: (0, None)}
+    forwards = _Lanes(tags, ahead, beside).junction(*range(depth + 1))
+    backwards = _Lanes(tags, ahead, beside).junction(*reversed(range(depth + 1)))
+    assert forwards == backwards
+    # Near the pocket, the chain is read to its end; far from it, not.
+    assert not forwards[depth - 1]
+    assert forwards[1]
+
+
+def test_unbound_readers_read_the_loaded_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a routing graph, the junction is the loaded map's
+    (``MapManager``), and a junction constraint not bound to a map is bound
+    to it when it is first asked."""
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    lanelet_map, graph = _pocket_crossroads(rm.W_OUT_LANE2)
+    loaded = SimpleNamespace(lanelet_map=lanelet_map, routing_graph=graph)
+    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: loaded))
+    pocket = lanelet_map.laneletLayer[rm.W_OUT_LANE2]
+    junction = lanelet_map.laneletLayer[rm.J[("W", "E")]]
+    assert not is_junction_lanelet(pocket)
+    assert is_junction_lanelet(junction)
+    assert not probes.lanelet_in_junction(pocket)
+    assert IsJunctionConstraint().evaluate(junction)
+    assert not IsJunctionConstraint().evaluate(pocket)
+    tagged = str(junction.attributes[TURN_DIRECTION_TAG])
+    assert TurnDirectionConstraint(value=tagged).evaluate(junction)
+    assert not TurnDirectionConstraint(value="right").evaluate(pocket)
+    # Read on the class, the map's features judge by the loaded map, as the
+    # static methods they were did.
+    assert MapFeatures.is_junction(junction) and not MapFeatures.is_junction(pocket)
+    assert MapFeatures.turn(junction) == tagged and MapFeatures.turn(pocket) == ""
 
 
 def _tagged(lanelet_map: Any, value: Optional[str] = None) -> set[int]:

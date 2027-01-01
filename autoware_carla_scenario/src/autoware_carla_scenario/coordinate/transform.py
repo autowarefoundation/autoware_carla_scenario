@@ -458,9 +458,9 @@ def lanes_ahead_before_junction(lanelet_id: int, distance_m: float) -> list[int]
     the ego is on until the next intersection, where a lane change ends.  In
     the order :func:`lanelets_ahead` gives, *lanelet_id* first.
 
-    A junction lanelet is one with a ``turn_direction`` tag and no untagged
-    neighbour, so a turn pocket before the junction, tagged beside an
-    untagged lane, is kept as an approach lane
+    A junction lanelet is one with a ``turn_direction`` tag that is no
+    approach lane, so a turn pocket before the junction, tagged beside an
+    untagged lane, and the flare leading only into it, are kept
     (:func:`~autoware_carla_scenario.odd.probes.lanelet_in_junction`).
     Requires :class:`MapManager` to be initialised.
     """

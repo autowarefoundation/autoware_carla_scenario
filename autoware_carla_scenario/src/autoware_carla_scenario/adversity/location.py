@@ -12,7 +12,7 @@ location fires where coverage records that location.  TeraSim's precedence
   (:func:`~..odd.probes.lanelet_road_type`) is ``highway``;
 * :attr:`AdversityLocation.INTERSECTION`: the lanelet is in a junction
   (:func:`~..odd.probes.lanelet_in_junction`: ``turn_direction`` tagged,
-  and no turn pocket beside an untagged lane), or
+  and no approach lane before the junction), or
   a junction lanelet starts within the look-ahead -- TeraSim's approach to
   an intersection.  Whether the junction is signalised is not the gate's
   question: the adversity that runs a light asks for the light itself;

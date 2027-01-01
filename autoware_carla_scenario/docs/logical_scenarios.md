@@ -193,7 +193,8 @@ entities:
 
 **Lane segment** (`kind: lane`) -- a stretch of road between junctions (no
 junction lanelet: a lanelet with a `turn_direction` tag is one unless it runs
-abreast of an untagged lane, as a turn pocket does,
+abreast of an untagged lane, as a turn pocket does, or leads only into such
+approach lanes, as the flare into a pocket does,
 [Turn pockets](odd.md#turn-pockets)):
 
 | Key | Values | Meaning |
@@ -2285,8 +2286,8 @@ traffic rules refuse, `participant:vehicle=no` -- is never part of a match,
 not even a lone one:
 
 * lane segments cover non-junction lanelets, junction segments junction
-  lanelets (`turn_direction` tagged, with no untagged lane beside them: a
-  turn pocket before the junction is a lane segment's), so a lane segment always ends where the
+  lanelets (`turn_direction` tagged, and no approach lane: a turn pocket
+  before the junction, and the flare into it, are a lane segment's), so a lane segment always ends where the
   next junction begins;
 * segments meet at lanelet boundaries, except that a **first** lane segment may
   start part-way into its first lanelet and a **last** lane segment may end

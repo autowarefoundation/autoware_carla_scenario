@@ -255,17 +255,22 @@ def _straightest(
 _TURNS = ("left", "right")
 
 
-def _is_turn(lanelet: ConstLanelet) -> bool:
-    """Whether *lanelet* is a junction lanelet tagged as a left or right turn."""
+def _is_turn(lanelet: ConstLanelet, routing_graph: RoutingGraph) -> bool:
+    """Whether *lanelet* is a junction lanelet tagged as a left or right turn
+    (:func:`~..lanelet_junction.is_junction_lanelet`: not an approach lane
+    tagged for the blinker, #3083)."""
     attributes = lanelet.attributes
     return (
         TURN_DIRECTION_TAG in attributes
         and str(attributes[TURN_DIRECTION_TAG]) in _TURNS
+        and is_junction_lanelet(lanelet, routing_graph)
     )
 
 
 def _lane_behind(
-    candidates: Iterable[ConstLanelet], lanelet: ConstLanelet
+    candidates: Iterable[ConstLanelet],
+    lanelet: ConstLanelet,
+    routing_graph: RoutingGraph,
 ) -> Optional[ConstLanelet]:
     """Of *candidates*, predecessors of *lanelet*, the lane that leads into it.
 
@@ -282,7 +287,7 @@ def _lane_behind(
     return min(
         options,
         key=lambda before: (
-            _is_turn(before),
+            _is_turn(before, routing_graph),
             _turn(heading, _end_heading(before)),
             int(before.id),
         ),
@@ -339,7 +344,9 @@ def advance_along_lane(
             target -= length
             lanelet = following
         else:
-            previous = _lane_behind(routing_graph.previous(lanelet), lanelet)
+            previous = _lane_behind(
+                routing_graph.previous(lanelet), lanelet, routing_graph
+            )
             if previous is None:
                 raise ValueError(
                     f"ds={ds:g} m runs {-target:.2f} m before the start of "

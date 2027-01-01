@@ -6,7 +6,7 @@ A :class:`MapArea` names ground on the Lanelet2 map by its attributes rather
 than by drawing it: every lanelet of a subtype (``crosswalk``, ``walkway``,
 ``road_shoulder``, ``road``), the lanelets through a junction (the junction
 lanelets, :func:`~..lanelet_junction.is_junction_lanelet`: tagged
-``turn_direction``, but not a turn pocket beside an untagged lane), or every
+``turn_direction``, but no approach lane before the junction), or every
 polygon of a type in the map's polygon layer
 (Autoware's ``intersection_area``, ``detection_area``, ``no_stopping_area``,
 ``no_parking_area``, ``parking_lot``).  It narrows that further by picked
@@ -76,7 +76,8 @@ class AreaGround(enum.Enum):
         JUNCTION: Lanelets through a junction: the junction lanelets
             (:func:`~..lanelet_junction.is_junction_lanelet`), tagged
             ``turn_direction`` -- a turn pocket before the junction, tagged
-            too but beside an untagged lane, is not one (#3083).
+            too but beside an untagged lane, and the tagged flare leading
+            only into it, are not (#3083).
         LANELET: Any lanelet; narrow it with picked lanelets or attributes.
         INTERSECTION_AREA: Polygons of type ``intersection_area``.
         DETECTION_AREA: Polygons of type ``detection_area``.

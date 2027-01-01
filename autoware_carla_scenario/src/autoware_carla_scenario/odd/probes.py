@@ -953,14 +953,10 @@ def lanelet_in_junction(
 
     The judgment is :func:`~..lanelet_junction.is_junction_lanelet`, which
     the sweeper's ``is_junction`` constraint asks too: a ``turn_direction``
-    tag, on a lanelet neither of whose neighbours lacks one.  A turn pocket
-    before an intersection, tagged for the blinker beside an untagged lane,
-    is not in the junction (#3083).
+    tag on a lanelet that is no approach lane.  A turn pocket before an
+    intersection, tagged for the blinker beside an untagged lane, and the
+    tagged flare that leads only into it, are not in the junction (#3083).
     """
-    if routing_graph is None:
-        from ..coordinate.map_manager import MapManager  # noqa: PLC0415
-
-        routing_graph = MapManager.get_instance().routing_graph
     return is_junction_lanelet(lanelet, routing_graph)
 
 
@@ -1027,8 +1023,8 @@ def _lane_count_on_lanelet(
     # junction, and every lane in the same direction, whether or not a lane
     # change into it is allowed -- up to a lane in a junction.  A turn pocket
     # is no junction lanelet (lanelet_junction), so it counts, and it counts
-    # the lanes beside it as they count it (#3083); a second pocket beyond
-    # it, which is one, is left out.
+    # the lanes beside it as they count it (#3083); a junction lanelet beside
+    # one is left out.
     if lanelet_in_junction(lanelet, routing_graph):
         return None
     seen = {lanelet.id}

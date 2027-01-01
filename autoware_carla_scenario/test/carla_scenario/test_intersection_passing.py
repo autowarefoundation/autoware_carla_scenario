@@ -368,13 +368,19 @@ def test_the_route_is_asserted_by_the_roads_outside_the_junction(
     from autoware_carla_scenario.coordinate import transform
 
     layer = {
-        i: SimpleNamespace(attributes={"turn_direction": "left"} if i == 411 else {})
+        i: SimpleNamespace(
+            id=i, attributes={"turn_direction": "left"} if i == 411 else {}
+        )
         for i in _ROADS
     }
     # One lane wide: no neighbour makes 411 a turn pocket (#3083).
     nothing = lambda lanelet: None  # noqa: E731
     graph = SimpleNamespace(
-        left=nothing, right=nothing, adjacentLeft=nothing, adjacentRight=nothing
+        left=nothing,
+        right=nothing,
+        adjacentLeft=nothing,
+        adjacentRight=nothing,
+        following=lambda lanelet: [],
     )
     mm = SimpleNamespace(
         lanelet_map=SimpleNamespace(laneletLayer=layer), routing_graph=graph

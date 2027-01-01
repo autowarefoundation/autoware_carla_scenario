@@ -89,9 +89,20 @@ class TestTurnDirectionConstraint:
             i for i in _tagged(lanelet_map, "right") if i != rm.W_OUT_LANE2
         ]
 
-    def test_it_reads_the_map_it_is_bound_to(self) -> None:
-        with pytest.raises(RuntimeError, match="bind it to the map first"):
-            TurnDirectionConstraint(value="right").evaluate(_lanelet(1))
+    def test_unbound_it_reads_the_loaded_map(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+        lanelet_map = rm.crossroads()
+        loaded = SimpleNamespace(
+            lanelet_map=lanelet_map, routing_graph=rm.routing_graph(lanelet_map)
+        )
+        monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: loaded))
+        right = TurnDirectionConstraint(value="right")
+        for lanelet_id in _tagged(lanelet_map, "right"):
+            assert right.evaluate(lanelet_map.laneletLayer[lanelet_id])
+        assert not right.evaluate(lanelet_map.laneletLayer[rm.W_IN2])
 
     def test_an_unknown_direction_is_refused_when_it_is_written(self) -> None:
         # Caught at parse time, not silently matching nothing on every lanelet.

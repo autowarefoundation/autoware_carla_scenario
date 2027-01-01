@@ -230,6 +230,9 @@ class _Graph:
     def adjacentRight(self, lanelet: Any) -> Any:  # noqa: N802 - Lanelet2's name
         return self._lane(lanelet.id + 1, False)
 
+    def following(self, lanelet: Any) -> list[Any]:
+        return []
+
 
 class TestOnLanelet:
     def test_location_and_subtype_are_the_tags(self) -> None:

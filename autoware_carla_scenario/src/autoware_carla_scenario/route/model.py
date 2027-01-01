@@ -436,7 +436,8 @@ class Range:
 @dataclass(frozen=True)
 class LaneSegmentSpec:
     """A stretch of road between junctions (no junction lanelet: a turn
-    pocket tagged ``turn_direction`` beside an untagged lane is road, #3083).
+    pocket tagged ``turn_direction`` beside an untagged lane, and the flare
+    leading only into it, are road, #3083).
 
     Attributes:
         length: Its length along the route (m).  Unset ``max`` grows it to
@@ -566,7 +567,7 @@ class JunctionPathSpec:
 @dataclass(frozen=True)
 class JunctionSegmentSpec:
     """The ego's way through a junction (consecutive junction lanelets:
-    ``turn_direction`` tagged, no neighbour untagged,
+    ``turn_direction`` tagged, no approach lane,
     :func:`~..lanelet_junction.is_junction_lanelet`).
 
     Attributes:

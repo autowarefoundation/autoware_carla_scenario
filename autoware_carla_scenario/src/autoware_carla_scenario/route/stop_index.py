@@ -23,7 +23,7 @@ What a record is:
   read on the lanelet before (where the lane leading in ends), one past its
   end on the lanelet after.
 * **at the junction entry** (:attr:`StopLineRecord.entry_m` set): a line on
-  a junction lanelet (``turn_direction`` tagged, no neighbour untagged:
+  a junction lanelet (``turn_direction`` tagged, no approach lane:
   :func:`~..lanelet_junction.is_junction_lanelet`) is the stop line of the
   lane leading into the junction when it
   lies before the first point where the way through the junction meets a

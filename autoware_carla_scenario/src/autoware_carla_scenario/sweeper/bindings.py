@@ -113,7 +113,7 @@ class StopLineOffsetBinding:
     offset: float = 15.0
     #: Whether the walk back may step onto a junction lanelet
     #: (:func:`~..lanelet_junction.is_junction_lanelet`: tagged
-    #: ``turn_direction``, not a turn pocket beside an untagged lane);
+    #: ``turn_direction``, not an approach lane before the junction);
     #: ``False`` drops the pick where it would.
     through_junction: bool = True
 
@@ -172,7 +172,7 @@ class StopLineOffsetBinding:
             # A predecessor that is not a turn of the junction before, where
             # there is one, then the straightest (#3398).
             predecessors = list(routing_graph.previous(current))
-            prev = _lane_behind(predecessors, current)
+            prev = _lane_behind(predecessors, current, routing_graph)
             if prev is None:
                 # The start of the last lanelet would be short of the offset,
                 # so the case would not start where the scenario says (#2392):
@@ -194,6 +194,7 @@ class StopLineOffsetBinding:
                         if not is_junction_lanelet(p, routing_graph)
                     ),
                     current,
+                    routing_graph,
                 )
                 if road is None:
                     # The approach is shorter than the offset: the spawn would
