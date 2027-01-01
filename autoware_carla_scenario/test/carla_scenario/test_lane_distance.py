@@ -645,6 +645,78 @@ class TestRefusedCombinations:
         assert condition.get_details()["distance_type"] == "LATERAL"
         assert condition.get_details()["coordinate_system"] == "LANE"
 
+    def test_only_in_its_lane_is_refused_across_the_lane(self) -> None:
+        """Across the lane the target is read only in the source's lane or a
+        lane beside it: in_its_lane (#4686) is for a distance along it, and
+        is refused rather than silently ignored."""
+        with pytest.raises(ValueError, match="in_its_lane is for a distance along"):
+            EntityDistanceCondition(
+                source="a",
+                target="b",
+                value=1.0,
+                distance_type=RelativeDistanceType.LATERAL,
+                coordinate_system=DistanceCoordinateSystem.LANE,
+                in_its_lane=True,
+                label="across",
+            )
+
+    def test_the_validator_refuses_in_its_lane_across_the_lane(self) -> None:
+        from autoware_carla_scenario.authoring.models import ConditionNode
+        from autoware_carla_scenario.authoring.validator import (
+            _check_condition_frame,
+            _Collector,
+        )
+
+        def errors(distance_type: str) -> "list[str]":
+            out = _Collector()
+            _check_condition_frame(
+                out,
+                "assertions.fail[0]",
+                ConditionNode(
+                    id="d",
+                    type="entity_distance",
+                    params={
+                        "source": "ego",
+                        "target": "npc",
+                        "distance": 0.0,
+                        "measure": "lane",
+                        "distance_type": distance_type,
+                        "in_its_lane": True,
+                    },
+                ),
+            )
+            return [i.path for i in out.issues if i.severity == "error"]
+
+        assert errors("LATERAL") == ["assertions.fail[0].in_its_lane"]
+        assert errors("LONGITUDINAL") == []
+
+    def test_across_the_lane_the_routing_graph_is_built_before_the_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """lane_lateral walks the routing graph, as in_its_lane does."""
+        built: "list[bool]" = []
+
+        class _Manager:
+            @property
+            def routing_graph(self) -> object:
+                built.append(True)
+                return object()
+
+        monkeypatch.setattr(
+            MapManager, "get_instance", classmethod(lambda cls: _Manager())
+        )
+        condition = EntityDistanceCondition(
+            source="a",
+            target="b",
+            value=1.0,
+            distance_type=RelativeDistanceType.LATERAL,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="across",
+        )
+        condition.prepare(object())  # type: ignore[arg-type]
+
+        assert built == [True]
+
     def test_a_longitudinal_lane_distance_is_accepted(self) -> None:
         """Saying it twice is redundant, not contradictory."""
         condition = EntityDistanceCondition(

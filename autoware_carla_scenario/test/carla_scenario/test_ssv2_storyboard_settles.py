@@ -1,0 +1,1487 @@
+"""The scenario_simulator_v2 importer's storyboard passes settle on what
+they learn (#4527).
+
+A condition may name an action, event, act or story the storyboard comes to
+only later, a flag a later event sets, or a check a later event is.  The
+importer translates the whole storyboard in passes, each reading what the
+pass before learned, until a pass learns what the one before did.  It used
+to hold the passes settled once they learned the same ids and the same
+flags and checks -- not what the flags' setting events and the checks wait
+on -- to carry a speed end an id had in an earlier pass over to the action
+that has it now, and to stop after eight passes however long a chain is.
+
+Each storyboard here is a parity scenario's entities with a storyboard of
+forward references, converted on the Nishishinjuku map.  Where the passes
+settled before, the storyboard converts as it did (the summaries below are
+what the old passes made), and so do three shapes that do not settle: a
+check waiting on a flag its setter waits on, a check whose running state
+comes and goes, an entity added twice.  Four shapes they got wrong now
+convert as the storyboard says.
+"""
+
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import pytest
+import yaml
+
+from autoware_carla_scenario.ssv2 import Conversion, MapFiles, convert_source, read_text
+
+_TEST = Path(__file__).resolve().parents[1]
+_DATA = _TEST.parents[1] / "data"
+_BASE = _TEST / "data" / "ssv2" / "parity" / "scenarios" / "speed_chain.yaml"
+
+NISHISHINJUKU = MapFiles(
+    group="nishishinjuku",
+    name="NishishinjukuMap",
+    lanelet2=str(_DATA / "nishishinjuku.osm"),
+    xodr=str(_DATA / "nishishinjuku_carla.xodr"),
+)
+
+Tree = dict[str, Any]
+
+# ---------------------------------------------------------------- builders
+
+
+def _time(value: float) -> Tree:
+    return {
+        "name": "",
+        "delay": 0,
+        "conditionEdge": "none",
+        "ByValueCondition": {
+            "SimulationTimeCondition": {"value": value, "rule": "greaterThan"}
+        },
+    }
+
+
+def _state(
+    ref: str, kind: str = "action", state: str = "completeState", delay: float = 0
+) -> Tree:
+    return {
+        "name": "",
+        "delay": delay,
+        "conditionEdge": "none",
+        "ByValueCondition": {
+            "StoryboardElementStateCondition": {
+                "storyboardElementType": kind,
+                "storyboardElementRef": ref,
+                "state": state,
+            }
+        },
+    }
+
+
+def _flag(ref: str) -> Tree:
+    return {
+        "name": "",
+        "delay": 0,
+        "conditionEdge": "none",
+        "ByValueCondition": {
+            "ParameterCondition": {
+                "parameterRef": ref,
+                "value": "true",
+                "rule": "equalTo",
+            }
+        },
+    }
+
+
+def _trigger(*groups: list[Tree]) -> Tree:
+    return {"ConditionGroup": [{"Condition": list(g)} for g in groups]}
+
+
+def _speed(name: str, value: float, shape: str = "linear") -> Tree:
+    return {
+        "name": name,
+        "PrivateAction": {
+            "LongitudinalAction": {
+                "SpeedAction": {
+                    "SpeedActionDynamics": {
+                        "dynamicsDimension": "rate",
+                        "dynamicsShape": shape,
+                        "value": 2,
+                    },
+                    "SpeedActionTarget": {"AbsoluteTargetSpeed": {"value": value}},
+                }
+            }
+        },
+    }
+
+
+def _set_flag(name: str, ref: str) -> Tree:
+    return {
+        "name": name,
+        "GlobalAction": {
+            "ParameterAction": {"parameterRef": ref, "SetAction": {"value": "true"}}
+        },
+    }
+
+
+def _check(name: str) -> Tree:
+    return {"name": name, "UserDefinedAction": {"CustomCommandAction": {"type": ":"}}}
+
+
+def _exit(kind: str) -> Tree:
+    return {"name": "", "UserDefinedAction": {"CustomCommandAction": {"type": kind}}}
+
+
+def _add(name: str, entity: str) -> Tree:
+    return {
+        "name": name,
+        "GlobalAction": {
+            "EntityAction": {
+                "entityRef": entity,
+                "AddEntityAction": {
+                    "Position": {
+                        "LanePosition": {
+                            "roadId": "",
+                            "laneId": "183",
+                            "s": 30,
+                            "offset": 0,
+                            "Orientation": {"type": "relative", "h": 0, "p": 0, "r": 0},
+                        }
+                    }
+                },
+            }
+        },
+    }
+
+
+def _teleport_by(name: str, ref: str) -> Tree:
+    return {
+        "name": name,
+        "PrivateAction": {
+            "TeleportAction": {
+                "Position": {
+                    "RelativeLanePosition": {
+                        "entityRef": ref,
+                        "dLane": 0,
+                        "ds": 10,
+                        "offset": 0,
+                    }
+                }
+            }
+        },
+    }
+
+
+def _event(name: str, actions: list[Tree], trigger: Tree) -> Tree:
+    return {
+        "name": name,
+        "priority": "parallel",
+        "maximumExecutionCount": 1,
+        "StartTrigger": trigger,
+        "Action": actions,
+    }
+
+
+def _group(name: str, actors: list[str], events: list[Tree]) -> Tree:
+    return {
+        "maximumExecutionCount": 1,
+        "name": name,
+        "Actors": {
+            "selectTriggeringEntities": False,
+            "EntityRef": [{"entityRef": a} for a in actors],
+        },
+        "Maneuver": [{"name": name, "Event": events}],
+    }
+
+
+def _act(name: str, groups: list[Tree], trigger: Optional[Tree] = None) -> Tree:
+    return {
+        "name": name,
+        "ManeuverGroup": groups,
+        "StartTrigger": trigger or _trigger([_time(0)]),
+    }
+
+
+def _end() -> Tree:
+    return _act(
+        "_EndCondition",
+        [
+            _group(
+                "_End",
+                ["ego"],
+                [
+                    _event("success", [_exit("exitSuccess")], _trigger([_time(30)])),
+                    _event("failure", [_exit("exitFailure")], _trigger([_time(55)])),
+                ],
+            )
+        ],
+    )
+
+
+def _story(name: str, acts: list[Tree]) -> Tree:
+    return {"name": name, "Act": acts}
+
+
+def _scenario(
+    stories: list[Tree],
+    parameters: tuple[tuple[str, str, str], ...] = (),
+    entities: tuple[str, ...] = (),
+) -> Tree:
+    tree: Tree = copy.deepcopy(yaml.safe_load(_BASE.read_text()))
+    root = tree["OpenSCENARIO"]
+    root["ParameterDeclarations"] = {
+        "ParameterDeclaration": [
+            {"name": n, "parameterType": t, "value": v} for n, t, v in parameters
+        ]
+    }
+    objects = root["Entities"]["ScenarioObject"]
+    for name in entities:
+        added = copy.deepcopy(objects[1])
+        added["name"] = added["Vehicle"]["name"] = name
+        objects.append(added)
+    root["Storyboard"]["Story"] = stories
+    return tree
+
+
+# ---------------------------------------------------------------- storyboards
+
+
+def later_action() -> Tree:
+    """Conditions on an action, an event, a maneuver and an act that come
+    later in the storyboard."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e1",
+                                        [_speed("first", 8)],
+                                        _trigger([_state("later")]),
+                                    ),
+                                    _event(
+                                        "e2",
+                                        [_speed("second", 9)],
+                                        _trigger(
+                                            [_state("e3", "event")],
+                                            [_state("m2", "maneuver", "endTransition")],
+                                        ),
+                                    ),
+                                    _event(
+                                        "e3",
+                                        [_speed("later", 12)],
+                                        _trigger([_time(3)]),
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _act(
+                        "a2",
+                        [
+                            _group(
+                                "m2",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e4",
+                                        [_speed("fourth", 6)],
+                                        _trigger([_state("s::a3", "act")]),
+                                    )
+                                ],
+                            )
+                        ],
+                    ),
+                    _act(
+                        "a3",
+                        [
+                            _group(
+                                "g3",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e5",
+                                        [_speed("fifth", 7, "step")],
+                                        _trigger([_time(9)]),
+                                    )
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def later_act() -> Tree:
+    """An act that starts once a later act runs."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e1", [_speed("first", 8)], _trigger([_time(1)])
+                                    )
+                                ],
+                            )
+                        ],
+                        _trigger([_state("s::a2", "act", "runningState")]),
+                    ),
+                    _act(
+                        "a2",
+                        [
+                            _group(
+                                "g2",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e2",
+                                        [_speed("second", 9, "step")],
+                                        _trigger([_time(2)]),
+                                    )
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def later_entity() -> Tree:
+    """An entity a later event adds, which events before it wait on and are
+    placed against."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e1",
+                                        [_teleport_by("tp", "late")],
+                                        _trigger([_state("add_late")]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g2",
+                                ["late"],
+                                [
+                                    _event(
+                                        "e0",
+                                        [_speed("late_speed", 10)],
+                                        _trigger([_state("add_late")]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g3",
+                                ["ego"],
+                                [
+                                    _event(
+                                        "e2",
+                                        [_add("add_late", "late")],
+                                        _trigger([_time(2)]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g4",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e3",
+                                        [_teleport_by("tp2", "late")],
+                                        _trigger([_state("add_late")]),
+                                    )
+                                ],
+                            ),
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ],
+        entities=("late",),
+    )
+
+
+def chained_speeds() -> Tree:
+    """SpeedActions waiting on one another, the one each waits on later."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e3",
+                                        [_speed("c", 4)],
+                                        _trigger([_state("b", delay=1)]),
+                                    ),
+                                    _event(
+                                        "e2", [_speed("b", 14)], _trigger([_state("a")])
+                                    ),
+                                    _event(
+                                        "e1", [_speed("a", 10)], _trigger([_time(1)])
+                                    ),
+                                    _event(
+                                        "e4",
+                                        [_speed("d", 6, "step")],
+                                        _trigger([_state("c")]),
+                                    ),
+                                    _event(
+                                        "e5",
+                                        [_speed("e", 8)],
+                                        _trigger(
+                                            [_state("d")],
+                                            [_state("c", state="runningState")],
+                                        ),
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def nested() -> Tree:
+    """Two stories naming each other's acts, events and checks by path."""
+    return _scenario(
+        [
+            _story(
+                "s1",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e1",
+                                        [_speed("x1", 8)],
+                                        _trigger(
+                                            [_state("s2::a2::g2::g2::e2", "event")]
+                                        ),
+                                    )
+                                ],
+                            )
+                        ],
+                    ),
+                    _act(
+                        "a1b",
+                        [
+                            _group(
+                                "g1b",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e1b",
+                                        [_speed("x1b", 9)],
+                                        _trigger([_state("s2::a2", "act")]),
+                                    )
+                                ],
+                            )
+                        ],
+                        _trigger([_state("s2", "story", "runningState")]),
+                    ),
+                ],
+            ),
+            _story(
+                "s2",
+                [
+                    _act(
+                        "a2",
+                        [
+                            _group(
+                                "g2",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e2",
+                                        [_speed("x2", 11)],
+                                        _trigger(
+                                            [_state("s1::a1", "act", "endTransition")],
+                                            [_time(4)],
+                                        ),
+                                    ),
+                                    _event(
+                                        "e2b", [_check("check")], _trigger([_time(5)])
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _act(
+                        "a3",
+                        [
+                            _group(
+                                "g3",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e3",
+                                        [_speed("x3", 7)],
+                                        _trigger([_state("e2b", "event")]),
+                                    ),
+                                    _event(
+                                        "e3b",
+                                        [_speed("x3b", 6)],
+                                        _trigger([_state("g3", "maneuver")]),
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            ),
+        ]
+    )
+
+
+def cycles() -> Tree:
+    """Events waiting on each other: A and B on nothing else, C and D with
+    a time for C, and E on itself or a time."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "A", [_speed("aa", 8)], _trigger([_state("bb")])
+                                    ),
+                                    _event(
+                                        "B", [_speed("bb", 9)], _trigger([_state("aa")])
+                                    ),
+                                    _event(
+                                        "C",
+                                        [_speed("cc", 10)],
+                                        _trigger([_state("dd")], [_time(2)]),
+                                    ),
+                                    _event(
+                                        "D",
+                                        [_speed("dd", 11)],
+                                        _trigger([_state("cc")]),
+                                    ),
+                                    _event(
+                                        "E",
+                                        [_speed("ee", 12)],
+                                        _trigger([_state("ee")], [_time(7)]),
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def act_that_never_starts() -> Tree:
+    """An act that cannot start, whose scope then holds what follows it, and
+    a later act that starts on an event of the act before it."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a0",
+                        [
+                            _group(
+                                "g0",
+                                ["npc"],
+                                [_event("e0", [_speed("z0", 8)], _trigger([_time(1)]))],
+                            )
+                        ],
+                        _trigger([_state("nothing")]),
+                    ),
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e1", [_speed("z1", 9)], _trigger([_time(2)])
+                                    ),
+                                    _event("c1", [_check("c")], _trigger([_time(3)])),
+                                ],
+                            )
+                        ],
+                    ),
+                    _act(
+                        "a2",
+                        [
+                            _group(
+                                "g2",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e2",
+                                        [_speed("z2", 7)],
+                                        _trigger([_state("a0", "act")]),
+                                    ),
+                                    _event(
+                                        "e3",
+                                        [_speed("z3", 6)],
+                                        _trigger([_state("e4", "event")]),
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _act(
+                        "a3",
+                        [
+                            _group(
+                                "g3",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "e4",
+                                        [_speed("z4", 5)],
+                                        _trigger([_state("a2", "act")], [_time(9)]),
+                                    )
+                                ],
+                            )
+                        ],
+                        _trigger([_state("e3", "event")], [_time(4)]),
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def _three(first: Tree, second: Tree, third: Tree) -> Tree:
+    """R, S and X in one maneuver (shapes the old passes got
+    wrong)."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [_act("a1", [_group("g1", ["npc"], [first, second, third])]), _end()],
+            )
+        ],
+        parameters=(("flag", "boolean", "false"),),
+    )
+
+
+def stale_flag() -> Tree:
+    """R waits on a flag S sets; S fires on X (later) or at 1 s."""
+    return _three(
+        _event("R", [_speed("r", 8)], _trigger([_flag("flag")], [_time(2)])),
+        _event(
+            "S",
+            [_set_flag("set_flag", "flag")],
+            _trigger([_state("x")], [_time(1)]),
+        ),
+        _event("X", [_speed("x", 12)], _trigger([_time(0.5)])),
+    )
+
+
+def stale_check() -> Tree:
+    """R waits on check C; C is done on X (later) or at 1 s."""
+    return _three(
+        _event("R", [_speed("r", 8)], _trigger([_state("C", "event")], [_time(2)])),
+        _event("C", [_check("check")], _trigger([_state("x")], [_time(1)])),
+        _event("X", [_speed("x", 12)], _trigger([_time(0.5)])),
+    )
+
+
+def deep_chain() -> Tree:
+    """Thirteen events, each waiting on the next, the last on a time."""
+    events = [
+        _event(f"k{i}", [_speed(f"k{i}", 5 + i % 7)], _trigger([_state(f"k{i + 1}")]))
+        for i in range(12)
+    ]
+    events.append(_event("k12", [_speed("k12", 9)], _trigger([_time(1)])))
+    return _scenario(
+        [_story("s", [_act("a1", [_group("g1", ["npc"], events)]), _end()])]
+    )
+
+
+def shifting_ids() -> Tree:
+    """Two actions named foo, the first waiting on a later one; E4 waits on
+    the first."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "E1",
+                                        [_speed("foo", 7, "step")],
+                                        _trigger([_state("bar")]),
+                                    ),
+                                    _event(
+                                        "E2", [_speed("foo", 12)], _trigger([_time(1)])
+                                    ),
+                                    _event(
+                                        "E3",
+                                        [_speed("bar", 9, "step")],
+                                        _trigger([_time(0.5)]),
+                                    ),
+                                    _event(
+                                        "E4",
+                                        [_speed("baz", 5, "step")],
+                                        _trigger([_state("E1", "event")]),
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def _one(events: list[Tree]) -> Tree:
+    """*events* in one maneuver, with a flag."""
+    return _scenario(
+        [_story("s", [_act("a1", [_group("g1", ["npc"], events)]), _end()])],
+        parameters=(("flag", "boolean", "false"),),
+    )
+
+
+def waits_on_itself() -> Tree:
+    """Check C waits on a flag S sets, and S on C or 2 s; R on the flag."""
+    return _one(
+        [
+            _event("C", [_check("check")], _trigger([_flag("flag")])),
+            _event(
+                "S",
+                [_set_flag("set_flag", "flag")],
+                _trigger([_state("C", "event")], [_time(2)]),
+            ),
+            _event("R", [_speed("r", 8)], _trigger([_flag("flag")])),
+        ]
+    )
+
+
+def two_setters() -> Tree:
+    """As :func:`waits_on_itself`, with a second setter at 5 s."""
+    return _one(
+        [
+            _event("C", [_check("check")], _trigger([_flag("flag")])),
+            _event(
+                "S1",
+                [_set_flag("set_1", "flag")],
+                _trigger([_state("C", "event")], [_time(10)]),
+            ),
+            _event("S2", [_set_flag("set_2", "flag")], _trigger([_time(5)])),
+            _event("R", [_speed("r", 8)], _trigger([_flag("flag")])),
+        ]
+    )
+
+
+def held_while_learning() -> Tree:
+    """R waits on a flag S sets on X (later) or at 1 s, on one T sets at 2 s
+    or once it is set, or on 3 s."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "R",
+                                        [_speed("r", 8)],
+                                        _trigger(
+                                            [_flag("flag")],
+                                            [_flag("other")],
+                                            [_time(3)],
+                                        ),
+                                    ),
+                                    _event(
+                                        "S",
+                                        [_set_flag("set_flag", "flag")],
+                                        _trigger([_state("x")], [_time(1)]),
+                                    ),
+                                    _event(
+                                        "T",
+                                        [_set_flag("set_other", "other")],
+                                        _trigger([_time(2)], [_flag("other")]),
+                                    ),
+                                    _event(
+                                        "X", [_speed("x", 12)], _trigger([_time(0.5)])
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ],
+        parameters=(("flag", "boolean", "false"), ("other", "boolean", "false")),
+    )
+
+
+def comes_and_goes() -> Tree:
+    """X waits on maneuver M running; M ends with check C, which waits on
+    X: whether M is running comes and goes from pass to pass."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "X",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "ex",
+                                        [_speed("x", 8)],
+                                        _trigger(
+                                            [_state("M", "maneuver", "runningState")]
+                                        ),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "M",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "ea", [_speed("a", 9)], _trigger([_time(1)])
+                                    ),
+                                    _event(
+                                        "ec", [_check("c")], _trigger([_state("x")])
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+def added_twice() -> Tree:
+    """An entity added by an event that never starts and by one at 2 s;
+    npc placed from it once it is added."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g0",
+                                ["ego"],
+                                [
+                                    _event(
+                                        "n0",
+                                        [_add("add0", "late")],
+                                        _trigger([_state("nothing")]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g1",
+                                ["ego"],
+                                [
+                                    _event(
+                                        "n1",
+                                        [_add("add1", "late")],
+                                        _trigger([_time(2)]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g2",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "n2",
+                                        [_teleport_by("tp", "late")],
+                                        _trigger([_state("add1")]),
+                                    )
+                                ],
+                            ),
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ],
+        entities=("late",),
+    )
+
+
+def placed_from_one_never_added() -> Tree:
+    """npc placed from an entity whose adding event waits on an action
+    that waits on that event."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g0",
+                                ["ego"],
+                                [
+                                    _event(
+                                        "n0",
+                                        [_add("add0", "late")],
+                                        _trigger([_state("later_one")]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "n1",
+                                        [_teleport_by("tp", "late")],
+                                        _trigger([_time(3)]),
+                                    )
+                                ],
+                            ),
+                            _group(
+                                "g2",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "n2",
+                                        [_speed("later_one", 9)],
+                                        _trigger([_state("n0", "event")]),
+                                    )
+                                ],
+                            ),
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ],
+        entities=("late",),
+    )
+
+
+def _lane_change(name: str, lane: int) -> Tree:
+    return {
+        "name": name,
+        "PrivateAction": {
+            "LateralAction": {
+                "LaneChangeAction": {
+                    "LaneChangeActionDynamics": {
+                        "dynamicsDimension": "time",
+                        "dynamicsShape": "cubic",
+                        "value": 3,
+                    },
+                    "LaneChangeTarget": {"AbsoluteTargetLane": {"value": str(lane)}},
+                }
+            }
+        },
+    }
+
+
+def lane_changes() -> Tree:
+    """Lane changes to absolute lanes, one on a later action or at 2 s,
+    one on nothing or at 6 s."""
+    return _scenario(
+        [
+            _story(
+                "s",
+                [
+                    _act(
+                        "a1",
+                        [
+                            _group(
+                                "g1",
+                                ["npc"],
+                                [
+                                    _event(
+                                        "lc",
+                                        [_lane_change("lc", 182)],
+                                        _trigger([_state("later")], [_time(2)]),
+                                    ),
+                                    _event(
+                                        "lc2",
+                                        [_lane_change("lc2", 183)],
+                                        _trigger([_state("nothing")], [_time(6)]),
+                                    ),
+                                    _event(
+                                        "l", [_speed("later", 9)], _trigger([_time(1)])
+                                    ),
+                                ],
+                            )
+                        ],
+                    ),
+                    _end(),
+                ],
+            )
+        ]
+    )
+
+
+# ---------------------------------------------------------------- reading the result
+
+
+def _convert(tree: Tree) -> Conversion:
+    source = read_text(yaml.safe_dump(tree), "scenario.yaml")
+    conversions = convert_source(source, map_files=NISHISHINJUKU)
+    assert len(conversions) == 1
+    return conversions[0]
+
+
+def _shape(node: Any) -> str:
+    """A condition, short: ``time>2``, ``state(npc_x,completeState)``,
+    ``speed(npc>=11.64)``, ``type(children)``."""
+    if node is None:
+        return "-"
+    p = node.params
+    if node.type == "elapsed_time":
+        return f"time>{p['duration_seconds']:g}"
+    if node.type == "action_state":
+        return f"state({p['action']},{p['state']})"
+    if node.type == "speed":
+        rule = {"greater_than_or_equal": ">=", "less_than_or_equal": "<="}[p["rule"]]
+        return f"speed({p['entity']}{rule}{p['value']:g})"
+    return f"{node.type}({','.join(_shape(c) for c in node.children)})"
+
+
+def _summary(c: Conversion) -> list[str]:
+    """The story's speeds, placements and lane changes and their triggers,
+    the assertions, and what is not an info the conversion said."""
+    d = c.document
+    out = [
+        f"{a.id}: {_shape(a.trigger)}"
+        if a.type != "lane_change"
+        else f"{a.id} ({a.params['direction']}): {_shape(a.trigger)}"
+        for a in d.actions
+        if a.type == "set_speed"
+        and a.phase == "pre_tick"
+        or a.type in ("teleport", "spawn", "lane_change")
+    ]
+    out += [f"pass: {_shape(x)}" for x in d.assertions.pass_conditions]
+    out += [f"fail: {_shape(x)}" for x in d.assertions.fail_conditions]
+    out += [
+        f"{x.severity} {x.path.rsplit('/', 2)[-2:]}: {x.message}"
+        for x in c.diagnostics
+        if x.severity != "info"
+    ]
+    return out
+
+
+def _speed_end(action: str, low: float, high: float) -> str:
+    """When SpeedAction *action* of npc is done, as ssv2 holds it."""
+    return (
+        f"sticky(all(not(state({action},standbyState)),"
+        f"speed(npc>={low:g}),speed(npc<={high:g})))"
+    )
+
+
+# ---------------------------------------------------------------- as before
+
+#: What the old passes made of each storyboard (its summary,
+#: :func:`_summary`) that converts as it did: the ones they settled on, and
+#: three they did not (``waits_on_itself``, ``comes_and_goes``,
+#: ``added_twice``), kept as they were.
+AS_BEFORE: dict[str, tuple[Callable[[], Tree], list[str]]] = {
+    "later_action": (
+        later_action,
+        [
+            "npc_first: sticky(all(not(state(npc_later,standbyState)),speed(npc>=11.64),speed(npc<=12.36)))",
+            "npc_second: any(sticky(all(not(state(npc_later,standbyState)),speed(npc>=11.64),speed(npc<=12.36))),state(npc_fourth,endTransition))",
+            "npc_later: time>3",
+            "npc_fourth: state(npc_fifth,completeState)",
+            "npc_fifth: time>9",
+            "pass: time>30",
+            "fail: time>55",
+        ],
+    ),
+    "later_act": (
+        later_act,
+        [
+            "npc_first: all(sticky(state(npc_second,runningState)),time>1)",
+            "npc_second: time>2",
+            "pass: time>30",
+            "fail: time>55",
+        ],
+    ),
+    "later_entity": (
+        later_entity,
+        [
+            "npc_tp: state(late_add_late,completeState)",
+            "late_late_speed: state(late_add_late,completeState)",
+            "late_add_late: time>2",
+            "npc_tp2: state(late_add_late,completeState)",
+            "late_added_speed: state(late_add_late,completeState)",
+            "pass: time>30",
+            "fail: time>55",
+        ],
+    ),
+    "chained_speeds": (
+        chained_speeds,
+        [
+            "npc_c: persistent(sticky(all(not(state(npc_b,standbyState)),speed(npc>=13.58),speed(npc<=14.42))))",
+            "npc_b: sticky(all(not(state(npc_a,standbyState)),speed(npc>=9.7),speed(npc<=10.3)))",
+            "npc_a: time>1",
+            "npc_d: sticky(all(not(state(npc_c,standbyState)),speed(npc>=3.86111),speed(npc<=4.13889)))",
+            "npc_e: any(state(npc_d,completeState),state(npc_c,runningState))",
+            "pass: time>30",
+            "fail: time>55",
+            "warning ['ConditionGroup[0]', 'Condition[]']: delayed 1 s: read as having held for 1 s, which is the same only for a condition that stays true once true",
+        ],
+    ),
+    "nested": (
+        nested,
+        [
+            "npc_x1: sticky(all(not(state(npc_x2,standbyState)),speed(npc>=10.67),speed(npc<=11.33)))",
+            "npc_x2: any(state(npc_x1,endTransition),time>4)",
+            "npc_x3: sticky(time>5)",
+            "npc_x3b: all(sticky(all(not(state(npc_x3,standbyState)),speed(npc>=6.79),speed(npc<=7.21))),sticky(all(not(state(npc_x3b,standbyState)),speed(npc>=5.82),speed(npc<=6.18))))",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the runningState of story 's2', a check that runs no command",
+            "error ['Story[s1]', 'Act[a1b]']: the act cannot start in the document; left out",
+            "error ['document', 'actions[9].trigger.children[1].children[0].children[0].children[0].action']: Action state waits on the action it triggers, which can never fire.",
+            "warning ['document', 'actions[6].trigger']: Triggers refer to each other in a cycle: npc_x1 -> npc_x2 -> npc_x1. Not every link is needed -- one sits under an Any with another way to hold, or a Not that holds while its child is pending, or waits for Standby -- so the cycle need not keep 'npc_x1', 'npc_x2' from firing, but none of them can be drawn after everything it waits on.",
+        ],
+    ),
+    "cycles": (
+        cycles,
+        [
+            "npc_cc: any(sticky(all(not(state(npc_dd,standbyState)),speed(npc>=10.67),speed(npc<=11.33))),time>2)",
+            "npc_dd: sticky(all(not(state(npc_cc,standbyState)),speed(npc>=9.7),speed(npc<=10.3)))",
+            "npc_ee: any(sticky(all(not(state(npc_ee,standbyState)),speed(npc>=11.64),speed(npc<=12.36))),time>7)",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'bb', which the document has no action for",
+            "error ['Maneuver[g1]', 'Event[A]']: the event cannot start in the document; left out",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'aa', which the document has no action for",
+            "error ['Maneuver[g1]', 'Event[B]']: the event cannot start in the document; left out",
+            "error ['document', 'actions[8].trigger.children[0].children[0].children[0].children[0].action']: Action state waits on the action it triggers, which can never fire.",
+            "warning ['document', 'actions[6].trigger']: Triggers refer to each other in a cycle: npc_cc -> npc_dd -> npc_cc. Not every link is needed -- one sits under an Any with another way to hold, or a Not that holds while its child is pending, or waits for Standby -- so the cycle need not keep 'npc_cc', 'npc_dd' from firing, but none of them can be drawn after everything it waits on.",
+        ],
+    ),
+    "act_that_never_starts": (
+        act_that_never_starts,
+        [
+            "npc_z1: time>2",
+            "npc_z2: all(sticky(all(not(state(npc_z1,standbyState)),speed(npc>=8.73),speed(npc<=9.27))),sticky(all(not(state(npc_z2,standbyState)),speed(npc>=6.79),speed(npc<=7.21))),sticky(all(not(state(npc_z3,standbyState)),speed(npc>=5.82),speed(npc<=6.18))),sticky(all(not(state(npc_z4,standbyState)),speed(npc>=4.85),speed(npc<=5.15))),sticky(time>3))",
+            "npc_z3: sticky(all(not(state(npc_z4,standbyState)),speed(npc>=4.85),speed(npc<=5.15)))",
+            "npc_z4: all(sticky(any(sticky(all(not(state(npc_z3,standbyState)),speed(npc>=5.82),speed(npc<=6.18))),time>4)),any(all(sticky(all(sticky(any(sticky(all(not(state(npc_z3,standbyState)),speed(npc>=5.82),speed(npc<=6.18))),time>4)),all(not(state(npc_z2,standbyState)),speed(npc>=6.79),speed(npc<=7.21)))),sticky(all(sticky(any(sticky(all(not(state(npc_z3,standbyState)),speed(npc>=5.82),speed(npc<=6.18))),time>4)),all(not(state(npc_z3,standbyState)),speed(npc>=5.82),speed(npc<=6.18))))),time>9))",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'nothing', which the document has no action for",
+            "error ['Story[s]', 'Act[a0]']: the act cannot start in the document; left out",
+            "error ['document', 'actions[7].trigger.children[1].children[0].children[0].children[0].action']: Action state waits on the action it triggers, which can never fire.",
+            "warning ['document', 'actions[7].trigger']: Triggers refer to each other in a cycle: npc_z2 -> npc_z3 -> npc_z4 -> npc_z2. Not every link is needed -- one sits under an Any with another way to hold, or a Not that holds while its child is pending, or waits for Standby -- so the cycle need not keep 'npc_z2', 'npc_z3', 'npc_z4' from firing, but none of them can be drawn after everything it waits on.",
+        ],
+    ),
+    "two_setters": (
+        two_setters,
+        [
+            "npc_r: any(sticky(any(sticky(any(sticky(time>10),sticky(time>5))),time>10)),sticky(time>5))",
+            "pass: time>30",
+            "fail: time>55",
+        ],
+    ),
+    "placed_from_one_never_added": (
+        placed_from_one_never_added,
+        [
+            "npc_tp: time>3",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'later_one', which the document has no action for",
+            "error ['Maneuver[g0]', 'Event[n0]']: the event cannot start in the document; left out",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of event 'n0', which the document has no action for",
+            "error ['Maneuver[g2]', 'Event[n2]']: the event cannot start in the document; left out",
+            "error ['document', 'entities[2].spawn.lanelet_id']: A fixed spawn needs a positive lanelet ID.",
+        ],
+    ),
+    "lane_changes": (
+        lane_changes,
+        [
+            "npc_lc (left): any(sticky(all(not(state(npc_later,standbyState)),speed(npc>=8.73),speed(npc<=9.27))),time>2)",
+            "npc_lc2 (right): time>6",
+            "npc_later: time>1",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'nothing', which the document has no action for",
+        ],
+    ),
+    "waits_on_itself": (
+        waits_on_itself,
+        [
+            "npc_r: sticky(any(sticky(sticky(time>2)),time>2))",
+            "pass: time>30",
+            "fail: time>55",
+        ],
+    ),
+    "comes_and_goes": (
+        comes_and_goes,
+        [
+            "npc_a: time>1",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the runningState of maneuver 'M', a check that runs no command",
+            "error ['Maneuver[X]', 'Event[ex]']: the event cannot start in the document; left out",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'x', which the document has no action for",
+            "error ['Maneuver[M]', 'Event[ec]']: the event cannot start in the document; left out",
+        ],
+    ),
+    "added_twice": (
+        added_twice,
+        [
+            "late_add1: time>2",
+            "npc_tp: state(late_add1,completeState)",
+            "late_added_speed: state(late_add1,completeState)",
+            "pass: time>30",
+            "fail: time>55",
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'nothing', which the document has no action for",
+            "error ['Maneuver[g0]', 'Event[n0]']: the event cannot start in the document; left out",
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(AS_BEFORE))
+def test_a_storyboard_converts_as_it_did(name: str) -> None:
+    build, summary = AS_BEFORE[name]
+    assert _summary(_convert(build())) == summary
+
+
+def test_references_that_only_name_each_other_are_left_out() -> None:
+    # A and B wait only on each other: neither is made.  C waits on D or a
+    # time, D on C: both are, each waiting on the other.
+    said = _summary(_convert(cycles()))
+    assert not any(line.startswith(("npc_aa", "npc_bb")) for line in said)
+    assert (
+        "error ['Maneuver[g1]', 'Event[A]']: the event cannot start in the document; left out"
+        in said
+    )
+    assert any(line.startswith("npc_cc: any(") for line in said)
+
+
+# ---------------------------------------------------------------- corrected
+
+
+def test_a_flag_reads_the_trigger_of_the_event_that_sets_it_as_it_is() -> None:
+    # The old passes settled after two, comparing only which flags are set,
+    # so R read S's trigger from the first pass, before X was known:
+    # any(sticky(time>1),time>2) -- waiting on S's 1 s alone, while S itself
+    # fires on X too.
+    said = _summary(_convert(stale_flag()))
+    fired = f"sticky(any({_speed_end('npc_x', 11.64, 12.36)},time>1))"
+    assert f"npc_r: any({fired},time>2)" in said
+
+
+def test_a_check_is_done_by_its_trigger_as_it_is() -> None:
+    # The same for a check: R read check C's done from the first pass, before
+    # X was known, any(sticky(time>1),time>2), where C is done on X too.
+    said = _summary(_convert(stale_check()))
+    done = f"sticky(any({_speed_end('npc_x', 11.64, 12.36)},time>1))"
+    assert f"npc_r: any({done},time>2)" in said
+
+
+def test_a_chain_longer_than_eight_links_is_made() -> None:
+    # Each event waits on the next: the passes learn one link each, and the
+    # old ones stopped after eight, so they left k0..k3 out ("the event
+    # cannot start in the document") though every one of them can start.
+    said = _summary(_convert(deep_chain()))
+    assert [line.split(":")[0] for line in said if line.startswith("npc_")] == [
+        f"npc_k{i}" for i in range(13)
+    ]
+    assert "npc_k0: " + _speed_end("npc_k1", 5.82, 6.18) in said
+    assert not [line for line in said if line.startswith("error")]
+
+
+def test_a_speed_end_is_the_action_s_own() -> None:
+    # E1's SpeedAction is a step: it is complete once it runs.  The old
+    # passes made the first without E1 (it waits on bar, later), so E2's ramp
+    # to 12 m/s was npc_foo there, and the speed end kept for that id stayed
+    # once E1 took the id: E4 waited for npc_foo (E1, to 7 m/s) to reach
+    # 12 m/s, sticky(all(not(state(npc_foo,standbyState)),speed(npc>=11.64),
+    # speed(npc<=12.36))).
+    said = _summary(_convert(shifting_ids()))
+    assert "npc_baz: state(npc_foo,completeState)" in said
+    assert "npc_foo_2: time>1" in said
+
+
+def test_a_flag_that_waits_on_itself_is_held_while_another_is_learned() -> None:
+    # $other's setter waits on $other: each pass reads it a level deeper, so
+    # it is kept as the pass that learned the ids read it, sticky(time>2), as
+    # the old passes made it, while $flag takes the pass more that X needs.
+    # The old passes read $flag's setter as sticky(time>1).
+    said = _summary(_convert(held_while_learning()))
+    fired = f"sticky(any({_speed_end('npc_x', 11.64, 12.36)},time>1))"
+    assert said[0] == f"npc_r: any({fired},sticky(time>2),time>3)"
+
+
+def test_the_passes_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A storyboard that never settles takes the passes the old ones did,
+    and a chain a pass a link."""
+    translation = sys.modules["autoware_carla_scenario.ssv2.convert"]._Translation
+    passes = [0]
+    once = translation._translate_once
+
+    def counted(self: Any) -> None:
+        passes[0] += 1
+        once(self)
+
+    monkeypatch.setattr(translation, "_translate_once", counted)
+    for build, expected in (
+        # Two passes learn the ids; the check and the flag wait on each
+        # other, so the third is the second again (as before).
+        (waits_on_itself, 3),
+        # Eight passes, then what the eighth learned again (as before).
+        (comes_and_goes, 9),
+        # One more than before: the second learns the flag's trigger.
+        (stale_flag, 3),
+        # A pass a link, then one that learns nothing new (the old passes
+        # stopped at eight, and the eighth's learning again).
+        (deep_chain, 14),
+    ):
+        passes[0] = 0
+        _convert(build())
+        assert passes[0] == expected, build.__name__
+
+
+# ---------------------------------------------------------------- too deep
+
+
+def forward_checks(links: int) -> Tree:
+    """Checks c0..c<links>, each waiting on the next, the last at 1 s; R on
+    c0."""
+    events = [
+        _event(f"c{i}", [_check(f"c{i}")], _trigger([_state(f"c{i + 1}", "event")]))
+        for i in range(links)
+    ]
+    events.append(_event(f"c{links}", [_check(f"c{links}")], _trigger([_time(1)])))
+    events.append(_event("R", [_speed("r", 8)], _trigger([_state("c0", "event")])))
+    return _one(events)
+
+
+def backward_checks(links: int) -> Tree:
+    """Checks c0..c<links>, each waiting on the one before, the first at
+    1 s; R on the last."""
+    events = [_event("c0", [_check("c0")], _trigger([_time(1)]))]
+    events += [
+        _event(f"c{i}", [_check(f"c{i}")], _trigger([_state(f"c{i - 1}", "event")]))
+        for i in range(1, links + 1)
+    ]
+    events.append(
+        _event("R", [_speed("r", 8)], _trigger([_state(f"c{links}", "event")]))
+    )
+    return _one(events)
+
+
+@pytest.fixture
+def shallow_stack() -> Any:
+    """A recursion limit of 500, so that a chain reaches the depth the
+    importer carries in a few links (at the default, nine links of checks
+    nest 121 deep, and take half a minute to convert)."""
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(500)
+    yield
+    sys.setrecursionlimit(limit)
+
+
+@pytest.mark.parametrize(
+    "build, links",
+    [(forward_checks, 10), (forward_checks, 12), (backward_checks, 10)],
+)
+@pytest.mark.usefixtures("shallow_stack")
+def test_a_chain_of_checks_too_deep_to_carry_is_cut(
+    build: Callable[[int], Tree], links: int
+) -> None:
+    # Each check's trigger holds the one it waits on, a few levels deeper a
+    # link: copying it once ran out of stack (RecursionError), for ten links
+    # of checks at the default limit -- backward ones, and forward ones once
+    # the passes learned the whole chain.  The condition group is left out
+    # once it nests deeper than the stack allows (50 at a limit of 500), and
+    # the events that wait on it with it.
+    said = _summary(_convert(build(links)))
+    cut = [line for line in said if "conditions deep" in line]
+    assert cut, said
+    assert all(
+        line.startswith(
+            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of event 'c"
+        )
+        and line.endswith("a check whose trigger nests more than 50 conditions deep")
+        for line in cut
+    )
+    assert (
+        "error ['Maneuver[g1]', 'Event[R]']: the event cannot start in the document; left out"
+        in said
+    )
+    assert not any(line.startswith("npc_r:") for line in said)

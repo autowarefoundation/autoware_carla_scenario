@@ -44,8 +44,10 @@ positions, an absolute lane change and the speed limits need that map
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
@@ -802,9 +804,26 @@ class _Translation:
         self.parameter_sets: dict[str, list[tuple[str, Any]]] = {}
         self._learned_sets: dict[str, list[tuple[str, Any]]] = {}
         #: The SpeedActions ssv2 holds done once their actor is at a speed
-        #: (:meth:`_speed_end`): action id -> (actor, m/s).  Kept from pass
-        #: to pass, as the ids are.
+        #: (:meth:`_speed_end`): action id -> (actor, m/s), this pass's and
+        #: the pass before's (learned as the ids are).
         self._speed_ends: dict[str, tuple[str, Any]] = {}
+        self._learned_speed_ends: dict[str, tuple[str, Any]] = {}
+        #: What the pass before learned beyond the ids (:meth:`_content`), and
+        #: what it found (:meth:`_known`).
+        self._learned_content: dict[tuple[str, ...], str] = {}
+        self._learned_known: frozenset[tuple[str, str]] = frozenset()
+        #: The flags (``("flag", ref)``) and checks (``("check", type,
+        #: name)``) a trigger read as it was translated, this pass: the
+        #: current one's, the act's, and the event's with its act's; and what
+        #: each flag's setting events and each check's (by its list of dones)
+        #: read.
+        self._reads: set[tuple[str, ...]] = set()
+        self._act_reads: set[tuple[str, ...]] = set()
+        self._event_reads: set[tuple[str, ...]] = set()
+        self._flag_reads: dict[str, set[tuple[str, ...]]] = {}
+        self._done_reads: dict[int, set[tuple[str, ...]]] = {}
+        #: The flags and checks that wait on themselves, this pass.
+        self._endless: set[tuple[str, ...]] = set()
         self._used_action_ids: set[str] = set()
         self._speeded: set[str] = set()
         # The source never changes during a translation: read once.
@@ -1910,49 +1929,195 @@ class _Translation:
     def _storyboard(self) -> None:
         """Init and stories into actions and assertions.
 
-        Twice: a storyboard element state condition may name an action the
-        storyboard only comes to later, so the first pass learns every
-        action's id (ids are made from names, the same each pass) and is then
-        thrown away with what it said."""
+        In passes: a storyboard element state condition may name an action
+        the storyboard only comes to later, so a pass learns every action's
+        id (ids are made from names, the same each pass), the checks and the
+        flags, which the next pass reads, and is then thrown away with what
+        it said -- until a pass learns what the one before did.
+
+        What is learned is the ids, the scopes, the speeds SpeedActions end
+        at, and which flags and checks there are and what each flag's
+        setting events and each check wait on (:meth:`_content`): a flag is
+        read as the pass before made its setting events' triggers.  A chain
+        of events each waiting on the next is learned a link a pass, for as
+        long as each pass learns more (:meth:`_pass_limit`).
+
+        A flag or a check that waits on itself, or on one that does, is a
+        level deeper each pass: it is held as the pass that first learned
+        the ids again read it (:meth:`_hold`), and does not keep the others
+        from settling.  Where they do not settle all the same -- what some
+        conditions allow can come and go -- the translation is the one that
+        pass made, or, where the ids never settle, the one from what the
+        eighth pass learned."""
         said = self.diagnostics
         models = {k: m.model_copy(deep=True) for k, m in self.models.items()}
-        # An event waiting on another that waits on a third is only learned
-        # once that one is: passes until nothing new is learned.
+        limit = self._pass_limit()
         settled = False
-        for _ in range(8):
+        #: What the pass that first learned the ids again was made from, and
+        #: what the eighth pass learned.
+        since: Optional[tuple[Any, ...]] = None
+        eighth: Optional[tuple[Any, ...]] = None
+        #: The passes since the ids settled.
+        steady = 0
+        passes = 0
+        stalled = False
+        while True:
+            passes += 1
+            used = self._learned_now()
             self.diagnostics = []
             self._translate_once()
-            learned = (dict(self.action_ids), dict(self.event_ids))
-            elements = {
-                k: {n: list(i) for n, i in v.items()}
-                for k, v in self.element_ids.items()
-            }
-            sets = dict(self.parameter_sets)
-            done = {k: set(v) for k, v in self.element_done.items()}
-            settled = (
-                learned == self._learned
-                and elements == self._learned_elements
-                and set(sets) == set(self._learned_sets)
-                and done == {k: set(v) for k, v in self._learned_done.items()}
+            known = self._known()
+            keys = (
+                (dict(self.action_ids), dict(self.event_ids)),
+                {
+                    k: {n: list(i) for n, i in v.items()}
+                    for k, v in self.element_ids.items()
+                },
+                set(self.parameter_sets),
+                {k: set(v) for k, v in self.element_done.items()},
             )
+            content = self._content()
+            same_keys = keys == (
+                self._learned,
+                self._learned_elements,
+                set(self._learned_sets),
+                {k: set(v) for k, v in self._learned_done.items()},
+            )
+            settled = same_keys and content == self._learned_content
+            if not same_keys:
+                since, steady = None, 0
+            elif since is None:
+                since = used
+            steady += same_keys
+            grew = known > self._learned_known
             self._learned_done = self.element_done
-            self._learned, self._learned_elements, self._learned_sets = (
-                learned,
-                elements,
-                sets,
-            )
+            self._learned, self._learned_elements = keys[0], keys[1]
+            self._learned_sets = dict(self.parameter_sets)
+            self._learned_speed_ends = self._speed_ends
+            self._learned_content, self._learned_known = content, known
+            if since is not None:
+                self._hold(since)
+            if passes == 8:
+                eighth = self._learned_now()
             if settled:
                 # Translated from what it learned in the pass before, which
                 # this one learned again: what a further pass would give.
                 break
             self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
+            stalled = not same_keys and passes >= 8 and not grew
+            # A flag or check learns what it waits on a link a pass.
+            if passes >= limit or stalled or steady > len(content) + 1:
+                break
         if settled:
             self.diagnostics = said + self.diagnostics
         else:
+            if since is not None:
+                self._learn(since)
+            elif stalled and eighth is not None:
+                self._learn(eighth)
             self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
             self.diagnostics = said
             self._translate_once()
         self._stop_trigger()
+
+    def _hold(self, since: tuple[Any, ...]) -> None:
+        """Keep each flag and check that waits on itself (:meth:`_content`)
+        as the pass that first learned the ids again read it, so that the
+        passes that learn the others do not make it a level deeper each."""
+        if not self._endless:
+            return
+        sets, done = since[2], since[3]
+        self._learned_done = {k: dict(v) for k, v in self._learned_done.items()}
+        for key in self._endless:
+            if key[0] == "flag" and key[1] in sets:
+                self._learned_sets[key[1]] = sets[key[1]]
+            elif key[0] == "check":
+                kept = done.get(key[1], {}).get(key[2])
+                if kept is not None:
+                    self._learned_done.setdefault(key[1], {})[key[2]] = kept
+
+    def _pass_limit(self) -> int:
+        """How many passes the storyboard may take: eight, or a pass for
+        each act and event and two (a chain learns a link a pass)."""
+        storyboard = child(self.root, "Storyboard")
+        elements = len(_walk(storyboard, "Event")) + len(_walk(storyboard, "Act"))
+        return max(8, elements + 2)
+
+    def _learned_now(self) -> tuple[Any, ...]:
+        return (
+            self._learned,
+            self._learned_elements,
+            self._learned_sets,
+            self._learned_done,
+            self._learned_speed_ends,
+            self._learned_content,
+            self._learned_known,
+        )
+
+    def _learn(self, learned: tuple[Any, ...]) -> None:
+        (
+            self._learned,
+            self._learned_elements,
+            self._learned_sets,
+            self._learned_done,
+            self._learned_speed_ends,
+            self._learned_content,
+            self._learned_known,
+        ) = learned
+
+    def _content(self) -> dict[tuple[str, ...], str]:
+        """What this pass learned beyond the ids: what each flag's setting
+        events wait on and when each check is done, as conditions without
+        their ids (in JSON) -- but for a flag or a check that waits on
+        itself, through others or not, or on one that does: that one holds
+        a level more of itself each pass, and settles only by the ids."""
+        waits: dict[tuple[str, ...], set[tuple[str, ...]]] = {
+            ("flag", ref): reads for ref, reads in self._flag_reads.items()
+        }
+        for kind, table in self.element_done.items():
+            for name, done in table.items():
+                waits[("check", kind, name)] = self._done_reads.get(id(done), set())
+        endless: dict[tuple[str, ...], bool] = {}
+
+        def loops(key: tuple[str, ...], path: set[tuple[str, ...]]) -> bool:
+            if key in path:
+                return True
+            if key not in endless:
+                path.add(key)
+                endless[key] = any(loops(k, path) for k in waits.get(key, ()))
+                path.discard(key)
+            return endless[key]
+
+        def shape(node: Optional["ConditionNode"]) -> str:
+            dumped = (
+                None
+                if node is None
+                else _without_condition_ids(node.model_dump(mode="json"), inside=True)
+            )
+            return json.dumps(dumped, sort_keys=True, separators=(",", ":"))
+
+        self._endless = {key for key in waits if loops(key, set())}
+        found: dict[tuple[str, ...], str] = {}
+        for ref, sets in self.parameter_sets.items():
+            if ("flag", ref) not in self._endless:
+                found[("flag", ref)] = json.dumps([[v, shape(t)] for v, t in sets])
+        for kind, table in self.element_done.items():
+            for name, done in table.items():
+                if ("check", kind, name) not in self._endless:
+                    found[("check", kind, name)] = json.dumps([shape(d) for d in done])
+        return found
+
+    def _known(self) -> frozenset[tuple[str, str]]:
+        """What this pass found can be waited on: the actions, events and
+        scopes with an action, the checks and the flags, by name."""
+        found = {("action", n) for n, ids in self.action_ids.items() if ids}
+        found |= {("event", n) for n, ids in self.event_ids.items() if ids}
+        for kind, table in self.element_ids.items():
+            found |= {(kind, n) for n, ids in table.items() if ids}
+        for kind, done_table in self.element_done.items():
+            found |= {(f"{kind} check", n) for n, done in done_table.items() if done}
+        found |= {("flag", n) for n in self.parameter_sets}
+        return frozenset(found)
 
     def _translate_once(self) -> None:
         """One pass over the storyboard, from what earlier ones learned."""
@@ -1973,6 +2138,9 @@ class _Translation:
         self.element_done, self._done_of = {}, {}
         self._open_scopes = []
         self.parameter_sets = {}
+        self._speed_ends = {}
+        self._reads, self._act_reads, self._event_reads = set(), set(), set()
+        self._flag_reads, self._done_reads = {}, {}
         #: Entity id -> the lane offset (m, positive left) a road user spawns
         #: at by a LanePosition, which ssv2 keeps along its route.
         self._spawn_offsets: dict[str, float] = {}
@@ -2603,9 +2771,11 @@ class _Translation:
                         self.warn(
                             path, "an act's stop trigger has no equivalent; ignored"
                         )
+                    self._reads = set()
                     act_trigger = self._trigger(
                         child(act, "StartTrigger"), f"{path}/StartTrigger"
                     )
+                    self._act_reads = self._reads
                     if isinstance(act_trigger, _Never):
                         self.error(
                             path, "the act cannot start in the document; left out"
@@ -2718,7 +2888,9 @@ class _Translation:
     ) -> None:
         if self._count(attr(event, "maximumExecutionCount")) > 1:
             self.warn(path, "an event runs once in the document")
+        self._reads = set()
         own = self._trigger(child(event, "StartTrigger"), f"{path}/StartTrigger")
+        self._event_reads = self._reads | self._act_reads
         if isinstance(own, _Never):
             self.error(path, "the event cannot start in the document; left out")
             return
@@ -2774,10 +2946,11 @@ class _Translation:
             "sticky", [(trigger or _node("always_true")).model_copy(deep=True)]
         )
         table = self.element_done.setdefault("event", {})
-        for name in {event_name, full_name} - {""}:
-            table.setdefault(name, []).append(done)
-        for scope in self._open_scopes:
-            self._done_of[id(scope)].append(done)
+        lists = [table.setdefault(n, []) for n in {event_name, full_name} - {""}]
+        lists += [self._done_of[id(scope)] for scope in self._open_scopes]
+        for done_list in lists:
+            done_list.append(done)
+            self._done_reads.setdefault(id(done_list), set()).update(self._event_reads)
         self.info(
             path,
             "a check that runs no command: done once its trigger holds, for the "
@@ -2846,6 +3019,7 @@ class _Translation:
                 self.parameter_sets.setdefault(ref, []).append(
                     ((self._safe_text(value) or "").lower(), trigger)
                 )
+                self._flag_reads.setdefault(ref, set()).update(self._event_reads)
                 self.info(
                     path, f"setting ${ref} is carried by the conditions that read it"
                 )
@@ -3525,9 +3699,11 @@ class _Translation:
         later)."""
         for tables in (self.element_done, self._learned_done):
             table = tables.get(element_type, {})
-            found = table.get(element) or table.get(element.rsplit("::", 1)[-1])
-            if found:
-                return found
+            for name in (element, element.rsplit("::", 1)[-1]):
+                found = table.get(name)
+                if found:
+                    self._reads.add(("check", element_type, name))
+                    return found
         return []
 
     def _element_state(self, action_id: str, state: str) -> "ConditionNode":
@@ -3535,7 +3711,13 @@ class _Translation:
         ramping to an absolute target is complete from when its actor first
         reaches that speed after it started (:meth:`_speed_end`) -- within
         the framework's own band for a speed reached (``set_speed``'s)."""
-        end = self._speed_ends.get(action_id)
+        # One made in this pass is as this pass made it; one the storyboard
+        # comes to later, as the pass before did.
+        end = (
+            self._speed_ends.get(action_id)
+            if action_id in self._used_action_ids
+            else self._learned_speed_ends.get(action_id)
+        )
         if state != "completeState" or end is None:
             return _node("action_state", action=action_id, state=state)
         actor, target = end
@@ -3620,6 +3802,11 @@ class _Translation:
             if done and state not in _DONE_STATES:
                 raise Unsupported(
                     f"the {state} of {element_type} {element!r}, a check that runs no command"
+                )
+            if any(_depth(d) > _deepest() for d in done):
+                raise Unsupported(
+                    f"the state of {element_type} {element!r}, a check whose trigger "
+                    f"nests more than {_deepest()} conditions deep"
                 )
             nodes = [self._element_state(i, state) for i in ids or []]
             nodes += [d.model_copy(deep=True) for d in done]
@@ -4098,10 +4285,35 @@ class _Translation:
             "edge_to_edge": (self._safe_text(attr(body, "freespace")) or "false")
             == "true",
         }
-        if not lane or distance_type == "LATERAL":
-            # Across the lane: how far the target is across the triggering
-            # entity's lane (#4524).
+        routing = self._safe_text(attr(body, "routingAlgorithm")) or "undefined"
+        if not lane:
             params["distance_type"] = distance_type
+        elif distance_type == "LATERAL":
+            # Across the triggering entity's lane (#4524).  As ssv2 reads it:
+            # routed by default, the signed offset (the lane's left
+            # positive); `shortest`, its absolute value.
+            params["distance_type"] = distance_type
+            if routing == "undefined":
+                params["signed"] = True
+            elif routing != "shortest":
+                self.warn(
+                    path,
+                    f"a distance across the lane routed {routing!r}: measured "
+                    "unsigned",
+                )
+        elif distance_type == "LONGITUDINAL":
+            if routing == "undefined":
+                # As ssv2 measures along the lane, routed without lane changes:
+                # ahead of the subject positive, behind it negative, and no
+                # distance to one in a lane beside.
+                params["signed"] = True
+                params["in_its_lane"] = True
+            else:
+                self.warn(
+                    path,
+                    f"a distance along the lane routed {routing!r}: measured "
+                    "unsigned, whichever lane each is in",
+                )
         return self._rule(
             attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
         )
@@ -4119,6 +4331,7 @@ class _Translation:
         if v.text(attr(body, "rule")) != "equalTo":
             raise Unsupported(f"a parameter condition on ${name} other than equal to")
         wanted = v.text(attr(body, "value")).lower()
+        self._reads.add(("flag", name))
         sets = self._learned_sets.get(name)
         if sets is None:
             raise Unsupported(
@@ -4133,6 +4346,11 @@ class _Translation:
             )
         if wanted not in set_values | {initial}:
             raise Unsupported(f"${name} == {wanted}, which it never is")
+        if any(t is not None and _depth(t) > _deepest() for _, t in sets):
+            raise Unsupported(
+                f"a parameter condition on ${name}, whose setting event's trigger "
+                f"nests more than {_deepest()} conditions deep"
+            )
         nodes = [
             _node(
                 "sticky",
@@ -4285,6 +4503,27 @@ def _walk(node: Any, name: str) -> list[Node]:
 
     visit(node)
     return found
+
+
+def _depth(node: "ConditionNode") -> int:
+    """How many conditions deep *node* nests (itself one)."""
+    deepest, stack = 0, [(node, 1)]
+    while stack:
+        each, depth = stack.pop()
+        deepest = max(deepest, depth)
+        stack.extend((c, depth + 1) for c in each.children)
+    return deepest
+
+
+def _deepest() -> int:
+    """How deep a check's or a flag's trigger may nest to be waited on: a
+    chain of checks or flags, each waiting on the one before, nests its
+    triggers deeper a link (a few levels more each), and copying or writing
+    a condition recurses once a level, several frames each.  Deeper than
+    this and the conversion would run out of stack (``RecursionError``);
+    the condition group is left out instead.  121 at Python's default
+    limit of 1000, which nine links of checks reach."""
+    return (sys.getrecursionlimit() - 150) // 7
 
 
 def _without_condition_ids(value: Any, inside: bool = False) -> Any:
