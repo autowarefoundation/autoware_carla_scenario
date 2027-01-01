@@ -39,15 +39,22 @@ class TeleportAction(BaseAction):
         once: Whether it fires at most once (the default).
         keep_speed: Whether a road user keeps its speed (the default), or is
             put down standing.
+        lane_offset_m: Metres left of its lane's centre a vehicle keeps as it
+            drives on from there (negative is right), through its backend's
+            ``set_lane_offset``, as ssv2 keeps a road user at the lane offset
+            it was teleported to.  ``None`` (default): the one it keeps
+            already (none unless a route or a lane change set one).
 
     Raises:
         ValueError: For the ego, whose run is measured on the path it
-            drives, or a blank *entity_name*.
+            drives, or a blank *entity_name*; a *lane_offset_m* that is not
+            a finite number.
     """
 
     _entity_name: str
     _position: Lanelet2Pose
     _keep_speed: bool
+    _lane_offset_m: Optional[float]
 
     def __init__(
         self,
@@ -59,6 +66,7 @@ class TeleportAction(BaseAction):
         label: str = "teleport",
         once: bool = True,
         keep_speed: bool = True,
+        lane_offset_m: Optional[float] = None,
     ) -> None:
         role = str(entity_name)
         if role.strip() == "":
@@ -69,6 +77,15 @@ class TeleportAction(BaseAction):
         self._entity_name = role
         self._position = position
         self._keep_speed = bool(keep_speed)
+        if lane_offset_m is not None and (
+            isinstance(lane_offset_m, bool)
+            or not isinstance(lane_offset_m, (int, float))
+            or not math.isfinite(lane_offset_m)
+        ):
+            raise ValueError(
+                f"{label}: lane_offset_m must be a finite number, not {lane_offset_m!r}"
+            )
+        self._lane_offset_m = None if lane_offset_m is None else float(lane_offset_m)
 
     @property
     def entity_name(self) -> str:
@@ -107,6 +124,7 @@ class TeleportAction(BaseAction):
                 place.y,
                 speed,
             )
+            self._keep_lane_offset(world)
             return
         prop = standing_prop(self._entity_name)
         if prop is None:
@@ -129,3 +147,22 @@ class TeleportAction(BaseAction):
             place.x,
             place.y,
         )
+
+    def _keep_lane_offset(self, world: "carla.World") -> None:
+        """Give the vehicle moved the lane offset it keeps from here
+        (*lane_offset_m*), when one is asked for."""
+        if self._lane_offset_m is None:
+            return
+        from ..entity.registry import find_vehicle_entity  # noqa: PLC0415
+
+        entity = find_vehicle_entity(self._entity_name)
+        keep = getattr(entity, "set_lane_offset", None)
+        if callable(keep):
+            keep(world, self._lane_offset_m)
+        else:
+            logger.warning(
+                "%s: '%s' has no lane offset to keep; lane_offset_m is not "
+                "carried out",
+                self.label,
+                self._entity_name,
+            )

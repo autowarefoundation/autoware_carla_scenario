@@ -193,11 +193,19 @@ class BackendDriven(DrivenEntity):
         entity: DrivenEntity = self
         self._resolve_backend().follow_route(entity, world, stops)
 
-    def set_lane_offset(self, world: "carla.World", offset_m: float) -> None:
+    def set_lane_offset(
+        self,
+        world: "carla.World",
+        offset_m: float,
+        *,
+        ending_lane_change: bool = False,
+    ) -> None:
         """Keep *offset_m* metres left of the lane's centre from now on
         (:meth:`TrafficBackend.set_lane_offset`)."""
         entity: DrivenEntity = self
-        self._resolve_backend().set_lane_offset(entity, world, offset_m)
+        self._resolve_backend().set_lane_offset(
+            entity, world, offset_m, ending_lane_change=ending_lane_change
+        )
 
     def end_route(self, world: "carla.World") -> None:
         """The route :meth:`follow_route` gave is over: back to driving as the

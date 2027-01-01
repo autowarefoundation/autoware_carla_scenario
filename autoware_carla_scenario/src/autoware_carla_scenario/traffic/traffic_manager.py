@@ -333,6 +333,9 @@ class _LaneChangeRequest:
     stretched: bool
     #: Its own lane changes turned off for this, so to be given them back.
     locked_lanes: bool
+    #: Given a lane offset to keep while it waited to start, so to be put on
+    #: it as it ends (:meth:`TrafficManagerBackend.set_lane_offset`).
+    offset_set: bool
 
     def __init__(
         self,
@@ -359,6 +362,7 @@ class _LaneChangeRequest:
         self.slowed = False
         self.stretched = False
         self.locked_lanes = False
+        self.offset_set = False
 
 
 def _lane_change_marks(
@@ -1371,7 +1375,12 @@ class TrafficManagerBackend(TrafficBackend):
                 return
 
     def set_lane_offset(
-        self, entity: DrivenEntity, world: "carla.World", offset_m: float
+        self,
+        entity: DrivenEntity,
+        world: "carla.World",
+        offset_m: float,
+        *,
+        ending_lane_change: bool = False,
     ) -> None:
         """Have the TrafficManager keep *entity*'s vehicle *offset_m* metres
         left of its lane's centre from now on, whatever route it drives
@@ -1385,7 +1394,10 @@ class TrafficManagerBackend(TrafficBackend):
         (:meth:`_carry_out_lane_changes`, :meth:`_end_lane_change_request`).
         The TrafficManager keeps it across autopilot switches; it is forgotten
         with the actor.  A stretched lane change under way takes the vehicle
-        to it as it ends, rather than jump there now.
+        to it as it ends, rather than jump there now; with
+        *ending_lane_change* (a lane change's own target offset) one still
+        to start ends on it too, rather than the vehicle moving there in its
+        old lane first.
         """
         actor = _require_actor(entity, "set_lane_offset")
         if actor is None:
@@ -1401,7 +1413,16 @@ class TrafficManagerBackend(TrafficBackend):
             "left" if offset_m >= 0.0 else "right",
         )
         for pending in self._lane_change_requests:
-            if pending.entity is entity and pending.started and pending.stretched:
+            # A stretched crossing under way ramps to it as it ends, and one
+            # still to start starts from where the vehicle is and ends on it
+            # (or, not stretched, is left on it as it is forced): the vehicle
+            # does not move there in its old lane first.
+            if pending.entity is not entity:
+                continue
+            if pending.started and pending.stretched:
+                return
+            if ending_lane_change and not pending.started:
+                pending.offset_set = True
                 return
         tm.vehicle_lane_offset(_vehicle(actor), self._carla_lane_offset(actor))
 
@@ -1635,7 +1656,7 @@ class TrafficManagerBackend(TrafficBackend):
         if request.locked_lanes:
             request.locked_lanes = False
             self._unlock_lanes(request.actor, _entity_name(request.entity), False)
-        if not request.stretched:
+        if not request.stretched and not request.offset_set:
             return
         tm.vehicle_lane_offset(
             _vehicle(request.actor), self._carla_lane_offset(request.actor)

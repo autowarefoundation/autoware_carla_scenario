@@ -127,6 +127,14 @@ class LaneChangeAction(BaseAction):
             cross, m.  ``0.0`` (default): at once.
         lane_change_length_m: How far to drive while crossing, m.  ``0.0``
             (default): as far as the backend takes.
+        target_lane_offset_m: Metres left of the new lane's centre the vehicle
+            keeps once across (negative is right), through its backend's
+            ``set_lane_offset``, as OpenSCENARIO's ``targetLaneOffset``:
+            a TrafficManager vehicle's stretched crossing ends there, and it
+            drives on there.  ``None`` (default): the lane offset it keeps
+            already (none unless a route or an earlier change set one).  An
+            ego driven by a policy or its own stack keeps its own place in
+            the lane.
         lanelets_ahead: Cross onto the lane beside the lanelet this many
             lanelets on from the one the vehicle is on when the action fires
             (straight on at each fork,
@@ -147,6 +155,7 @@ class LaneChangeAction(BaseAction):
     _lanelets_ahead: int
     _start_after_m: float
     _lane_change_length_m: float
+    _target_lane_offset_m: Optional[float]
     _settled: LaneChangeSettledCondition
     _awaits: Optional[BaseCondition]
 
@@ -164,6 +173,7 @@ class LaneChangeAction(BaseAction):
         start_after_m: float = 0.0,
         lane_change_length_m: float = 0.0,
         lanelets_ahead: int = 0,
+        target_lane_offset_m: Optional[float] = None,
     ) -> None:
         # #2077: NaN passed `< 0` and changed lanes at once; infinity held
         # the vehicle (and its lateral domain) for the rest of the run.
@@ -184,6 +194,14 @@ class LaneChangeAction(BaseAction):
             raise ValueError(
                 "lane_change_length_m must be finite and not negative, "
                 f"not {shown(lane_change_length_m)}"
+            )
+        if target_lane_offset_m is not None and (
+            isinstance(target_lane_offset_m, bool)
+            or not is_finite(target_lane_offset_m)
+        ):
+            raise ValueError(
+                "target_lane_offset_m must be a finite number, not "
+                f"{shown(target_lane_offset_m)}"
             )
         if (
             isinstance(lanelets_ahead, bool)
@@ -231,6 +249,9 @@ class LaneChangeAction(BaseAction):
         self._lanelets_ahead = lanelets_ahead
         self._start_after_m = start_after_m
         self._lane_change_length_m = lane_change_length_m
+        self._target_lane_offset_m = (
+            None if target_lane_offset_m is None else float(target_lane_offset_m)
+        )
         # Whether the vehicle has settled, asked as a run ends: one its
         # *until* ended before then is stopped (:meth:`tick`).
         self._settled = LaneChangeSettledCondition(
@@ -344,6 +365,20 @@ class LaneChangeAction(BaseAction):
             # lane that way.  Nothing will settle, as with no vehicle (#2898).
             # Anything but False (an entity that reports nothing) waits.
             self._no_lane_change()
+            return
+        if self._target_lane_offset_m is not None:
+            keep = getattr(entity, "set_lane_offset", None)
+            if callable(keep):
+                # Asked with the lane change under way or to come: the
+                # crossing ends on it, rather than the vehicle moving there
+                # in its old lane first.
+                keep(world, self._target_lane_offset_m, ending_lane_change=True)
+            else:
+                logger.warning(
+                    "LaneChangeAction: '%s' has no lane offset to keep; its "
+                    "target lane offset is not carried out",
+                    self._entity_name,
+                )
 
     def _no_lane_change(self) -> None:
         """No lane change to settle: the run ends rather than wait for ever,

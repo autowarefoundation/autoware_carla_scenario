@@ -1339,11 +1339,54 @@ register_action_spec(
                 required=False,
                 help="How far to drive while crossing; 0: as far as the backend takes.",
             ),
+            FieldSpec(
+                name="target_lane_offset_m",
+                label="Target lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of the new lane's centre kept once across "
+                    "(negative is right), as OpenSCENARIO's targetLaneOffset. "
+                    "Empty: the lane offset it keeps already."
+                ),
+            ),
         ),
         description=(
             "Ask a vehicle to change one lane, through the traffic backend "
             "driving it (the TrafficManager by default, or SUMO); an ego "
             "driven by its own stack refuses."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="lane_offset",
+        title="Lane Offset",
+        category="Vehicle / Motion",
+        builder="build_lane_offset_action",
+        target="..actions:LaneOffsetAction",
+        actor_kinds=("vehicle",),
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="offset_m",
+                label="Offset",
+                kind="number",
+                default=0.0,
+                unit="m",
+                help=(
+                    "Metres left of its lane's centre kept from now on "
+                    "(negative is right); 0: on the centre."
+                ),
+            ),
+        ),
+        description=(
+            "Have a vehicle keep off its lane's centre from now on, whatever "
+            "it drives, through its traffic backend: OpenSCENARIO's "
+            "LaneOffsetAction, at once."
         ),
     )
 )
@@ -2341,6 +2384,19 @@ register_action_spec(
                 default=True,
                 required=False,
                 help="A road user keeps its speed along its new heading.",
+            ),
+            FieldSpec(
+                name="lane_offset_m",
+                label="Lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of its lane's centre a vehicle keeps as it "
+                    "drives on from there (negative is right). Empty: the one "
+                    "it keeps already."
+                ),
             ),
         ),
         description=(

@@ -1473,13 +1473,155 @@ def test_an_ego_autoware_drives_keeps_its_own_place_in_the_lane() -> None:
     assert not any("spawns +0.50 m" in str(d) for d in c.diagnostics)
 
 
-def test_a_spawn_offset_with_no_route_to_keep_it_along_is_warned_about() -> None:
-    # A vehicle that only changes lanes on a straight road is given no route.
+def test_a_spawn_offset_with_no_route_to_keep_it_along_is_kept_from_the_start() -> None:
+    """A vehicle that only changes lanes on a straight road is given no
+    route: it keeps its spawn offset from the start, and ends its lane change
+    on the new lane's centre, as ssv2 ends one at its targetLaneOffset (0)."""
     tree = _lane_change_on_reaching(183, 20.0, 184)
     _init_teleport(tree, "npc")["offset"] = 1.2
     c = _convert(tree)
+    assert _errors(c) == []
     assert "npc" not in _routes(c)
-    assert any(
-        d.severity == "warning" and "no route to keep it" in str(d)
-        for d in c.diagnostics
+    (kept,) = [a for a in c.document.actions if a.type == "lane_offset"]
+    assert (kept.actor, kept.phase, kept.params["offset_m"]) == ("npc", "init", 1.2)
+    assert _lane_change_of(c).params["target_lane_offset_m"] == 0.0
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_lane_change_s_target_lane_offset_is_kept_after_it() -> None:
+    tree = _lane_change_on_reaching(183, 20.0, 184)
+    event = _story(tree)["Act"][-1]["ManeuverGroup"][0]["Maneuver"][0]["Event"][0]
+    lateral = event["Action"][0]["PrivateAction"]["LateralAction"]
+    lateral["LaneChangeAction"]["targetLaneOffset"] = -0.8
+    c = _convert(tree)
+    assert _lane_change_of(c).params["target_lane_offset_m"] == -0.8
+    assert not any("target lane offset" in str(d) for d in c.diagnostics)
+
+
+def _teleported_npc(offset: float) -> dict[str, Any]:
+    tree = _base()
+    teleport = {
+        "PrivateAction": {
+            "TeleportAction": {
+                "Position": {
+                    "LanePosition": {
+                        "roadId": "",
+                        "laneId": "183",
+                        "s": 90,
+                        "offset": offset,
+                    }
+                }
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 3, "rule": "greaterThan"}
+            }
+        }
     )
+    _story(tree)["Act"].append(_act("warp", "npc", [_event("warp", [when], teleport)]))
+    return tree
+
+
+def test_a_teleport_off_the_lane_centre_keeps_that_offset() -> None:
+    c = _convert(_teleported_npc(1.5))
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert warp.params["lane_offset_m"] == pytest.approx(1.5)
+
+
+def test_a_teleport_to_the_centre_ends_a_spawn_offset() -> None:
+    tree = _teleported_npc(0.0)
+    _init_teleport(tree, "npc")["offset"] = 2.0
+    c = _convert(tree)
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert warp.params["lane_offset_m"] == 0.0
+
+
+def test_a_teleport_on_the_centre_of_one_that_keeps_none_is_left_as_it_is() -> None:
+    c = _convert(_teleported_npc(0.0))
+    (warp,) = [a for a in c.document.actions if a.type == "teleport"]
+    assert "lane_offset_m" not in warp.params
+
+
+def test_a_spawn_by_a_relative_lane_position_keeps_its_offset() -> None:
+    tree = _base()
+    for private in tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]:
+        if private["entityRef"] == "npc":
+            for action in private["PrivateAction"]:
+                if "TeleportAction" in action:
+                    action["TeleportAction"]["Position"] = {
+                        "RelativeLanePosition": {
+                            "entityRef": "ego",
+                            "dLane": 0,
+                            "ds": 30,
+                            "offset": 1.0,
+                        }
+                    }
+    c = _convert(tree)
+    assert _errors(c) == []
+    assert _routes(c)["npc"]["lane_offset_m"] == pytest.approx(1.0)
+
+
+def _added_off_centre(tree: dict[str, Any]) -> dict[str, Any]:
+    """*tree* with npc added during the run (AddEntityAction) 1.2 m left of
+    its lane's centre, rather than spawned in the init phase."""
+    privates = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]
+    tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"] = [
+        p for p in privates if p["entityRef"] != "npc"
+    ]
+    add = {
+        "GlobalAction": {
+            "EntityAction": {
+                "entityRef": "npc",
+                "AddEntityAction": {
+                    "Position": {
+                        "LanePosition": {
+                            "roadId": "",
+                            "laneId": "183",
+                            "s": 70,
+                            "offset": 1.2,
+                        }
+                    }
+                },
+            }
+        }
+    }
+    when = _condition(
+        {
+            "ByValueCondition": {
+                "SimulationTimeCondition": {"value": 5, "rule": "greaterThan"}
+            }
+        }
+    )
+    _story(tree)["Act"].append(_act("add", "npc", [_event("add", [when], add)]))
+    return tree
+
+
+def _of_npc(c: Conversion, type_: str) -> list[Any]:
+    return [a for a in c.document.actions if a.actor == "npc" and a.type == type_]
+
+
+def test_a_vehicle_added_off_the_lane_centre_keeps_its_offset_on_its_route() -> None:
+    """Routed straight on once added (after the pass that keeps offsets saw
+    its route), it keeps its offset along that route."""
+    c = _convert(_added_off_centre(_base()))
+    assert _errors(c) == []
+    (route,) = _of_npc(c, "routing")
+    assert route.params["lane_offset_m"] == pytest.approx(1.2)
+    assert _of_npc(c, "lane_offset") == []
+
+
+def test_an_unrouted_vehicle_added_off_the_lane_centre_keeps_it_once_added() -> None:
+    """Given no route, its lane offset is kept from when it is spawned, not in
+    the init phase, when it is not there yet."""
+    c = _convert(_added_off_centre(_lane_change_on_reaching(183, 80.0, 184)))
+    assert _errors(c) == []
+    assert _of_npc(c, "routing") == []
+    (spawn,) = _of_npc(c, "spawn")
+    (kept,) = _of_npc(c, "lane_offset")
+    assert kept.phase == "pre_tick"
+    assert kept.trigger is not None
+    assert kept.trigger.params == {"action": spawn.id, "state": "completeState"}
+    assert validate_document(c.document).errors == ()
