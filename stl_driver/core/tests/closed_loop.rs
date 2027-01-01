@@ -588,6 +588,18 @@ struct PassRun {
     clearance: f64,
     fallbacks: usize,
     widened: f64,
+    /// How far on the ego's front got while the light was red.
+    furthest_front_on_red: f64,
+}
+
+/// A red light ahead of [`pass_a_pedestrian_by`]'s pedestrian, and what
+/// the runtime reports the pedestrian as.
+#[derive(Clone, Copy)]
+struct PassSetting {
+    /// Where the light's stop line is along the road; it stays red.
+    red_line_x: Option<f64>,
+    /// Reported as a pedestrian (a `walker.`), not as a vehicle.
+    pedestrian: bool,
 }
 
 /// A pedestrian standing still `ped_y` left of the centre of an empty
@@ -601,6 +613,23 @@ fn pass_a_pedestrian(
     ped_y: f64,
     steps: usize,
 ) -> PassRun {
+    let setting = PassSetting {
+        red_line_x: None,
+        pedestrian: false,
+    };
+    pass_a_pedestrian_by(config, speed0, ped_x, ped_y, steps, setting)
+}
+
+/// [`pass_a_pedestrian`] with a red light ahead, or the pedestrian
+/// reported as one ([`PassSetting`]).
+fn pass_a_pedestrian_by(
+    config: StlDriverConfig,
+    speed0: f64,
+    ped_x: f64,
+    ped_y: f64,
+    steps: usize,
+    setting: PassSetting,
+) -> PassRun {
     let limits = config.limits.clone();
     let (ego_offsets, ego_radius) = config.ego_footprint();
     let ped_size = [0.33, 0.33];
@@ -613,8 +642,10 @@ fn pass_a_pedestrian(
     let mut world = World::new();
     world.speed = speed0;
     world.lead_x = None;
-    world.green_at_s = 0.0;
-    world.stop_line_x = 1e6;
+    (world.green_at_s, world.stop_line_x) = match setting.red_line_x {
+        Some(line_x) => (f64::INFINITY, line_x),
+        None => (0.0, 1e6),
+    };
     world.speed_limit = 13.9;
     let (mut y, mut yaw) = (0.0f64, 0.0f64);
     let mut run = PassRun {
@@ -623,6 +654,7 @@ fn pass_a_pedestrian(
         clearance: f64::INFINITY,
         fallbacks: 0,
         widened: 0.0,
+        furthest_front_on_red: f64::NEG_INFINITY,
     };
     for _ in 0..steps {
         let mut input = world.input();
@@ -643,7 +675,7 @@ fn pass_a_pedestrian(
             velocity_mps: [0.0, 0.0, 0.0],
             size_m: ped_size,
             heading_unknown: false,
-            pedestrian: false,
+            pedestrian: setting.pedestrian,
             two_wheeler: false,
             static_object: false,
         }];
@@ -662,6 +694,11 @@ fn pass_a_pedestrian(
         yaw += first.yaw;
 
         let (sin, cos) = yaw.sin_cos();
+        if world.red() {
+            run.furthest_front_on_red = run
+                .furthest_front_on_red
+                .max(world.x + cos * limits.ego_front_m());
+        }
         let centre = [
             world.x + cos * limits.ego_rear_axle_to_centre_m,
             y + sin * limits.ego_rear_axle_to_centre_m,
@@ -799,17 +836,69 @@ fn goes_round_a_pedestrian_standing_at_the_lane_edge() {
     }
 }
 
+/// A pedestrian standing at the lane's edge, with a red light's line
+/// further on than the ego needs to get past it: the light is not what the
+/// pedestrian stands for, so it is gone round as with no light, and the ego
+/// stops at the line. (Held back for the light, the ego stood behind the
+/// pedestrian for as long as the light was red.) The same box reported as
+/// a vehicle is still waited behind: it may be queued at the light.
+#[test]
+fn goes_round_a_pedestrian_at_the_lane_edge_short_of_a_red_light() {
+    let front = bus().limits.ego_front_m();
+    let (ped_x, line_x) = (30.0, 100.0);
+    let by = |pedestrian| {
+        let setting = PassSetting {
+            red_line_x: Some(line_x),
+            pedestrian,
+        };
+        pass_a_pedestrian_by(bus(), 0.0, ped_x, 1.1, 400, setting)
+    };
+    let run = by(true);
+    assert!(
+        run.final_x > ped_x + 20.0,
+        "stuck behind the pedestrian: {run:?}"
+    );
+    assert!(
+        run.furthest_front_on_red <= line_x,
+        "crossed the line on red: {run:?}"
+    );
+    assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+    assert!(
+        run.side_gap >= bus().passing.side_margin_m,
+        "passed too close: {run:?}"
+    );
+    assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    let run = by(false);
+    assert!(
+        run.final_x + front < ped_x,
+        "went round what may be queued: {run:?}"
+    );
+}
+
 /// From a standstill 2.6 m short of a pedestrian at the lane's edge, no
 /// plan forward can take on the shift before it is beside it: the pass
 /// stalls, widens its shift until a plan gets by, and goes round. (Without
-/// the widening it waited there for ever.)
+/// the widening it waited there for ever.) A red light far beyond the
+/// pedestrian is not what holds it there, and it widens all the same.
 #[test]
 fn a_pass_stalled_beside_its_obstacle_widens_until_it_gets_by() {
-    let run = pass_a_pedestrian(bus(), 0.0, 6.5, 1.1, 300);
-    assert!(run.widened > 0.0, "never widened: {run:?}");
-    assert!(run.final_x > 20.0, "stuck behind the pedestrian: {run:?}");
-    assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
-    assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    let under_red = PassSetting {
+        red_line_x: Some(80.0),
+        pedestrian: true,
+    };
+    for run in [
+        pass_a_pedestrian(bus(), 0.0, 6.5, 1.1, 300),
+        pass_a_pedestrian_by(bus(), 0.0, 6.5, 1.1, 300, under_red),
+    ] {
+        assert!(run.widened > 0.0, "never widened: {run:?}");
+        assert!(run.final_x > 20.0, "stuck behind the pedestrian: {run:?}");
+        assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+        assert!(
+            run.furthest_front_on_red <= 80.0,
+            "crossed the line on red: {run:?}"
+        );
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    }
 }
 
 /// `passing.side_margin_m` is the least edge-to-edge gap of a pass: at

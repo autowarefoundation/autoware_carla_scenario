@@ -1324,6 +1324,12 @@ fn stopped_car(x: f64, y: f64, yaw_deg: f64) -> Actor {
 }
 
 fn drive_for(car: Actor, red: bool, seconds: f64) -> StepOutput {
+    drive_under(car, red.then_some(30.0), seconds)
+}
+
+/// [`drive_for`] with a red light whose line is `red_at_m` ahead of the
+/// rig, or none.
+fn drive_under(car: Actor, red_at_m: Option<f64>, seconds: f64) -> StepOutput {
     let mut driver = StlDriver::new(config()).unwrap();
     let route = with_z(&straight_route(300.0, 2.0));
     let mut output = None;
@@ -1331,11 +1337,11 @@ fn drive_for(car: Actor, red: bool, seconds: f64) -> StepOutput {
         let mut input = context(&route, 0.0, TIME_NOW_US + step * 100_000);
         input.actors = vec![car];
         input.speed_limit_mps = 13.9;
-        input.traffic_light = Some(if red {
+        input.traffic_light = Some(if let Some(distance_m) = red_at_m {
             LightObservation {
                 green_arrows: Default::default(),
                 state: LightState::Red,
-                distance_m: 30.0,
+                distance_m,
             }
         } else {
             LightObservation {
@@ -1996,6 +2002,7 @@ fn the_actor_range_is_read_from_the_step_input() {
 fn pedestrian(offset_m: f64) -> Obstacle {
     Obstacle {
         boxes: vec![([0.0, 0.0], [1.0, 0.0], 0.33, 0.33)],
+        keeps_to_lights: false,
         ..obstacle(20.0, 20.33, offset_m, 0.165, 1.0)
     }
 }
@@ -2089,6 +2096,36 @@ fn a_car_waiting_at_a_red_light_is_not_passed() {
     assert_eq!(scalar(&output, "passing"), 0.0);
 }
 
+/// A pedestrian standing still at the lane's edge is no road user a red
+/// light holds: it is gone round, the line far enough on for the ego to be
+/// past it before it stops there. With the line just past the pedestrian,
+/// the ego would stop at it beside the pedestrian, and waits. The same box
+/// reported as a vehicle may be queued at the light, and is waited behind
+/// as long as it is red.
+#[test]
+fn a_pedestrian_short_of_a_red_light_is_passed_with_room_beyond_it() {
+    let front = config().limits.ego_front_m();
+    let (size, at) = (0.37, front + 10.0 + 0.185);
+    let pedestrian = Actor {
+        size_m: [size, size],
+        pedestrian: true,
+        ..stopped_car(at, 0.9, 0.0)
+    };
+    let wait = config().passing.wait_s + 1.0;
+    let output = drive_under(pedestrian, Some(80.0), wait);
+    assert_eq!(scalar(&output, "passing"), 1.0);
+    let output = drive_under(pedestrian, Some(at + front), wait);
+    assert_eq!(scalar(&output, "passing"), 0.0);
+    let car = Actor {
+        pedestrian: false,
+        ..pedestrian
+    };
+    let output = drive_under(car, Some(80.0), wait);
+    assert_eq!(scalar(&output, "passing"), 0.0);
+    let output = drive_under(car, None, wait);
+    assert_eq!(scalar(&output, "passing"), 1.0);
+}
+
 #[test]
 fn a_car_stopped_across_our_path_is_not_passed() {
     let output = drive_for(
@@ -2153,6 +2190,7 @@ fn obstacle(
         alignment,
         rss_abreast_m: 0.0,
         max_shift_m: f64::INFINITY,
+        keeps_to_lights: true,
     }
 }
 

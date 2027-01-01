@@ -56,6 +56,18 @@ impl RoadUserKind {
             RoadUserKind::Static => "static",
         }
     }
+
+    /// Whether it keeps to the lights the ego keeps to, so that a red one
+    /// ahead may be what it stands still in the lane for: a vehicle, a
+    /// motorcycle or a bicycle (a light vehicle under the Road Traffic Act)
+    /// queues at the line as the ego does. A pedestrian standing in the
+    /// carriageway is held by no vehicle's light, and a prop by none.
+    pub fn keeps_to_lights(self) -> bool {
+        matches!(
+            self,
+            RoadUserKind::Vehicle | RoadUserKind::Bicycle | RoadUserKind::Motorcycle
+        )
+    }
 }
 
 /// How one kind of road user may move sideways, towards the ego: what the

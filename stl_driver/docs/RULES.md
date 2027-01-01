@@ -1527,7 +1527,15 @@ it stood so close behind the vehicle that no plan could get round.
 The signal is the ego's recent past, one row per 0.1 s back to `wait_s`
 (3 s): whether a stopped vehicle blocks the corridor, whether it is parked,
 whether a red light governs us, the candidate, and whether a pass is under
-way.
+way.  "Red" is a red (or still stoppable amber) light that bears on the
+pass: one what is gone round may be queued at -- it is, or is joined with,
+a vehicle, a motorcycle or a bicycle, a road user that keeps to the lights
+-- or one whose line the ego, gone round, would stop at before its rear is
+past the obstacle.  A pedestrian or a prop standing in the lane is held by
+no light, and one short of a red light further on is gone round as with
+no light: held back for the light, the ego stood behind a pedestrian at the
+lane's edge for as long as the light further on stayed red.  The same reading
+tells a stalled pass (below) whether the light is what holds it.
 ```
 pass_a_parked_vehicle   □[0, last](blocked ∧ parked ∧ ¬red) ⇒ pass
 finish_the_pass         passing ∧ blocked ⇒ pass
