@@ -292,6 +292,10 @@ class ReplayTrafficAction(BaseAction):
         taken, self._spawns = self._spawns, []
         return taken
 
+    def recorded_track(self, role: str) -> Optional[str]:
+        """The track id of the road user named *role* in this replay."""
+        return next((t for t, named in self._roles.items() if named == role), None)
+
     def take_despawns(self) -> list[tuple[str, int]]:
         """The road users taken out since the last call, for the run's log."""
         taken, self._despawns = self._despawns, []

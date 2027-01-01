@@ -120,7 +120,9 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
 * ``{"type": "walker_fallen", "frame", "t", "id", "role", "drop", "tilt"}``
   -- a walker was seen fallen over, once per walker.
 * ``{"type": "spawn", "frame", "t", "label", "entity", "id"}`` -- a
-  ``SpawnAction`` brought an entity spawned hidden into the scene.
+  ``SpawnAction`` brought an entity spawned hidden into the scene, or a
+  ``ReplayTrafficAction`` a recorded road user: then with ``track``, its
+  track id in the recording.
 * ``{"type": "despawn", "frame", "t", "label", "entity", "id", "reason"}``
   -- a ``DespawnAction`` (``reason: "action"``), or the run for a walker
   lying fallen (``"fallen"``), took an entity out of the world.
@@ -903,10 +905,12 @@ class TrajectoryRecorder:
             ),
         )
 
-    def record_spawn(self, label: str, entity: str, actor_id: int) -> None:
+    def record_spawn(
+        self, label: str, entity: str, actor_id: int, track: Optional[str] = None
+    ) -> None:
         """Write that the ``SpawnAction`` labelled *label* brought *entity*
         (its actor *actor_id*, ``-1`` if unknown) into the scene, on the tick
-        last recorded."""
+        last recorded; *track* is the recorded track it replays, if any."""
         if self._out is None:
             return
         self._guarded(
@@ -919,6 +923,7 @@ class TrajectoryRecorder:
                     "label": label,
                     "entity": entity,
                     "id": None if actor_id < 0 else int(actor_id),
+                    **({} if track is None else {"track": track}),
                 }
             ),
         )

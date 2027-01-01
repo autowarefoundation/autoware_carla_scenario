@@ -219,9 +219,11 @@ Some of it is not carried over, and the command says so where it applies:
 * **The verdict.** A T4Scene says what happened, not what was right. The
   document passes when the recorded time is over and fails on a collision. Judge
   tags (`label:`, `difficulty:`, `ignored_track_id:`, ...) are kept in
-  `source.json` and nothing reads them.
-* **Road users that react to the ego** (a list's `"perception_mode":
-  "reproducer"`): such a case is refused.
+  `source.json`. To have the run judged by them, [take it
+  back](#a-run-back-beside-its-recording).
+* **Frames by place.** A case of a list with `"perception_mode": "reproducer"`
+  shows the recorded frame nearest the ego, not the one due by the clock. The
+  replay keeps to the clock, so such a case is refused.
 * **Lamps.** A CARLA light shows one colour. A green arrow is green to the
   lanes that go its way.
 * **How tight the ego turns**, which a T4Scene does not say and the STL driver
@@ -230,6 +232,43 @@ Some of it is not carried over, and the command says so where it applies:
 What the other road users may do, which the STL driver plans against, is the
 published figures the Scenario Editor's starter uses, and for a pedestrian the
 fastest the scene has one walk. Change the document's parameters to change them.
+
+### A run back beside its recording
+
+`scenario-document export-t4scene-runs` writes runs of imported scenes as
+*executed* Scenes, a dataset (`t4_scene_dataset.v6`) that a T4 devkit's
+closed-loop evaluators judge against the recorded one:
+
+```bash
+uv run scenario-document export-t4scene-runs --recorded dataset/index.json \
+  --run scenarios/drive_0 out/drive_0 --run scenarios/drive_1 out/drive_1 \
+  -o executed
+
+# In the devkit's environment
+t4e2e evaluate-executed-scenes --recorded dataset/index.json \
+  --execution mine=executed/index.json --evaluators evaluators.yaml --output-dir results
+```
+
+Each `--run` is a directory `import-t4scene` wrote and its run's output
+directory, which needs the trajectory log (`trajectory_log.enabled`, on by
+default). An executed Scene has the recorded one's identity, map, frame, ego
+shape and rows. Up to the row the scenario starts on, its rows are the
+recording's: the history before the episode, and the state the run was put in.
+The others are the run's:
+
+* the ego, its middle where the run's vehicle had it: that vehicle may be
+  another size than the recorded one;
+* the replayed road users, where the simulator had them, with their recorded
+  track ids, sizes and labels. Any other is `actor-<id>`.
+
+It has no traffic lights and no route. The run's own verdict is the tag
+`simulator_result:` `passed`, `failure` or, for an invalid run, `error`. A run
+that ended early covers fewer rows. `report.json` says what became of each run.
+
+A run is refused when it is not of these rows of this Scene (its ego starts over
+0.5 m off, or its replayed road users are as far from the recorded ones), when it
+started after the Scene's episode, or when the dataset has a run of the Scene
+already.
 
 ## Sensor data
 

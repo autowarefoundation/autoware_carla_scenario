@@ -1495,7 +1495,7 @@
     },
     "SpawnRecord": {
       "title": "SpawnRecord",
-      "description": "A `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule): put on its place, physics on, moving at its speed. Written on the tick it fired; the entity's `actor` record came earlier, when it was first seen hidden. A prop the action adds is not an entity: a `prop` record says where it stands. Added in version 2, which a reader of version 2 that does not know it skips.",
+      "description": "A `SpawnAction` brought an entity into the scene (one spawned hidden, as a rule), or a `ReplayTrafficAction` a recorded road user: put on its place, physics on, moving at its speed. Written on the tick it fired; the entity's `actor` record came earlier, when it was first seen hidden. A prop the action adds is not an entity: a `prop` record says where it stands. Added in version 2, which a reader of version 2 that does not know it skips.",
       "type": "object",
       "properties": {
         "type": {
@@ -1527,6 +1527,10 @@
               "type": "null"
             }
           ]
+        },
+        "track": {
+          "description": "The recorded track it replays, by its id in the recording: of a road user a `ReplayTrafficAction` brought in, and absent otherwise.",
+          "type": "string"
         }
       },
       "required": [

@@ -1048,6 +1048,9 @@ def test_a_refused_spawn_keeps_its_name(
     _run(action, world, 3)
     spawns = action.take_spawns()
     assert world.refused
+    # What the log needs to say which recorded road user each is.
+    assert {action.recorded_track(role) for role, _ in spawns} == set(action.replayed)
+    assert action.recorded_track("npc1") is None
     # Each track keeps the name it has when no spawn is refused.
     assert (
         action.replayed

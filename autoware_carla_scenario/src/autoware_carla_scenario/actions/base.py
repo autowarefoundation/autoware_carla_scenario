@@ -234,6 +234,11 @@ class BaseAction(ABC):
         none: list[tuple[str, int]] = []
         return none
 
+    def recorded_track(self, role: str) -> Optional[str]:
+        """The recorded track the entity *role* brought in replays, for the
+        run's log; ``None`` unless the action replays a recording."""
+        return None
+
     def take_despawns(self) -> list[tuple[str, int]]:
         """The ``(role, actor id)`` removed since the last call, for the
         run's log; none unless the action removes entities."""

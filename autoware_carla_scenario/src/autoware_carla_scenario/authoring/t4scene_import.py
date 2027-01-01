@@ -171,8 +171,8 @@ def import_t4_scene(
 
     Raises:
         T4SceneImportError: If the scene lacks what a scenario needs, its map is
-            not found, or its road users are to react to the ego (the
-            ``reproducer`` mode), which a replay's do not.
+            not found, or its recorded frames are to be shown by where the ego is
+            (the ``reproducer`` mode) and not by the clock, as a replay's are.
         FileNotFoundError: If the scene or *map_path* does not exist.
     """
     from t4scene import T4Scene  # noqa: PLC0415
@@ -187,8 +187,8 @@ def import_t4_scene(
     scene_path = Path(case.path)
     if case.perception_mode not in (None, "replayer"):
         raise T4SceneImportError(
-            f"{scene_path}: its road users are to run in the "
-            f"{case.perception_mode!r} mode, and a scenario only replays them"
+            f"{scene_path}: its recording is to be shown in the "
+            f"{case.perception_mode!r} mode, and a scenario replays one on the clock"
         )
     if not scene_path.is_file():
         raise FileNotFoundError(f"no such file: {scene_path}")
@@ -334,7 +334,8 @@ def _range_list(source: Path, spec: Mapping[str, Any]) -> dict[str, list[SceneCa
 
 def _inside(index: Path, name: str) -> Path:
     """The file *name* of the dataset *index* describes, and not one outside."""
-    root = index.parent.resolve()
+    # A dataset may keep its files elsewhere than its index.
+    root = (index.parent / str(_json_object(index).get("storage_root", "."))).resolve()
     path = (root / name).resolve()
     if root not in path.parents:
         raise T4SceneImportError(f"{index} names a file outside its dataset: {name}")

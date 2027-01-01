@@ -56,6 +56,10 @@ document means:
     Writes a recorded T4Scene as a scenario (:mod:`.t4scene_import`): the
     stack under test in the recorded ego's place, everyone else replayed.
 
+``scenario-document export-t4scene-runs --recorded INDEX --run SCENARIO RUN -o DIR``
+    Writes the runs of such scenarios back as executed Scenes
+    (:mod:`.t4scene_runs`), for a devkit's evaluators to judge.
+
 ``scenario-document schema [-o PATH]``
     Writes the schema the web editor generates its forms from
     (:func:`~.editor_schema.editor_schema`), as JSON.
@@ -739,6 +743,10 @@ def build_parser() -> argparse.ArgumentParser:
     from .t4scene_import import add_parser as add_import_t4scene  # noqa: PLC0415
 
     add_import_t4scene(commands)
+
+    from .t4scene_runs import add_parser as add_export_runs  # noqa: PLC0415
+
+    add_export_runs(commands)
     return parser
 
 
