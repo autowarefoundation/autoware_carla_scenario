@@ -270,9 +270,14 @@ def get_stop_line_linestrings_with_following(
     if own or depth == 0:
         return [(lanelet_id, ls) for ls in own]
     if routing_graph is None:
-        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
+        import lanelet2.routing  # noqa: PLC0415
+        import lanelet2.traffic_rules  # noqa: PLC0415
 
-        routing_graph = create_routing_graph(lanelet_map)
+        traffic_rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany,
+            lanelet2.traffic_rules.Participants.Vehicle,
+        )
+        routing_graph = lanelet2.routing.RoutingGraph(lanelet_map, traffic_rules)
     # A Lanelet, then the routing graph's ConstLanelets.
     frontier: list[ConstLanelet] = [lanelet]
     visited = {lanelet_id}
