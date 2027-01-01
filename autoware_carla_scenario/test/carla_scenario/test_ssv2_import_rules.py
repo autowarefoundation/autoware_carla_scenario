@@ -1386,10 +1386,10 @@ def test_a_road_user_spawned_off_the_lane_centre_keeps_the_offset_on_its_route()
     assert _errors(c) == []
     routes = _routes(c)
     # ssv2 drives it along its route 2.5 m left of the lane centre, as it
-    # spawns; the ego's stack keeps its own place in the lane.
+    # spawns; so it drives the ego no Autoware drives here.
     assert routes["npc"]["mode"] == "driver"
     assert routes["npc"]["lane_offset_m"] == pytest.approx(2.5)
-    assert "lane_offset_m" not in routes["ego"]
+    assert routes["ego"]["lane_offset_m"] == pytest.approx(0.5)
     assert validate_document(c.document).errors == ()
 
 
@@ -1456,3 +1456,30 @@ def test_a_position_reached_off_the_lane_centre_is_a_distance_to_that_point() ->
     assert reached.params["t"] == pytest.approx(1.5)
     assert reached.params["distance"] == pytest.approx(5.0)
     assert validate_document(c.document).errors == ()
+
+
+def test_an_ego_autoware_drives_keeps_its_own_place_in_the_lane() -> None:
+    tree = _base()
+    ego = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]
+    ego["ObjectController"] = {
+        "Controller": {
+            "name": "",
+            "Properties": {"Property": [{"name": "isEgo", "value": "true"}]},
+        }
+    }
+    _init_teleport(tree, "ego")["offset"] = 0.5
+    c = _convert(tree)
+    assert "lane_offset_m" not in _routes(c).get("ego", {})
+    assert not any("spawns +0.50 m" in str(d) for d in c.diagnostics)
+
+
+def test_a_spawn_offset_with_no_route_to_keep_it_along_is_warned_about() -> None:
+    # A vehicle that only changes lanes on a straight road is given no route.
+    tree = _lane_change_on_reaching(183, 20.0, 184)
+    _init_teleport(tree, "npc")["offset"] = 1.2
+    c = _convert(tree)
+    assert "npc" not in _routes(c)
+    assert any(
+        d.severity == "warning" and "no route to keep it" in str(d)
+        for d in c.diagnostics
+    )

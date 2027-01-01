@@ -5120,7 +5120,8 @@ register_condition_spec(
                 help=(
                     "Which part of the separation is meant.  Across the "
                     "place's lane is how far the subject is from that lane's "
-                    "centreline at the place: whether it has left a lane, "
+                    "centreline at the place (from the line t off it, with a "
+                    "t): whether it has left a lane, "
                     "measured to a route pose on it, whatever how far ahead "
                     "or behind the pose falls where the lane and the route "
                     "do not run alike."

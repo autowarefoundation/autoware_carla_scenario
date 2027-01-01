@@ -1799,10 +1799,10 @@ class _Translation:
         """Remember the lane offset road user *entity* spawns at, *place*'s
         ``t``, when a LanePosition with an offset puts it there: ssv2 keeps a
         road user's lane offset as it drives its route
-        (:meth:`_kept_lane_offsets`).  None for the ego or a pedestrian, nor
-        for a world position, whose offset from the lane is where it happens
-        to stand."""
-        if entity.kind not in ("vehicle", "motorcycle", "bicycle"):
+        (:meth:`_kept_lane_offsets`).  None for a pedestrian, nor for a world
+        position, whose offset from the lane is where it happens to stand;
+        the ego's is dropped there if Autoware drives it."""
+        if entity.kind not in ("ego", "vehicle", "motorcycle", "bicycle"):
             return
         kind, body = choice(position)
         if kind != "LanePosition" or self.values.number(attr(body, "offset", "0")) == 0:
@@ -1815,19 +1815,50 @@ class _Translation:
         ``offset``) keeps that offset along the routes its driver drives
         (``lane_offset_m`` of a ``driver`` mode routing), as ssv2 keeps it: a
         bicycle spawned near the road's edge rides there.  The offset is the
-        spawn's; a route goal's own offset is not honoured separately."""
+        spawn's; a route goal's own offset is not honoured separately.  An
+        ego Autoware drives keeps its own place in the lane."""
+        kept: set[str] = set()
         for node in self.actions:
-            offset = self._spawn_offsets.get(node.actor or "")
+            actor = node.actor or ""
+            offset = self._spawn_offsets.get(actor)
             if offset is None or node.type != "routing":
                 continue
             if node.params.get("mode", "driver") != "driver":
                 continue
+            model = self.models.get(actor)
+            if (
+                model is not None
+                and model.kind == "ego"
+                and model.driven_by == "autoware"
+            ):
+                continue
             node.params["lane_offset_m"] = offset
+            kept.add(actor)
             self.info(
                 f"Storyboard/{node.id}",
                 f"keeps the {offset:+.2f} m lane offset it spawns at along its "
                 "route, as ssv2 does",
             )
+        for actor, offset in self._spawn_offsets.items():
+            model = self.models.get(actor)
+            if model is None or (model.kind == "ego" and model.driven_by == "autoware"):
+                continue
+            if actor not in kept:
+                self.warn(
+                    f"Storyboard/Init/{actor}",
+                    f"spawns {offset:+.2f} m off its lane's centre, which ssv2 "
+                    "keeps as it drives on, but it is given no route to keep it "
+                    "along: its driver drives it on the lane's centre",
+                )
+            elif any(
+                n.type == "lane_change" and n.actor == actor for n in self.actions
+            ):
+                self.warn(
+                    f"Storyboard/Init/{actor}",
+                    f"keeps its {offset:+.2f} m spawn offset after a lane change, "
+                    "where ssv2 ends one at its targetLaneOffset (0 unless given) "
+                    "and drives on there",
+                )
 
     def _default_speeds(self) -> None:
         """What ssv2 does with a road user no init SpeedAction gives a speed:
