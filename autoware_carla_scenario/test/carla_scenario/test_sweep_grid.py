@@ -555,6 +555,63 @@ def test_a_grid_key_or_derived_read_a_route_match_sets_is_refused() -> None:
     )
 
 
+def test_a_derived_term_reading_an_element_of_a_case_set_list_is_refused() -> None:
+    """An element key of a list the route's matches set is refused as its
+    list key is: the term would read the config's list (#4610)."""
+    from autoware_carla_scenario.sweeper.expand import (
+        _refuse_case_set_grid_keys,
+        check_constraint_keys,
+    )
+    from autoware_carla_scenario.sweeper.grid import parse_grid as _parse
+
+    def parse_grid(sweep: dict[str, Any]) -> Any:
+        return _parse(sweep, check_constraint_keys(sweep)[1])
+
+    match = [["ego.spawn_lanelet_id=100", "scenario.route.segment_ends=[60.0,80.0]"]]
+    grid = parse_grid(
+        {"constraints": {_V: _values(1)}, "derived": {_G: f"{_ENDS}[0] - 1"}}
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"sweep\.derived reads scenario\.route\.segment_ends\[0\], which "
+        r"the route's matches set",
+    ):
+        _refuse_case_set_grid_keys(
+            grid, match, "the route's matches", _ends_config(5.0, 9.0)
+        )
+    # An element of a list no match sets passes.
+    _refuse_case_set_grid_keys(
+        grid, [["ego.spawn_lanelet_id=100"]], "the route's matches", _ends_config(5.0)
+    )
+
+
+def test_a_derived_element_of_an_argued_list_is_not_refused_as_interpolated() -> None:
+    """An element of a list an argument sets reads the argument's list, not
+    the config's interpolation from a key the cases set (#4610)."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import (
+        _refuse_case_set_grid_keys,
+        check_constraint_keys,
+        config_lookup,
+    )
+    from autoware_carla_scenario.sweeper.grid import parse_grid as _parse
+
+    sweep = {"constraints": {_V: _values(1)}, "derived": {_G: "scenario.ends[0] + 1"}}
+    grid = _parse(sweep, check_constraint_keys(sweep)[1])
+    look = config_lookup(
+        OmegaConf.create(
+            {"ego": {"spawn_s": 0.0}, "scenario": {"ends": ["${ego.spawn_s}", 5.0]}}
+        )
+    )
+    match = [["ego.spawn_lanelet_id=100", "ego.spawn_s=3.0"]]
+    with pytest.raises(ValueError, match=r"interpolates from ego\.spawn_s"):
+        _refuse_case_set_grid_keys(grid, match, "the route's matches", look)
+    _refuse_case_set_grid_keys(
+        grid, match, "the route's matches", look, ["scenario.ends=[1.0,2.0]"]
+    )
+
+
 def test_a_grid_key_or_derived_read_the_odd_sample_sets_is_refused() -> None:
     """An ODD control's key would be set twice, the ODD's value winning."""
     from autoware_carla_scenario.measures import VEHICLE_AHEAD_GAP_M
