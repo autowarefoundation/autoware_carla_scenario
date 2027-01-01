@@ -176,7 +176,9 @@ is scored without limit (`unbounded_penalty`).  Both matter there.  Judged
 against the limit itself, the worst row was the first one whatever the plan
 did, so braking scored no better than holding the speed; and saturated, the
 rule's pull died a couple of m/s over the target while `makes_progress` still
-paid for distance.  The vehicle sped up instead of slowing down (#3625).  The
+paid for distance.  The vehicle sped up instead of slowing down (#3625).
+(`makes_progress` no longer pays for distance past what the target allows
+either, #3631.)  The
 rule is not simply judged from a second in instead: the plan's first second
 would then go unjudged, and a speed zone ending within it would let the plan
 speed up early.  Nor is the reference the hardest braking the plan could
@@ -1033,6 +1035,21 @@ floor on effort, and with `speed_limit` saturated and nothing else paying for
 speed, the vehicle settled wherever that floor was met -- 13.5 m/s under a
 19.4 m/s limit.  Paced, it holds 98-100 % of the limit; the gate below still
 lets it give way.
+
+Nor does it pay for distance past what the target speed allows
+(`rollout::progress_ceiling_m`): holding the target over the horizon, or,
+above it, slowing down to it as `speed_limit`'s speed reference does.  A
+plan that covers more reads no more progress, so only `speed_limit` has a
+say in the speed over the target.  Paying up to the margin past it, the rule
+was worth up to about 8 per m/s over a low limit, against `speed_limit`'s 2:
+under a velocity limit of 2 m/s the vehicle settled at about 3 m/s from
+12 m/s, and about 3.1 from rest, where the distance asked for (98 % of the
+limit's) left nearly all of the margin to be earned over it (#3631).  With
+the ceiling it holds 2.1-2.4, inside the tolerance, from either side.  The
+ceiling reads the scalar target, not the speed zones: the distance asked for
+keeps short of them already.  Where the surplus saturates well within what
+the target allows -- half of it asked for, on an empty road with no limit
+set -- nothing changes.
 
 Scaling by the *current* speed matters.  A target of "half the cruise speed
 for four seconds" is simply unreachable from a standstill -- the acceleration

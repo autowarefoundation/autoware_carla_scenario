@@ -51,12 +51,20 @@ fn speeds(solution: &PlanSolution) -> Vec<f64> {
     solution.signal.column(col::SPEED)
 }
 
+/// The plan's stations, integrated from its speeds as the rollout does (at
+/// the mean of each step's): `progress_slack` no longer reads them past
+/// what the target speed allows (#3631).
 fn stations(solution: &PlanSolution, inputs: &RolloutInputs) -> Vec<f64> {
-    solution
-        .signal
-        .column(col::PROGRESS_SLACK)
-        .iter()
-        .map(|s| s + inputs.progress_target_m + inputs.station0_m)
+    let dt = config().horizon.step_s;
+    let mut before = inputs.speed0_mps.max(0.0);
+    let mut station = inputs.station0_m;
+    speeds(solution)
+        .into_iter()
+        .map(|speed| {
+            station += 0.5 * (before + speed) * dt;
+            before = speed;
+            station
+        })
         .collect()
 }
 
