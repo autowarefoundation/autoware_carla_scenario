@@ -762,6 +762,47 @@ follower is on.  The two models are therefore chosen per vehicle.  A
 segment, so a lead driving past the end keeps moving and an oncoming car
 passes behind the ego, rather than either stopping at the end it reached.
 
+**Across the road, a vehicle's lateral rate decays** (time constant
+`limits.prediction_lateral_decay_s`, 1.5 s): it is the least persistent
+part of its motion, and integrated unchanged it manufactures conflicts from a
+road that bends away from ours and from a car weaving in its lane.  Decayed
+alone, though, a car that has only just set out across into our lane -- its
+lateral rate still near 0, speeding up across at its bound -- is predicted
+to stay in its own: in a cut-in from the next lane at a short gap, the ego
+sped up for 0.7 s before the prediction reached its lane, then braked harder
+than comfort allows.  So a road user seen **setting out across into our
+lane** is predicted on at the lateral acceleration it is seen with
+(`perception::ActorTracks`, `LateralShift`): `d0 + v t + a t^2 / 2`, `a`
+within its kind's `lateral_accel_max_mps2`, `|v|` never above its
+`lateral_speed_max_mps`, and stopping on our lane's centre, never past it.
+The driver keeps each road user's sightings from step to step (matched by
+where its last one's velocity carries it, as the crosswalk tracks
+pedestrians; the runtime sends no identity the core reads), and carries an
+acceleration on only when all of these hold:
+
+- **persistent**: it is seen over at least 0.3 s, the rate's least-squares
+  slope there is at least 0.5 m/s^2, every step's change of rate agrees with
+  it, and the last step's is still at least half of it;
+- **towards our lane**: from the side it is on.  One moving away keeps the
+  decay, which keeps it in our lane longer, not shorter;
+- **speeding up**: at rest sideways (under 0.05 m/s) or moving the way it
+  accelerates.  One braking its lateral motion keeps the decay;
+- **setting out, not weaving**: it is not on the far side of its own lane's
+  centre -- as the map has it (the first two centreline points of its way,
+  `StepInput::actor_lanes`), or without a map the middle of the offsets it
+  has kept over the last 3 s, once seen that long.  A car weaving in its lane
+  accelerates back towards its lane's centre, so on the far side it
+  accelerates towards us and on ours away: it never reads as setting out.
+  (Tested for weaves of 0.15 to 0.5 m at periods of 2 to 8 s.)
+
+A kind with no `lateral_accel_max_mps2` given keeps the decay alone: the
+bound is what the acceleration seen is trusted to.  In the cut-in above
+(`closed_loop::brakes_early_and_within_comfort_for_a_car_cutting_in`) the
+ego then brakes from 0.3 s into the shift, not 0.7 s, and at most at 3.7
+m/s^2 against 7.0 m/s^2.  `tools/measure_errors.py prediction` predicts
+each plan's actors afresh, with no sightings before, so it measures the
+decay alone.
+
 **Road users coming up from behind keep their own gap.** A road user moving
 on along the route faster than the ego is going that is not yet clear ahead
 of the ego -- behind it, beside it, or still within reach of its front (a

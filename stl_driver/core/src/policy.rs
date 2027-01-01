@@ -29,8 +29,8 @@ use crate::passing::{
     PassingHistory, SetOut, ShiftRoom, Sight, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
-    actors_in_rig, coming_from_behind, forecast_actors, goes_on_green_arrow, pad_actors,
-    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, forecast_actors_with, goes_on_green_arrow, pad_actors,
+    read_traffic_light, standing_aside, Actor, ActorTracks, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
@@ -481,6 +481,11 @@ pub struct Memory {
     pub indicator_since_us: Option<i64>,
     /// What the passing rules read of the past.
     pub passing_history: PassingHistory,
+    /// How each other actor has been moving across the route: what its
+    /// predicted lateral acceleration is read from
+    /// ([`crate::perception::ActorTracks`]).
+    #[serde(default)]
+    pub actor_tracks: ActorTracks,
     /// Where, in the local frame, the ego began going round a stopped
     /// vehicle; `None` when it is not.
     pub pass_start_xy: Option<P2>,
@@ -1934,13 +1939,21 @@ impl StlDriver {
             &mut self.memory.crosswalk,
         );
         self.memory.crosswalk.found = found;
-        let forecast = forecast_actors(
+        let lateral_accels = self.memory.actor_tracks.observe(
+            &input.actors,
+            anchor,
+            table,
+            &input.actor_lanes,
+            input.time_now_us,
+        );
+        let forecast = forecast_actors_with(
             &input.actors,
             anchor,
             table,
             *station0,
             config,
             velocity_limit,
+            &lateral_accels,
         );
         let target_speed = config.target_speed_mps(input.speed_limit_mps, velocity_limit);
         let (ego_offsets, ego_radius) = config.ego_footprint();
