@@ -819,9 +819,10 @@ def place_at_stop_line_distance(
         ValueError: When no point of that lane is *distance_m* before
             *spawn*'s stop line, read as above, saying which stop line it
             measured, what distances it does reach, and which other stop
-            line of that lanelet it reads instead there, if any; when *distance_m* is negative, which the measure
-            never reads (a stop line passed is not the one ahead); when it
-            is 0 (or NaN), see above.
+            line of that lanelet it reads instead there, if any; when
+            *distance_m* is negative, which the measure never reads (a stop
+            line passed is not the one ahead); when it is 0 (or NaN), see
+            above.
     """
     if distance_m < 0.0:
         raise ValueError(
@@ -964,15 +965,15 @@ def place_at_stop_line_distance(
             raise
         own = lines[spawn_line]
         others = [
-            f"{'a nearer stop line first' if lines[i] < own else 'the next stop line'}"
-            f" ({_named(records[i])})"
+            f"{'a nearer stop line' if lines[i] < own else 'the next stop line'}"
+            f" ({_named(records[i])}) first"
             for i in sorted(read_instead)
             if 0 <= i < len(records)
         ]
         if not others:
             raise
         raise ValueError(
-            f"{error}; part of that window reads {' and '.join(others)}, "
-            "which does not count: only the spawn's own stop line does"
+            f"{error}; there it reads {' and '.join(others)}, which does not "
+            "count: only the spawn's own stop line does"
         ) from error
     return _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)
