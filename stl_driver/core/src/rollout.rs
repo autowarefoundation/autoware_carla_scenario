@@ -535,6 +535,29 @@ pub fn ramp_time_s(speed0_mps: f64, top_mps: f64, accel_mps2: f64, distance_m: f
     ((speed0_mps * speed0_mps + 2.0 * accel_mps2 * distance).sqrt() - speed0_mps) / accel_mps2
 }
 
+/// The furthest `makes_progress` pays a plan to go over the horizon, m:
+/// as far as the target speed allows, the speed reference's distance where
+/// it is above the target ([`speed_reference`]: slowing down to a limit
+/// that dropped below the speed) and the target's elsewhere. A plan from
+/// below the target cannot reach it; one from above it covers it slowing
+/// down as the reference does, so nothing is paid for staying over the
+/// target. Zones are not read: the ceiling is the scalar target's, and
+/// `zoned_progress_target_m` keeps the distance asked for short of them.
+pub fn progress_ceiling_m(inputs: &RolloutInputs, config: &StlDriverConfig) -> f64 {
+    let target = inputs.speed_limit_mps.max(0.0);
+    let step = config.horizon.step_s;
+    // At the mean of each step's speeds, as the rollout integrates.
+    let mut before = inputs.speed0_mps.max(target);
+    let mut covered = 0.0;
+    for t in 0..config.horizon.n_steps {
+        let reference = inputs.speed_reference_mps.get(t).copied().unwrap_or(0.0);
+        let speed = reference.max(target);
+        covered += 0.5 * (before + speed) * step;
+        before = speed;
+    }
+    covered
+}
+
 /// The integrated plan of `params` in `bounds`.
 pub fn kinematics<R: Real>(
     params: &[R; N_PARAMS],
@@ -1603,6 +1626,13 @@ pub fn turnable_rollout<R: Real>(
     let stopping_m = limits.pace_fraction
         * inputs.speed_reference_mps.iter().sum::<f64>()
         * config.horizon.step_s;
+    // Nor does it pay for distance past what the target speed allows: no
+    // more than holding the target, or, above it, slowing down to it as the
+    // speed reference does. Paying for surplus beyond it bought speed over
+    // the target, which `speed_limit` costs less than `makes_progress`
+    // paid: under a low velocity limit the ego settled well over the
+    // tolerance (#3631).
+    let surplus_m = (progress_ceiling_m(inputs, config) - demanded).max(0.0);
     // A hard zone is kept by a plan under its limit, or slowing at least as
     // the plan braking at `pace_decel_mps2` does (`docs/RULES.md`,
     // `speed_zone`).
@@ -1672,7 +1702,10 @@ pub fn turnable_rollout<R: Real>(
                 cap,
             )
         } else {
-            saturate(station - inputs.station0_m - demanded, cap)
+            saturate(
+                (station - inputs.station0_m - demanded).clamp_max(surplus_m),
+                cap,
+            )
         };
         // Capped above only: further under the limit than the tolerance is
         // not more legal; below zero it reads its true magnitude. Read
