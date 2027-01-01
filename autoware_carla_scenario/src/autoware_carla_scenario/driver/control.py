@@ -49,8 +49,10 @@ from ..carla_release import (
     default_steer_exponent,
     server_is_mini_carla,
 )
+from ..number_settings import is_finite
 from ..utils.polyline import arc_lengths_2d
 from ..utils.powertrain import GRAVITY_MPS2, ChaosPowertrain, follow_wheel_grip
+from ..value_text import shown
 from .geometry import POSITION_LIMIT_M, Pose, Trajectory, position_within_limit
 from .observation import wheelbase
 
@@ -1403,13 +1405,17 @@ class TrajectoryFollower:
         """*pursuit_origin_m*: where along the pose's forward axis (m,
         negative behind) pure pursuit steers from -- a vehicle's rear axle
         where the pose given is its centre (CARLA's origin); the speed is
-        still tracked at the pose."""
+        still tracked at the pose.  It must be finite: a NaN, an infinity or
+        an int too big for a float (``10**400``) raises a ``ValueError``
+        naming it."""
         # A ControlConfig is always true, so this is `config or ControlConfig()`.
         if config is None:
             config = ControlConfig()
-        if not math.isfinite(pursuit_origin_m):
+        # is_finite: an int too big for a float (10**400) is refused as an
+        # infinity is, not with math.isfinite's OverflowError (#4576).
+        if not is_finite(pursuit_origin_m):
             raise ValueError(
-                f"pursuit_origin_m must be finite, got {pursuit_origin_m!r}"
+                f"pursuit_origin_m must be finite, got {shown(pursuit_origin_m)}"
             )
         self._pursuit_origin_m = float(pursuit_origin_m)
         if config.longitudinal_controller not in LONGITUDINAL_CONTROLLERS:
