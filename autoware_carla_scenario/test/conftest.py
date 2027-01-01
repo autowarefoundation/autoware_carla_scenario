@@ -37,6 +37,13 @@ for _var in (
 ):
     os.environ.pop(_var, None)
 
+# One OpenBLAS thread in each process.  numpy and scipy each start one per core
+# when imported, and pytest-xdist already runs a process per core: the threads
+# then wait for each other, and a small matrix's decomposition takes 0.3 s.  Set
+# before numpy is imported, and inherited by the workers and the runs the tests
+# start.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 # No crash reports from the runs the tests start, in this process or in the
 # `scenario` processes they launch: a test that makes a run raise would leave
 # one in its output directory. test_crash_report.py turns them back on.
