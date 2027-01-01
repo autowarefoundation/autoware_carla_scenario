@@ -976,6 +976,19 @@ def _ambiguous(actor: MagicMock) -> bool:
     return len(found) > 1
 
 
+def _held_by(actor: MagicMock, lanelet_id: int) -> bool:
+    """Whether *actor* stands inside *lanelet_id*'s outline."""
+    import lanelet2.core
+    import lanelet2.geometry
+
+    location = actor.get_location()
+    x, y = lane_distance.carla_xy_to_map(
+        location.x, location.y, MapManager.get_instance().mgrs_offset
+    )
+    lanelet = MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id]
+    return bool(lanelet2.geometry.inside(lanelet, lanelet2.core.BasicPoint2d(x, y)))
+
+
 def _facing(lanelet_id: int, s: float, yaw: float = 0.0) -> CarlaWorldPose:
     """The pose on *lanelet_id*'s centreline at *s*, turned *yaw* degrees
     from the way it runs."""
@@ -1139,12 +1152,13 @@ class TestAcrossTheLane:
         self, loaded_map: MapManager
     ) -> None:
         """Lanelet 2 has no way straight on: its lane goes on along the turn
-        that turns least (551), where a target is in it, and not round the
-        right turns into 19 and 20, where a target read -26 m and -28 m
-        against a sibling turn passing nearer.  Where 551 overlaps the other
-        left turn, 467, a target may be on either, and is not measured."""
+        that turns least (551), and on onto 26, where a target is in it, and
+        not round the right turns into 19 and 20, where a target read -26 m
+        and -28 m against a sibling turn passing nearer.  All along 551 the
+        other left turns, 467 and 392, overlap it, running its way 1.5 m off:
+        a target there may be on any, and is not measured."""
         on_it = _world(
-            _on_lanelet("Ego", CROSSING, 10.0), _on_lanelet("npc1", 551, 20.0)
+            _on_lanelet("Ego", CROSSING, 10.0), _on_lanelet("npc1", 26, 10.0)
         )
         on_either = _world(
             _on_lanelet("Ego", CROSSING, 10.0), _on_lanelet("npc1", 551, 10.0)
@@ -1303,11 +1317,86 @@ class TestAcrossTheLane:
     @pytest.mark.parametrize(
         ("source", "target"),
         [
+            pytest.param((1, 9.0), (568, 20.3), id="1-568"),
+            pytest.param((3013180, 3.0), (301034, 20.59), id="3013180-301034"),
+            pytest.param((67, 24.23), (466, 10.5), id="67-466"),
+            pytest.param((3001041, 18.0), (302, 3.04), id="3001041-302"),
+            pytest.param((3001062, 9.0), (301027, 4.5), id="3001062-301027"),
+        ],
+    )
+    def test_further_off_the_turn_s_centreline_the_overlap_is_still_seen(
+        self,
+        loaded_map: MapManager,
+        source: "tuple[int, float]",
+        target: "tuple[int, float]",
+    ) -> None:
+        """From 0.6 m to 2.2 m off it, either side, wherever the target's own
+        lanelet still holds it: past 1 m from the centreline it was dropped
+        for being further off than the lanelet it overlaps, which read it
+        (0.64 m from 1 at 1.1 m off 568, -0.17 m from 3013180)."""
+        target_id, s = target
+        read = []
+        for tenth in range(6, 23):
+            for t in (tenth / 10.0, -tenth / 10.0):
+                npc = _on_lanelet("npc1", target_id, s, t)
+                if not _held_by(npc, target_id):
+                    continue
+                across = self._distance(_world(_on_lanelet("Ego", *source), npc))
+                if across is not None:
+                    read.append((t, across))
+
+        assert read == []
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
+            pytest.param((302, 6.907), (300, 4.427, 1.05), id="302-300"),
+            pytest.param(
+                (3013054, 5.245), (3011988, 4.798, -1.2), id="3013054-3011988"
+            ),
+            pytest.param(
+                (124358, 1.953), (124461, 2.687, 1.007, 0.36), id="124358-124461"
+            ),
+            pytest.param(
+                (314, 8.785, 0.43, 2.8), (312, 16.162, 1.077, -7.02), id="314-312"
+            ),
+            pytest.param(
+                (3001271, 32.317), (3001157, 6.942, 1.331, 3.88), id="3001271-3001157"
+            ),
+            pytest.param((3001307, 5.749), (564, 7.441, 1.232, -6.8), id="3001307-564"),
+            pytest.param((3001312, 2.623), (564, 6.651, 1.125), id="3001312-564"),
+            pytest.param((124214, 1.369), (124253, 8.586, 1.757), id="124214-124253"),
+        ],
+    )
+    def test_a_target_straddling_an_overlap_is_not_read_on_the_other_lanelet(
+        self,
+        loaded_map: MapManager,
+        source: "tuple[float, ...]",
+        target: "tuple[float, ...]",
+    ) -> None:
+        """1 m to 1.8 m off its own centreline, where another lanelet
+        overlaps its own: the target's lanelet is in no lane of the source's,
+        but it was dropped for being over 1 m off, and the overlapping one
+        read it (-0.93 m to 0.89 m)."""
+
+        def placed(role: str, where: "tuple[float, ...]") -> MagicMock:
+            lanelet_id, s, *rest = where
+            t, yaw = (list(rest) + [0.0, 0.0])[:2]
+            return _on_lanelet(role, int(lanelet_id), s, t, yaw=yaw)
+
+        world = _world(placed("Ego", source), placed("npc1", target))
+
+        assert self._distance(world) is None
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
             pytest.param((131, 7.85), (130, 7.85), id="131-130"),
             pytest.param((474, 6.0), (579, 6.0), id="474-579"),
             pytest.param((558, 2.7), (554, 2.7), id="558-554"),
             pytest.param((582, None), (584, None), id="582-584"),
-            pytest.param((124214, None), (124219, None), id="124214-124219"),
+            # Not its middle, where 124253 overlaps it, 1.4 m off.
+            pytest.param((124214, 1.0), (124219, 1.05), id="124214-124219"),
             pytest.param((124229, None), (124224, None), id="124229-124224"),
         ],
     )
@@ -1401,8 +1490,9 @@ class TestAcrossTheLane:
     @pytest.mark.parametrize(
         ("source", "target"),
         [
-            # 485 turns right off 2: 2 is its lane behind it.
-            pytest.param((RIGHT_INTO_LANE, 15.0), (CROSSING, 10.0), id="behind"),
+            # 485 turns right off 2: 2 is its lane behind it.  (At 15 m its
+            # sibling 394 overlaps it, 1.5 m off.)
+            pytest.param((RIGHT_INTO_LANE, 16.0), (CROSSING, 10.0), id="behind"),
         ],
     )
     def test_a_vehicle_behind_on_a_turn_is_in_the_lane(
@@ -1820,7 +1910,9 @@ class TestAcrossTheLane:
 
         assert pairs > 500
         assert wrong == []
-        assert unknown < pairs // 10
+        # Under an eighth: a lanelet overlapping either, running its way,
+        # may be the one it is on however far off its centreline.
+        assert unknown < pairs // 8
 
     @pytest.mark.parametrize(
         "where",

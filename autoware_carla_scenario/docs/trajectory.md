@@ -1183,9 +1183,9 @@ target is on. Each may be on any lanelet holding it that it runs along --
 facing within 20 degrees of the way the lanelet runs there (any segment of
 its centreline within 1 m along it, or next to the segment it is beside: a
 turn is drawn in few segments; a crosswalk or a walkway runs either way) --
-with it within 1 m of the centreline, or, on
-none so near, however far off: between two lanes side by side it may be on
-either. The subject's lane built from each of its lanelets, with each of the
+however far it is from the centreline: a car 1 m or 2 m off its own lanelet's
+centreline may still be on it, and between two lanes side by side it may be
+on either. The subject's lane built from each of its lanelets, with each of the
 target's, must read the target, all within 0.3 m of each other. Where either
 runs along no lanelet holding it, it is in no lane. Otherwise, or then, the
 target is not measured, as along the road for two no chain of roads joins,

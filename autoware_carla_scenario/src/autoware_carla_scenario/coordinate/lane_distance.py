@@ -1073,13 +1073,11 @@ _LOOP_RADIUS_M = 10.0
 _LOOP_GAP_M = 30.0
 
 #: The most a lanelet holding the source (or the target) may turn from the
-#: way it faces, and how far from its centreline it may be, and be a lanelet
-#: it may be on (rad, m): where lanelets overlap -- a junction, a fork's
-#: start, a seam -- it may be on any such, and each must read the same.  On
-#: none that turns so little, it is in no lane; on none so near, it may be
-#: on any that turns so little (:func:`_candidates`).
+#: way it faces and be a lanelet it may be on (rad): where lanelets overlap
+#: -- a junction, a fork's start, a seam -- it may be on any such, however
+#: far from its centreline, and each must read the same.  On none that
+#: turns so little, it is in no lane (:func:`_candidates`).
 _MAX_CANDIDATE_TURN = math.radians(20.0)
-_MAX_CANDIDATE_OFFSET_M = 1.0
 
 #: How far along a lanelet's centreline, either way from a point's foot on
 #: it, the segments whose heading the way the point faces is compared with
@@ -1409,11 +1407,9 @@ def _left_in_carla(heading: float) -> "tuple[float, float]":
     return (-math.sin(heading), -math.cos(heading))
 
 
-def _runs_along(
-    lanelet_id: int, x: float, y: float, facing: float
-) -> "tuple[bool, float]":
+def _runs_along(lanelet_id: int, x: float, y: float, facing: float) -> bool:
     """Whether the map point ``(x, y)``, facing *facing* (map frame, rad),
-    runs along *lanelet_id*, and how far it is from its centreline (m).
+    runs along *lanelet_id*, however far from its centreline.
 
     It runs along it facing within :data:`_MAX_CANDIDATE_TURN` of the
     heading of a segment of the centreline near the foot -- the foot's
@@ -1421,7 +1417,11 @@ def _runs_along(
     :data:`_CANDIDATE_HEADING_REACH_M` along it -- or, on a crosswalk or a
     walkway (:data:`_WALKED_SUBTYPES`), of its opposite: a pedestrian
     walking over one against the way it is drawn is on it, and not on a turn
-    that happens to run that way under it."""
+    that happens to run that way under it.  Generous, so as never to miss
+    the lanelet the point is on (a car 1 m or 2 m off a turn drawn in few
+    segments projects onto one 20 to 30 degrees round from the one it is
+    beside): a lanelet it counts that the point is not on can only make
+    :func:`lane_lateral` disagree, and read nothing."""
     attributes = (
         MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id].attributes
     )
@@ -1429,7 +1429,7 @@ def _runs_along(
         str(attributes["subtype"]) in _WALKED_SUBTYPES
     )
     xy, arcs = _centreline(lanelet_id)
-    segment, _dist, s, _heading, t = foot_on_polyline(xy, arcs, x, y)
+    segment, _dist, s, _heading, _t = foot_on_polyline(xy, arcs, x, y)
     deltas = np.diff(xy, axis=0)
     near = (arcs[1:] >= s - _CANDIDATE_HEADING_REACH_M) & (
         arcs[:-1] <= s + _CANDIDATE_HEADING_REACH_M
@@ -1440,16 +1440,18 @@ def _runs_along(
     turns = np.abs(np.remainder(headings - facing + math.pi, math.tau) - math.pi)
     if walked:
         turns = np.minimum(turns, math.pi - turns)
-    return bool(np.any(turns <= _MAX_CANDIDATE_TURN)), abs(t)
+    return bool(np.any(turns <= _MAX_CANDIDATE_TURN))
 
 
 def _candidates(x: float, y: float, facing: float, placed: int) -> "list[int]":
     """The lanelets the map point ``(x, y)``, facing *facing* (map frame,
     rad), may be on, *placed* (where :func:`.transform.to_lanelet2` put it)
-    first: each holding it that it runs along (:func:`_runs_along`) within
-    :data:`_MAX_CANDIDATE_OFFSET_M` of the centreline, or, if none is, each
-    it runs along however far off -- between two lanes side by side,
-    changing lanes, it is as much on either.
+    first: every one holding it that it runs along (:func:`_runs_along`),
+    however far it is from the centreline.  None is dropped for being
+    further off than another: the lanelet a car 1.1 m off its own
+    centreline is on was, where another overlapping it read the car on it
+    (at a junction's exit, a fork's start).  Two lanes side by side a car
+    straddles read it the same.
 
     None where it runs along no lanelet holding it -- a pedestrian crossing
     the road off a crosswalk, a car across its lane: it is in no lane to be
@@ -1457,15 +1459,11 @@ def _candidates(x: float, y: float, facing: float, placed: int) -> "list[int]":
     it is placed on whichever way that runs.  A pedestrian on a crosswalk,
     walking either way, is on the crosswalk, which is in no lane either
     (:func:`_across`)."""
-    along = []
-    for lanelet_id in _holding(x, y, placed):
-        runs, offset = _runs_along(lanelet_id, x, y, facing)
-        if runs:
-            along.append((lanelet_id, offset))
-    near = [
-        lanelet_id for lanelet_id, offset in along if offset <= _MAX_CANDIDATE_OFFSET_M
+    return [
+        lanelet_id
+        for lanelet_id in _holding(x, y, placed)
+        if _runs_along(lanelet_id, x, y, facing)
     ]
-    return near or [lanelet_id for lanelet_id, _offset in along]
 
 
 def _across(
