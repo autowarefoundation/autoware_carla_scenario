@@ -1134,22 +1134,20 @@ The path (`junction_u_turn_plan`) is, from where the vehicle stands:
   approach lane** of the next junction within `search_distance` metres
   (default 200): the U-turn starts there;
 - then **through the map's U-turn lanelets** there, where it has them: a
-  run of junction lanelets from the approach lane whose end faces at least
-  135 degrees from where it starts and which leaves onto a lane running
-  back beside the approach lane (`MapFeatures.u_turn_paths`; the shortest of
-  several). That lane is found by geometry, not by the lanelets' bounds: at
-  every point 1, 4, 7 and 10 m back from the approach lane's end, the lane
-  (with those straight before and after it) lies abreast, on the side the
-  path turns to, facing within 15 degrees of straight back
-  (`U_TURN_EXIT_FACING_DEG`, 165), at most 30 m across
-  (`U_TURN_ACROSS_MAX_M`) and about as far across at each (within 1 m or
-  10 %). So a U-turn lanelet round a median of up to 30 m is found as one
-  round a narrow one; a wider median is not recognised. Whatever road that
-  lane belongs to counts -- a hairpin onto a frontage road running back
-  beside the approach road turns round too -- while a side road forking
-  back at an acute angle, which draws away, is a left or right turn. A
-  route search asks for a junction with one with `paths: [{approach: ...,
-  turn: u_turn}]` ([Logical scenarios](logical_scenarios.md));
+  run of junction lanelets from the approach lane that turns round
+  (`MapFeatures.u_turn_paths`; the shortest of several). A path turns round
+  when its heading turns by at least 165 degrees (`U_TURN_MIN_DEG`) from
+  the end of the approach lane, along the chords of its junction lanelets,
+  to the start of the lane it leads onto (`path_heading_change`). Nothing
+  else counts: not its `turn_direction` tags, not which road it leads onto,
+  not what lies beside it. So a U-turn lanelet round a median of any width,
+  onto a staggered lane, from a shifted approach or at a narrowing median
+  is a U-turn; so is a hairpin onto a frontage road, and a side road forking
+  back by 165 degrees or more (the vehicle does turn round: the plan takes
+  it, and the ego is kept off it). A road forking back less sharply is a
+  left or right turn. A route search asks for a junction with one with
+  `paths: [{approach: ..., turn: u_turn}]`
+  ([Logical scenarios](logical_scenarios.md));
 - **else along a laid turn**: from the approach lane's end, facing the way
   it goes, to the lane running the other way abreast of it (what a route
   search calls the opposite lane; on the left in right-hand traffic),
@@ -1160,9 +1158,15 @@ The path (`junction_u_turn_plan`) is, from where the vehicle stands:
   than a real car turns); `radius_m` is capped at that: one wider than half
   the distance across is refused (no three-point turn). The opposite lane
   is the one next to the road (`MapFeatures.opposite_abreast`), and it has
-  to run back beside the approach lane as above (a road forking back next
-  to it is refused): a turn is not laid across a median wider than a few
-  metres, which the map needs a U-turn lanelet for. The turn has to keep
+  to run back beside the approach lane (`MapFeatures.back_beside_problem`):
+  at every point 1, 4, 7 and 10 m back from the approach lane's end -- along
+  it and the lanes straight before it, so a short approach lanelet counts
+  its road -- the lane (with those straight before and after it) lies
+  abreast, not staggered past it, within 15 degrees of antiparallel
+  (`U_TURN_EXIT_FACING_DEG`), at least 1 m across (else the lanes overlap)
+  and at most 30 m (`U_TURN_ACROSS_MAX_M`), on one side. This check only
+  refuses. A turn is not laid across a median wider than a few metres,
+  which the map needs a U-turn lanelet for. The turn has to keep
   within 0.3 m of a lanelet of the road -- the lanes across the approach
   lane's end, both ways, and the lanelets joined to them as far as the turn
   reaches, the junction's among them -- and cross no barrier;
@@ -1173,13 +1177,15 @@ that is no road, in a junction already, or not running along its lane
 (more than 45 degrees off it); with no junction within `search_distance`
 (or the lane ending first); and -- where the map has no U-turn lanelet from
 that approach lane, which the message says too, naming a junction lanelet
-that turns back onto no such lane -- with no lane running the other way
-next to the approach lane: the message names the lane beyond the median
-when one runs back within 30 m, says no lane runs back within 30 m (naming
-the nearest) when one runs the other way further off, up to 60 m
-(`U_TURN_FAR_M`), and calls it a one-way road only when there is none
-within that; with a lane next to it that runs about the same way or does
-not run back beside it (a road forking back), no room for the vehicle (the opposite lane's centreline less than
+that turns back by 135 degrees or more but short of a U-turn -- with no
+lane running the other way next to the approach lane: the message names
+the lane beyond the median when one runs back within 30 m, says no lane
+runs back within 30 m (naming the nearest) when one does further off, up
+to 60 m (`U_TURN_FAR_M`), names the nearest lane running the other way and
+the check it fails otherwise, and calls it a one-way road only when no lane
+runs the other way within 60 m; with a lane next to it that runs about the
+same way or fails a check above, saying which (staggered or tapering away,
+not antiparallel, overlapping, too far across), no room for the vehicle (the opposite lane's centreline less than
 its width, or 2 m, across), a `radius_m` that does not fit, or a turn that
 would leave the road or cross a barrier; or an exit lane that ends before
 `distance_after_m`.
@@ -1189,8 +1195,8 @@ indicator towards the turn on while it runs, stopped on the brake at the
 end, retimed by a **Change Path Speed** or an **Arrive Together** card. It is
 for another vehicle: the ego is a document error (and refused when the
 action is made), and a route search never gives the ego a way through a
-junction that turns round (as above: a median of up to 30 m), whatever its
-lanelets' `turn_direction` tags (a U-turn lanelet tagged `left` matches no
+junction that turns round (as above, whatever the median, stagger, taper
+or approach length), whatever its lanelets' `turn_direction` tags (a U-turn lanelet tagged `left` matches no
 `turn: left`). `speed_ms`, `radius_m` and `distance_after_m` are read by a
 U-turn only: a `left`, `right` or `straight` card ignores them, and only
 their types are checked there, not their bounds.

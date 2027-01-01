@@ -9,19 +9,20 @@ junction, through a U-turn lanelet the map has, else along a turn laid from
 the end of its approach lane
 ([Turning round in a junction](trajectory.md#turning-round-in-a-junction-turn-at-junction-u_turn)).
 
-- **A U-turn lanelet is no longer `left` or `right`.** A path through a
-  junction whose end faces at least 135 degrees from its start and that
-  leaves onto a lane running back beside the lane it came in on (found by
-  geometry: abreast of its end, within 15 degrees of antiparallel, up to
-  30 m across, not through the lanes' bounds) is classed `u_turn`, whatever
-  its `turn_direction` tag says: `paths: [{turn: left}]`, a
-  crossing pose's `turn: left` and `route_turn: left` no longer pick it
-  (name `u_turn`), and the ego's way through a junction is never one, with
-  any `turn`. That lane may be of another road running back beside it (a
-  hairpin onto a frontage road turns round); a side road forking back at an
-  acute angle, a loop onto a road further away and a median wider than 30 m
-  are unchanged. The fixture map has no U-turn lanelet, so nothing written for
-  it changes.
+- **A path that turns round is no longer `left` or `right`.** A path
+  through a junction whose heading turns by at least 165 degrees
+  (`U_TURN_MIN_DEG`), from the end of the lane leading into it to the start
+  of the lane it leads onto, is classed `u_turn`, whatever its
+  `turn_direction` tag says and whichever road it leads onto (a U-turn
+  lanelet across any median, a hairpin onto a frontage road, a side road
+  forking back that sharply): `paths: [{turn: left}]`, a crossing pose's
+  `turn: left` and `route_turn: left` no longer pick it (name `u_turn`),
+  and the ego's way through a junction is never one, with any `turn`. A
+  path turning less is unchanged. On the fixture map one path turns round:
+  the car-park loop from lanelet 3002092 through 3002001 and 3002006 onto
+  3002020 (176 degrees). It is a `u_turn` now, not `right`: the one ego route
+  through it no longer matches `turn: right` or `turn: any`, and crossing
+  paths entering there are `u_turn` rather than `right`.
 - **The ego does not turn round**: `turn: u_turn` on a junction segment, and
   a Turn at Junction card with `direction: u_turn` on the ego, are refused
   with a message saying so.

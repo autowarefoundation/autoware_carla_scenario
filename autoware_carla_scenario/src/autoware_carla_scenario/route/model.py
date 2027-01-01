@@ -184,8 +184,9 @@ APPROACHES: tuple[str, ...] = ("left", "right", "opposite")
 #: ego's own (another lane of it), :data:`APPROACHES`, and
 #: :data:`TRAFFIC_NAMES`.
 PATH_APPROACHES: tuple[str, ...] = ("same", *APPROACHES, *TRAFFIC_NAMES)
-#: A path through a junction that turns round: back onto the approach
-#: road, the other way (:meth:`~.geometry.MapFeatures.u_turn_exit`).  Only
+#: A path through a junction that turns round: its heading changes by at
+#: least ``U_TURN_MIN_DEG`` along it, whichever road it leads onto
+#: (:meth:`~.geometry.MapFeatures.u_turn_exit`).  Only
 #: another vehicle's path takes it, never the ego's way (:data:`TURNS`).
 U_TURN = "u_turn"
 #: The ways a path through a junction turns (and :data:`TRAFFIC_NAMES`).
@@ -573,7 +574,8 @@ class JunctionPathSpec:
         approach: One of :data:`PATH_APPROACHES` (``kerb`` and ``offside``
             named by the traffic, :data:`TRAFFIC_NAMES`).
         turn: One of :data:`PATH_TURNS`.  ``u_turn`` is a path the map
-            has that turns round onto the approach road's other direction
+            has that turns round: its heading changes by at least
+            ``U_TURN_MIN_DEG`` along it, whichever road it leads onto
             (:meth:`~.geometry.MapFeatures.u_turn_exit`), whatever its
             ``turn_direction`` tags say: such a path is not ``left`` or
             ``right``.

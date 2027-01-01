@@ -8,13 +8,16 @@ vehicle's lane to the end of its approach lane (where the U-turn starts), then
 turns round in the junction:
 
 * through a **U-turn lanelet the map has** there: a run of junction lanelets
-  from the approach lane back onto the approach road, the other way
+  from the approach lane whose heading turns round along it, whichever road
+  it leads onto
   (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.u_turn_paths`);
 * else along a **turn of bounded curvature** laid there
   (:func:`~.u_turn.u_turn_path`, Dubins' LSL or RSR path) from the end of the
-  approach lane to the lane running the other way abreast of it, which must
-  keep to the road's lanelets (the junction's among them) and cross no
-  barrier;
+  approach lane to the lane running the other way abreast of it -- which must
+  run back beside the approach lane
+  (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.back_beside_problem`)
+  -- keeping to the road's lanelets (the junction's among them) and crossing
+  no barrier;
 
 and then along the lane it turned round onto for a distance.  Where neither
 is possible the run is refused, saying why.
@@ -31,7 +34,11 @@ from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain
 from ..entity_role import EntityRole
 from ..kinematics.angle import normalize_angle_rad
-from ..route.geometry import U_TURN_ACROSS_MAX_M, U_TURN_FAR_M
+from ..route.geometry import (
+    U_TURN_ACROSS_MAX_M,
+    U_TURN_FAR_M,
+    U_TURN_MIN_DEG,
+)
 from ..trajectory.model import MapPose, Trajectory, TrajectoryVertex
 from ..traffic import TurnDirection
 from .base import TickTiming
@@ -252,6 +259,13 @@ def _laid(
                 f"lanelet {int(far.id)}, is {across:.1f} m across, further than "
                 "a U-turn is recognised"
             )
+        other_way = features.nearest_other_way(approach)
+        if other_way is not None:
+            odd, why = other_way
+            raise ValueError(
+                f"u_turn: {where}, has no lane running back beside it: the "
+                f"nearest running the other way, lanelet {int(odd.id)}, {why}"
+            )
         raise ValueError(
             f"u_turn: {where}, has no lane running the other way within "
             f"{U_TURN_FAR_M:g} m of it (a one-way road): nothing to turn round "
@@ -259,13 +273,13 @@ def _laid(
         )
     other, side = found
     require_road(features, other, f"the opposite lane, lanelet {int(other.id)}")
-    if not features.runs_back_beside(approach, other, side):
-        # The lane next to the road there draws away from it: a road forking
-        # back from the junction, not the other way of this one.
+    problem = features.back_beside_problem(approach, other)
+    if problem:
+        # A sanity check on the lane to lay the turn onto: it refuses, which
+        # is safe, and says which part failed.
         raise ValueError(
-            f"u_turn: the lane beside {where}, lanelet {int(other.id)}, does "
-            "not run back beside it (a road forking back, not the other way "
-            "of this road): nothing to turn round into"
+            f"u_turn: the lane beside {where}, lanelet {int(other.id)}, "
+            f"{problem}: no turn is laid onto it"
         )
     other_points = _centreline(other)
     s, _t = _arc(other, x, y)
@@ -389,11 +403,11 @@ def junction_u_turn_plan(
         turning = features.turning_back_paths(approach)
         named = ""
         if turning:
-            ids = ", ".join(str(int(ll.id)) for ll in turning[0])
+            path, degrees = turning[0]
+            ids = ", ".join(str(int(ll.id)) for ll in path)
             named = (
-                f": its lanelet {ids} turns back, but onto no lane running "
-                f"back beside it within {U_TURN_ACROSS_MAX_M:g} m (a road "
-                "forking back, or one further across)"
+                f": its lanelet {ids} turns back by {degrees:.0f} degrees, "
+                f"short of the {U_TURN_MIN_DEG:g} a U-turn turns"
             )
         raise ValueError(
             f"{error} (the junction ahead has no U-turn lanelet from lanelet "

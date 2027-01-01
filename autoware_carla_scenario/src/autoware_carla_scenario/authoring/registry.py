@@ -1720,11 +1720,12 @@ register_action_spec(
                 default="left",
                 options=_JUNCTION_TURNS,
                 help=(
-                    "U-turn: turn round in the junction, back onto the "
-                    "approach road the other way -- through a U-turn lanelet "
-                    "the map has there, else along a turn laid from the end "
-                    "of the approach lane to the lane beside it running the "
-                    "other way.  Another vehicle only, not the ego."
+                    "U-turn: turn round in the junction -- through a path "
+                    "of the map's there that turns round (165 degrees or "
+                    "more, whichever road it leads onto), else along a turn "
+                    "laid from the end of the approach lane to the lane "
+                    "beside it running the other way.  Another vehicle only, "
+                    "not the ego."
                 ),
             ),
             FieldSpec(

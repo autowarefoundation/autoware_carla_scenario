@@ -51,7 +51,11 @@ from autoware_carla_scenario.authoring.models import (
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
-from autoware_carla_scenario.route.geometry import MapFeatures
+from autoware_carla_scenario.route.geometry import (
+    U_TURN_MIN_DEG,
+    MapFeatures,
+    path_heading_change,
+)
 from autoware_carla_scenario.route.model import PATH_TURNS, parse_route_search
 from autoware_carla_scenario.route.search import find_route_matches
 from autoware_carla_scenario.traffic.driven import BackendDriven
@@ -367,224 +371,34 @@ class TestLaidUTurn:
 
 
 # ---------------------------------------------------------------------------
-# A divided road: a median of any width
+# Synthetic roads for the U-turn rule
 # ---------------------------------------------------------------------------
 
-#: The divided road: eastbound 1, junction 2, then 3; westbound 13, 12, then
-#: 11; the U-turn lanelet 20 from the end of 1 round the median onto 11.
-D_E, D_JE, D_E2, D_W, D_JW, D_W2, D_U = 1, 2, 3, 11, 12, 13, 20
+#: Lanelets of the synthetic roads below: eastbound 5 (before 1, when the
+#: approach is split), 1 (the approach), junction 2, then 3; westbound 13,
+#: junction 12, then 11; the U-turn lanelet 20 (a divided road) or the
+#: junction lanelet 30 and lane 31 on from it (a fork).
+D_E0, D_E, D_JE, D_E2, D_W, D_JW, D_W2, D_U = 5, 1, 2, 3, 11, 12, 13, 20
+F_E0, F_E, F_JE, F_E2, F_W, F_JW, F_W2, F_TURN, F_ON = 5, 1, 2, 3, 11, 12, 13, 30, 31
+
+Pose = tuple[float, float, float]
 
 
-def _divided(gap: float, u_turn: bool = True) -> Any:
-    """The divided road, its median *gap* m wide, with (*u_turn*) the U-turn
-    lanelet 20, tagged ``left``, or without."""
-    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
-
-    next_id = iter(range(10000, 1000000))
-    points: dict[tuple[float, float], Any] = {}
-
-    def point(x: float, y: float) -> Any:
-        key = (round(x, 6), round(y, 6))
-        if key not in points:
-            points[key] = Point3d(next(next_id), x, y, 0.0)
-        return points[key]
-
-    def line(xy: list[tuple[float, float]], kind: str = "line_thin") -> Any:
-        return LineString3d(
-            next(next_id),
-            [point(x, y) for x, y in xy],
-            AttributeMap({"type": kind, "subtype": "solid"}),
+def _straight(x: float, y: float, heading: float, length: float) -> list[Pose]:
+    """``(x, y, heading)`` along a straight of *length* m."""
+    return [
+        (
+            x + length * k / 4 * math.cos(heading),
+            y + length * k / 4 * math.sin(heading),
+            heading,
         )
-
-    def lane(lanelet_id: int, left: Any, right: Any, **tags: str) -> Any:
-        return Lanelet(lanelet_id, left, right, AttributeMap({**_LANE, **tags}))
-
-    lanelet_map = LaneletMap()
-    south, middle = -1.75, 1.75
-    inner, north = middle + gap, middle + gap + 3.5
-    for lanelet_id, (x0, x1), tags in (
-        (D_E, (0.0, 40.0), {}),
-        (D_JE, (40.0, 60.0), {"turn_direction": "straight"}),
-        (D_E2, (60.0, 100.0), {}),
-    ):
-        lanelet_map.add(
-            lane(
-                lanelet_id,
-                line([(x0, middle), (x1, middle)]),
-                line([(x0, south), (x1, south)], "road_border"),
-                **tags,
-            )
-        )
-    for lanelet_id, (x0, x1), tags in (
-        (D_W, (40.0, 0.0), {}),
-        (D_JW, (60.0, 40.0), {"turn_direction": "straight"}),
-        (D_W2, (100.0, 60.0), {}),
-    ):
-        lanelet_map.add(
-            lane(
-                lanelet_id,
-                line([(x0, inner), (x1, inner)]),
-                line([(x0, north), (x1, north)], "road_border"),
-                **tags,
-            )
-        )
-    if u_turn:
-        # Round the median's end: centreline from (40, 0) to (40, 3.5 + gap).
-        radius = (3.5 + gap) / 2.0
-        centre = radius
-
-        def arc(r: float) -> list[tuple[float, float]]:
-            return [
-                (40.0 + r * math.sin(a), centre - r * math.cos(a))
-                for a in (math.pi * k / 24 for k in range(25))
-            ]
-
-        lanelet_map.add(
-            lane(
-                D_U,
-                line(arc(radius - 1.75)),
-                line(arc(radius + 1.75)),
-                turn_direction="left",
-            )
-        )
-    return lanelet_map
+        for k in range(5)
+    ]
 
 
-@pytest.fixture
-def divided() -> Iterator[Any]:
-    """A loader of the divided road into the MapManager, undone after."""
-    saved = MapManager._instance
-    rules = lanelet2.traffic_rules.create(
-        lanelet2.traffic_rules.Locations.Germany,
-        lanelet2.traffic_rules.Participants.Vehicle,
-    )
-
-    def load(gap: float, u_turn: bool = True) -> MapManager:
-        lanelet_map = _divided(gap, u_turn)
-        MapManager.reset()
-        manager = MapManager.get_instance()
-        manager._lanelet_map = lanelet_map
-        manager._routing_graph = lanelet2.routing.RoutingGraph(lanelet_map, rules)
-        manager._mgrs_offset = (0.0, 0.0)
-        manager._z_offset = 0.0
-        return manager
-
-    yield load
-    MapManager._instance = saved
-
-
-_MEDIANS = [0.5, 3.0, 6.0, 8.0, 12.0, 20.0, 26.0]
-
-
-class TestDividedRoad:
-    """However wide the median, the map's U-turn lanelet is a U-turn: the
-    opposite lane search, which reaches a few metres across, is not what
-    tells it from a left turn."""
-
-    @pytest.mark.parametrize("gap", _MEDIANS)
-    def test_the_u_turn_lanelet_is_found(self, divided: Any, gap: float) -> None:
-        manager = divided(gap)
-        found = manager.features.u_turn_paths(_lanelet(manager, D_E))
-        assert [
-            ([int(ll.id) for ll in path], int(leaving.id)) for path, leaving in found
-        ] == [([D_U], D_W)]
-
-    @pytest.mark.parametrize("gap", _MEDIANS)
-    def test_it_is_classed_u_turn_not_left(self, divided: Any, gap: float) -> None:
-        manager = divided(gap)
-        members = manager.features.junction_members([_lanelet(manager, D_JE)])
-        turns = {int(m.lanelet.id): (m.approach, m.turn) for m in members}
-        assert turns[D_U] == ("same", "u_turn")
-
-    @pytest.mark.parametrize("gap", _MEDIANS)
-    def test_the_paths_search_matches_it(self, divided: Any, gap: float) -> None:
-        manager = divided(gap)
-        spec = parse_route_search(
-            {
-                "segments": [
-                    {"kind": "lane"},
-                    {
-                        "kind": "junction",
-                        "paths": [{"approach": "same", "turn": "u_turn"}],
-                    },
-                    {"kind": "lane"},
-                ]
-            }
-        )
-        matches = find_route_matches(
-            spec, manager.lanelet_map, manager.routing_graph, features=manager.features
-        )
-        assert {m.lanelet_ids[:2] for m in matches} == {(D_E, D_JE)}
-
-    @pytest.mark.parametrize("gap", _MEDIANS)
-    def test_the_egos_left_turn_never_takes_it(self, divided: Any, gap: float) -> None:
-        manager = divided(gap)
-        for turn in ("left", "any"):
-            spec = parse_route_search(
-                {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": turn}]}
-            )
-            matches = find_route_matches(
-                spec,
-                manager.lanelet_map,
-                manager.routing_graph,
-                features=manager.features,
-            )
-            assert all(D_U not in m.lanelet_ids for m in matches), turn
-        left = parse_route_search(
-            {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": "left"}]}
-        )
-        assert not find_route_matches(
-            left, manager.lanelet_map, manager.routing_graph, features=manager.features
-        )
-
-    @pytest.mark.parametrize("gap", _MEDIANS)
-    def test_the_plan_takes_the_lanelet(self, divided: Any, gap: float) -> None:
-        manager = divided(gap)
-        plan = junction_u_turn_plan(
-            manager.features, _lanelet(manager, D_E), 30.0, 0.0, width=1.8
-        )
-        assert plan.mapped
-        assert (plan.junction_ids, plan.exit_id, plan.side) == ((D_U,), D_W, "left")
-        x, y, yaw = plan.points[-1]
-        assert (x, y) == (pytest.approx(40.0), pytest.approx(3.5 + gap))
-        assert math.cos(yaw) == pytest.approx(-1.0, abs=1e-6)
-
-    def test_without_the_lanelet_a_wide_median_is_not_one_way(
-        self, divided: Any
-    ) -> None:
-        manager = divided(12.0, u_turn=False)
-        with pytest.raises(ValueError, match=r"beyond a median") as raised:
-            junction_u_turn_plan(
-                manager.features, _lanelet(manager, D_E), 30.0, 0.0, width=1.8
-            )
-        assert "one-way" not in str(raised.value)
-        assert f"lanelet {D_W}" in str(raised.value)
-
-    def test_a_road_across_the_way_is_no_u_turn_exit(self, divided: Any) -> None:
-        # The eastbound exit 3 runs the approach's way: no lane back beside.
-        manager = divided(12.0)
-        features = manager.features
-        entry = _lanelet(manager, D_E)
-        assert not features.runs_back_beside(entry, _lanelet(manager, D_E2), "left")
-        assert features.runs_back_beside(entry, _lanelet(manager, D_W), "left")
-        assert not features.runs_back_beside(entry, _lanelet(manager, D_W), "right")
-
-
-# ---------------------------------------------------------------------------
-# A road forking back, and a hairpin onto a frontage road
-# ---------------------------------------------------------------------------
-
-#: Eastbound 1, junction 2, then 3; westbound 13, junction 12, then 11 (or
-#: none: one way); junction lanelet 30, tagged left, from the end of 1 to J,
-#: and lane 31 on from J.
-F_E, F_JE, F_E2, F_W, F_JW, F_W2, F_TURN, F_ON = 1, 2, 3, 11, 12, 13, 30, 31
-
-
-def _bent(
-    start: tuple[float, float, float], end: tuple[float, float, float]
-) -> list[tuple[float, float, float]]:
-    """``(x, y, heading)`` along a cubic Hermite curve from *start* to *end*
-    (each ``(x, y, heading)``), its tangents the chord's length."""
+def _bent(start: Pose, end: Pose) -> list[Pose]:
+    """``(x, y, heading)`` along a cubic Hermite curve from *start* to *end*,
+    its tangents the chord's length, the headings at its ends theirs."""
     (x0, y0, h0), (x1, y1, h1) = start, end
     size = math.hypot(x1 - x0, y1 - y0)
     m0 = (size * math.cos(h0), size * math.sin(h0))
@@ -600,26 +414,30 @@ def _bent(
         d01, d11 = -6 * t**2 + 6 * t, 3 * t**2 - 2 * t
         dx = d00 * x0 + d10 * m0[0] + d01 * x1 + d11 * m1[0]
         dy = d00 * y0 + d10 * m0[1] + d01 * y1 + d11 * m1[1]
-        heading = math.atan2(dy, dx)
-        if k == 0:
-            heading = h0
-        elif k == 24:
-            heading = h1
+        heading = h0 if k == 0 else h1 if k == 24 else math.atan2(dy, dx)
         out.append((x, y, heading))
     return out
 
 
-def _forked(
-    end: tuple[float, float, float],
-    *,
-    two_way: bool = True,
-    onward: float = 40.0,
-    frontage: bool = False,
-) -> Any:
-    """The fork map: junction lanelet 30 from (40, 0) heading east to *end*
-    (``(x, y, heading)``), lane 31 on from it for *onward* m -- straight on,
-    or (*frontage*) west along ``y = end[1]`` to x = 0, a one-way frontage
-    road -- and the road's westbound lanes when *two_way*."""
+def _round_left(x: float, y: float, radius: float) -> list[Pose]:
+    """A half circle to the left from ``(x, y)`` heading east, to
+    ``(x, y + 2 radius)`` heading west."""
+    return [
+        (x + radius * math.sin(a), y + radius - radius * math.cos(a), a)
+        for a in (math.pi * k / 24 for k in range(25))
+    ]
+
+
+def _joined(*parts: list[Pose]) -> list[Pose]:
+    out = list(parts[0])
+    for part in parts[1:]:
+        out.extend(part[1:])
+    return out
+
+
+def _road_map(lanes: list[tuple[int, list[Pose], dict[str, str]]]) -> Any:
+    """Lanelets 3.5 m wide along the centrelines of *lanes*; where two meet
+    with the same pose they share their bounds' end points (and connect)."""
     from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
 
     next_id = iter(range(10000, 1000000))
@@ -631,66 +449,145 @@ def _forked(
             points[key] = Point3d(next(next_id), x, y, 0.0)
         return points[key]
 
-    def line(xy: list[tuple[float, float]], kind: str = "line_thin") -> Any:
+    def line(xy: list[tuple[float, float]]) -> Any:
         return LineString3d(
             next(next_id),
             [point(x, y) for x, y in xy],
-            AttributeMap({"type": kind, "subtype": "solid"}),
+            AttributeMap({"type": "line_thin", "subtype": "solid"}),
         )
-
-    def lane(
-        centre: list[tuple[float, float, float]], lanelet_id: int, **tags: str
-    ) -> Any:
-        left = [(x - 1.75 * math.sin(h), y + 1.75 * math.cos(h)) for x, y, h in centre]
-        right = [(x + 1.75 * math.sin(h), y - 1.75 * math.cos(h)) for x, y, h in centre]
-        return Lanelet(
-            lanelet_id, line(left), line(right), AttributeMap({**_LANE, **tags})
-        )
-
-    def straight(
-        x0: float, y0: float, heading: float, length: float
-    ) -> list[tuple[float, float, float]]:
-        return [
-            (
-                x0 + length * k / 4 * math.cos(heading),
-                y0 + length * k / 4 * math.sin(heading),
-                heading,
-            )
-            for k in range(5)
-        ]
 
     lanelet_map = LaneletMap()
-    lanelet_map.add(lane(straight(0.0, 0.0, 0.0, 40.0), F_E))
-    lanelet_map.add(
-        lane(straight(40.0, 0.0, 0.0, 20.0), F_JE, turn_direction="straight")
-    )
-    lanelet_map.add(lane(straight(60.0, 0.0, 0.0, 40.0), F_E2))
-    if two_way:
-        lanelet_map.add(lane(straight(100.0, 3.5, math.pi, 40.0), F_W2))
+    for lanelet_id, centre, tags in lanes:
+        left = [(x - 1.75 * math.sin(h), y + 1.75 * math.cos(h)) for x, y, h in centre]
+        right = [(x + 1.75 * math.sin(h), y - 1.75 * math.cos(h)) for x, y, h in centre]
         lanelet_map.add(
-            lane(straight(60.0, 3.5, math.pi, 20.0), F_JW, turn_direction="straight")
+            Lanelet(
+                lanelet_id, line(left), line(right), AttributeMap({**_LANE, **tags})
+            )
         )
-        lanelet_map.add(lane(straight(40.0, 3.5, math.pi, 40.0), F_W))
-    lanelet_map.add(lane(_bent((40.0, 0.0, 0.0), end), F_TURN, turn_direction="left"))
-    x, y, heading = end
-    if frontage:
-        lanelet_map.add(lane(straight(x, y, math.pi, x), F_ON))
-    else:
-        lanelet_map.add(lane(straight(x, y, heading, onward), F_ON))
     return lanelet_map
 
 
+def _approach(
+    y_end: float, length: float = 40.0, pocket: float = 0.0
+) -> list[tuple[int, list[Pose], dict[str, str]]]:
+    """The eastbound approach from x = 0 to (40, *y_end*): lanelet 1 its last
+    *length* m (5 before it when shorter than 40), its first part bending
+    across *pocket* m (from y = *y_end* - *pocket*) before x = 35."""
+    y0 = y_end - pocket
+    centre = _joined(
+        _straight(0.0, y0, 0.0, 20.0),
+        _bent((20.0, y0, 0.0), (35.0, y_end, 0.0)),
+        _straight(35.0, y_end, 0.0, 5.0),
+    )
+    if length >= 40.0:
+        return [(D_E, centre, {})]
+    split = 40.0 - length
+    before = [p for p in centre if p[0] < split - 1e-9]
+    after = [p for p in centre if p[0] > split + 1e-9]
+    cut: Pose = (split, _y_at(centre, split), _h_at(centre, split))
+    return [(D_E0, [*before, cut], {}), (D_E, [cut, *after], {})]
+
+
+def _y_at(centre: list[Pose], x: float) -> float:
+    for (x0, y0, _h0), (x1, y1, _h1) in zip(centre, centre[1:]):
+        if x0 <= x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    raise AssertionError(x)
+
+
+def _h_at(centre: list[Pose], x: float) -> float:
+    for (x0, y0, _h0), (x1, y1, _h1) in zip(centre, centre[1:]):
+        if x0 <= x <= x1:
+            return math.atan2(y1 - y0, x1 - x0)
+    raise AssertionError(x)
+
+
+def _divided(
+    gap: float,
+    *,
+    u_turn: bool = True,
+    stagger: float = 40.0,
+    pocket: float = 0.0,
+    narrowing: float = 0.0,
+) -> Any:
+    """A divided road, its median *gap* m wide at the junction: the U-turn
+    lanelet 20 (tagged ``left``) round its end onto the westbound 11, which
+    starts at x = *stagger* (the U-turn running straight on to it), and
+    whose median widens by *narrowing* m over the 30 m behind the junction;
+    the approach's last part shifts across by *pocket* m."""
+    radius = (3.5 + gap) / 2.0
+    y_west = 2.0 * radius
+    lanes = _approach(0.0, pocket=pocket)
+    lanes += [
+        (D_JE, _straight(40.0, 0.0, 0.0, 20.0), {"turn_direction": "straight"}),
+        (D_E2, _straight(60.0, 0.0, 0.0, 40.0), {}),
+        (D_W2, _straight(100.0, y_west, math.pi, 40.0), {}),
+        (
+            D_JW,
+            _straight(60.0, y_west, math.pi, 60.0 - stagger),
+            {"turn_direction": "straight"},
+        ),
+    ]
+    west = _joined(
+        _straight(stagger, y_west, math.pi, 5.0),
+        _bent(
+            (stagger - 5.0, y_west, math.pi),
+            (stagger - 30.0, y_west + narrowing, math.pi),
+        ),
+        _straight(stagger - 30.0, y_west + narrowing, math.pi, stagger - 30.0),
+    )
+    lanes.append((D_W, west, {}))
+    if u_turn:
+        turn = _round_left(40.0, 0.0, radius)
+        if stagger < 40.0:
+            turn = _joined(turn, _straight(40.0, y_west, math.pi, 40.0 - stagger))
+        lanes.append((D_U, turn, {"turn_direction": "left"}))
+    return _road_map(lanes)
+
+
+def _forked(
+    end: Pose,
+    *,
+    two_way: bool = True,
+    approach: float = 40.0,
+    frontage: bool = False,
+) -> Any:
+    """The fork: junction lanelet 30 (tagged ``left``) from (40, 0) heading
+    east to *end*, lane 31 on from it for 40 m -- straight on, or
+    (*frontage*) west along ``y = end[1]`` to x = 0, a one-way frontage
+    road -- the approach's last lanelet *approach* m long, and the road's
+    westbound lanes at y = 3.5 when *two_way*."""
+    lanes = _approach(0.0, length=approach)
+    lanes += [
+        (F_JE, _straight(40.0, 0.0, 0.0, 20.0), {"turn_direction": "straight"}),
+        (F_E2, _straight(60.0, 0.0, 0.0, 40.0), {}),
+        (F_TURN, _bent((40.0, 0.0, 0.0), end), {"turn_direction": "left"}),
+    ]
+    if two_way:
+        lanes += [
+            (F_W2, _straight(100.0, 3.5, math.pi, 40.0), {}),
+            (F_JW, _straight(60.0, 3.5, math.pi, 20.0), {"turn_direction": "straight"}),
+            (F_W, _straight(40.0, 3.5, math.pi, 40.0), {}),
+        ]
+    x, y, heading = end
+    if frontage:
+        lanes.append((F_ON, _straight(x, y, math.pi, x), {}))
+    else:
+        lanes.append((F_ON, _straight(x, y, heading, 40.0), {}))
+    return _road_map(lanes)
+
+
 @pytest.fixture
-def forked() -> Iterator[Any]:
-    """A loader of a fork map (:func:`_forked`) into the MapManager."""
+def load_map() -> Iterator[Any]:
+    """A loader of a lanelet map into the MapManager, undone after."""
     saved = MapManager._instance
     rules = lanelet2.traffic_rules.create(
         lanelet2.traffic_rules.Locations.Germany,
         lanelet2.traffic_rules.Participants.Vehicle,
     )
 
-    def load(end: tuple[float, float, float], **kwargs: Any) -> MapManager:
-        lanelet_map = _forked(end, **kwargs)
+    def load(lanelet_map: Any) -> MapManager:
         MapManager.reset()
         manager = MapManager.get_instance()
         manager._lanelet_map = lanelet_map
@@ -703,99 +600,225 @@ def forked() -> Iterator[Any]:
     MapManager._instance = saved
 
 
-_FORK_ANGLES = [140.0, 145.0, 150.0, 155.0, 160.0, 170.0]
+def _turn_of(manager: MapManager, lanelet_id: int) -> str:
+    """How the junction members of the eastbound way class *lanelet_id*."""
+    members = manager.features.junction_members([_lanelet(manager, D_JE)])
+    turns = {int(m.lanelet.id): m.turn for m in members}
+    return turns[lanelet_id]
+
+
+def _ego_ways(manager: MapManager, turn: str) -> list[tuple[int, ...]]:
+    spec = parse_route_search(
+        {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": turn}]}
+    )
+    return [
+        tuple(m.lanelet_ids)
+        for m in find_route_matches(
+            spec, manager.lanelet_map, manager.routing_graph, features=manager.features
+        )
+    ]
+
+
+def _plan_from(manager: MapManager) -> Any:
+    """The junction U-turn plan of a vehicle 10 m before the approach's end."""
+    lanelet_id = D_E if manager.features.length(_lanelet(manager, D_E)) > 10.0 else D_E0
+    return junction_u_turn_plan(
+        manager.features, _lanelet(manager, lanelet_id), 30.0, 0.0, width=1.8
+    )
+
+
+def _assert_mapped_u_turn(manager: MapManager, turn_id: int, exit_id: int) -> None:
+    features = manager.features
+    assert _turn_of(manager, turn_id) == "u_turn"
+    found = features.u_turn_paths(_lanelet(manager, D_E))
+    assert [
+        ([int(ll.id) for ll in path], int(leaving.id)) for path, leaving in found
+    ] == [([turn_id], exit_id)]
+    for turn in ("left", "any"):
+        assert all(turn_id not in way for way in _ego_ways(manager, turn)), turn
+    plan = _plan_from(manager)
+    assert plan.mapped
+    assert (plan.junction_ids, plan.exit_id) == ((turn_id,), exit_id)
+
+
+_MEDIANS = [0.5, 3.0, 6.0, 8.0, 12.0, 20.0, 26.0, 35.0, 50.0]
+
+
+class TestTurningRound:
+    """A path through a junction whose heading turns round (at least
+    ``U_TURN_MIN_DEG``) is a U-turn, whatever is beside it: however wide the
+    median, however staggered the lane it turns onto, however the approach
+    shifts or the median narrows."""
+
+    def test_the_threshold(self) -> None:
+        assert U_TURN_MIN_DEG == 165.0
+
+    @pytest.mark.parametrize("gap", _MEDIANS)
+    def test_across_a_median(self, load_map: Any, gap: float) -> None:
+        manager = load_map(_divided(gap))
+        _assert_mapped_u_turn(manager, D_U, D_W)
+        x, y, yaw = _plan_from(manager).points[-1]
+        assert (x, y) == (pytest.approx(40.0), pytest.approx(3.5 + gap))
+        assert math.cos(yaw) == pytest.approx(-1.0, abs=1e-6)
+
+    @pytest.mark.parametrize("stagger", [39.0, 38.5, 38.0, 37.0, 35.0])
+    def test_onto_a_staggered_lane(self, load_map: Any, stagger: float) -> None:
+        _assert_mapped_u_turn(load_map(_divided(3.0, stagger=stagger)), D_U, D_W)
+
+    @pytest.mark.parametrize("pocket", [0.5, 1.0, 1.5, 2.0])
+    def test_from_a_shifted_approach(self, load_map: Any, pocket: float) -> None:
+        _assert_mapped_u_turn(load_map(_divided(3.0, pocket=pocket)), D_U, D_W)
+
+    @pytest.mark.parametrize("narrowing", [1.0, 2.0, 3.0])
+    def test_at_a_narrowing_median(self, load_map: Any, narrowing: float) -> None:
+        _assert_mapped_u_turn(load_map(_divided(3.0, narrowing=narrowing)), D_U, D_W)
+
+    @pytest.mark.parametrize("y", [10.0, 20.0, 29.0, 40.0])
+    def test_a_hairpin_onto_a_frontage_road(self, load_map: Any, y: float) -> None:
+        # Whichever road it leads onto: the vehicle turns round.
+        manager = load_map(_forked((45.0, y, math.pi), two_way=False, frontage=True))
+        _assert_mapped_u_turn(manager, F_TURN, F_ON)
+
+    def test_the_heading_change_is_the_paths_own(self, load_map: Any) -> None:
+        manager = load_map(_divided(3.0))
+        features = manager.features
+        turn = [_lanelet(manager, D_U)]
+        entry, leaving = _lanelet(manager, D_E), _lanelet(manager, D_W)
+        assert path_heading_change(turn, entry, leaving) == pytest.approx(180.0)
+        # The chords alone miss half of the first and the last one's turn.
+        assert path_heading_change(turn) == pytest.approx(172.5)
+        assert features.u_turn_exit(turn) is not None
+
+
+_FORK_ANGLES = [140.0, 145.0, 150.0, 155.0, 160.0]
+_SHARP_FORK_ANGLES = [165.0, 170.0]
 _FORK_ENDS = [(43.0, 8.0), (42.0, 6.5)]
+_APPROACHES = [40.0, 8.0, 5.0, 3.0, 2.0, 1.5]
 
 
 class TestForkingBack:
-    """A side road forking back at an acute angle is a left turn, not a
-    U-turn, however sharp: it draws away from the approach road."""
+    """A side road forking back turns short of ``U_TURN_MIN_DEG``: a left
+    turn, however long the approach lanelet, and the ego routes through it;
+    one forking back that sharply turns round, and is a U-turn."""
 
+    @pytest.mark.parametrize("approach", _APPROACHES)
     @pytest.mark.parametrize("two_way", [True, False])
     @pytest.mark.parametrize("end", _FORK_ENDS)
     @pytest.mark.parametrize("angle", _FORK_ANGLES)
     def test_it_is_a_left_turn(
-        self, forked: Any, angle: float, end: tuple[float, float], two_way: bool
+        self,
+        load_map: Any,
+        angle: float,
+        end: tuple[float, float],
+        two_way: bool,
+        approach: float,
     ) -> None:
-        manager = forked((*end, math.radians(angle)), two_way=two_way)
+        manager = load_map(
+            _forked((*end, math.radians(angle)), two_way=two_way, approach=approach)
+        )
         features = manager.features
         assert features.u_turn_exit([_lanelet(manager, F_TURN)]) is None
         assert features.u_turn_paths(_lanelet(manager, F_E)) == []
-        members = features.junction_members([_lanelet(manager, F_JE)])
-        turns = {int(m.lanelet.id): m.turn for m in members}
-        assert turns.get(F_TURN, "left") == "left"
-
-    @pytest.mark.parametrize("two_way", [True, False])
-    @pytest.mark.parametrize("end", _FORK_ENDS)
-    @pytest.mark.parametrize("angle", _FORK_ANGLES)
-    def test_the_ego_routes_through_it(
-        self, forked: Any, angle: float, end: tuple[float, float], two_way: bool
-    ) -> None:
-        manager = forked((*end, math.radians(angle)), two_way=two_way)
+        assert _turn_of(manager, F_TURN) == "left"
         for turn in ("left", "any"):
-            spec = parse_route_search(
-                {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": turn}]}
-            )
-            matches = find_route_matches(
-                spec,
-                manager.lanelet_map,
-                manager.routing_graph,
-                features=manager.features,
-            )
-            assert any(F_TURN in m.lanelet_ids for m in matches), (turn, matches)
-
-    @pytest.mark.parametrize("two_way", [True, False])
-    @pytest.mark.parametrize("end", _FORK_ENDS)
-    @pytest.mark.parametrize("angle", _FORK_ANGLES)
-    def test_the_plan_does_not_take_the_side_road(
-        self, forked: Any, angle: float, end: tuple[float, float], two_way: bool
-    ) -> None:
-        manager = forked((*end, math.radians(angle)), two_way=two_way)
-        features = manager.features
-        approach = _lanelet(manager, F_E)
+            assert any(F_TURN in way for way in _ego_ways(manager, turn)), turn
         if two_way:
-            plan = junction_u_turn_plan(features, approach, 30.0, 0.0, width=1.8)
+            plan = _plan_from(manager)
             assert not plan.mapped
             assert plan.exit_id == F_W
-            return
-        # One way: refused, not laid (or taken) onto the side road.
-        with pytest.raises(ValueError, match="u_turn") as raised:
-            junction_u_turn_plan(features, approach, 30.0, 0.0, width=1.8)
-        message = str(raised.value)
-        assert "a one-way road" in message or "does not run back beside" in message
+        else:
+            with pytest.raises(ValueError, match="u_turn"):
+                _plan_from(manager)
 
-    def test_the_refusal_names_the_lanelet_that_turns_back(self, forked: Any) -> None:
-        manager = forked((43.0, 8.0, math.radians(170.0)), two_way=False)
-        with pytest.raises(ValueError) as raised:
-            junction_u_turn_plan(
-                manager.features, _lanelet(manager, F_E), 30.0, 0.0, width=1.8
-            )
-        message = str(raised.value)
-        assert f"lanelet {F_TURN} turns back, but onto no lane running back" in message
-        assert "a one-way road" in message
-
-    @pytest.mark.parametrize("y", [10.0, 20.0, 29.0])
-    def test_a_hairpin_onto_a_frontage_road_turns_round(
-        self, forked: Any, y: float
+    @pytest.mark.parametrize("approach", _APPROACHES)
+    @pytest.mark.parametrize("two_way", [True, False])
+    @pytest.mark.parametrize("end", _FORK_ENDS)
+    @pytest.mark.parametrize("angle", _SHARP_FORK_ANGLES)
+    def test_forking_back_that_sharply_turns_round(
+        self,
+        load_map: Any,
+        angle: float,
+        end: tuple[float, float],
+        two_way: bool,
+        approach: float,
     ) -> None:
-        # Geometrically the far side of a median: the vehicle turns round.
-        manager = forked((45.0, y, math.pi), two_way=False, frontage=True)
-        features = manager.features
-        found = features.u_turn_paths(_lanelet(manager, F_E))
-        assert [
-            ([int(ll.id) for ll in path], int(leaving.id)) for path, leaving in found
-        ] == [([F_TURN], F_ON)]
+        # The vehicle does turn round: the plan takes the side road, and the
+        # ego is kept off it.
+        manager = load_map(
+            _forked((*end, math.radians(angle)), two_way=two_way, approach=approach)
+        )
+        _assert_mapped_u_turn(manager, F_TURN, F_ON)
 
-    def test_a_lane_further_across_is_not_recognised(self, forked: Any) -> None:
-        manager = forked((45.0, 40.0, math.pi), two_way=False, frontage=True)
-        features = manager.features
-        assert features.u_turn_paths(_lanelet(manager, F_E)) == []
+    def test_the_refusal_names_the_lanelet_that_turns_back(self, load_map: Any) -> None:
+        manager = load_map(_forked((43.0, 8.0, math.radians(160.0)), two_way=False))
         with pytest.raises(ValueError) as raised:
-            junction_u_turn_plan(features, _lanelet(manager, F_E), 30.0, 0.0, width=1.8)
+            _plan_from(manager)
+        message = str(raised.value)
+        assert (
+            f"lanelet {F_TURN} turns back by 160 degrees, short of the 165" in message
+        )
+
+
+class TestLaidTurnChecks:
+    """Where the map has no U-turn path, the lane a turn is laid onto must
+    run back beside the approach lane; each check that fails says so."""
+
+    def test_a_wide_median_is_not_one_way(self, load_map: Any) -> None:
+        manager = load_map(_divided(12.0, u_turn=False))
+        with pytest.raises(ValueError, match=r"beyond a median") as raised:
+            _plan_from(manager)
+        assert "one-way" not in str(raised.value)
+        assert f"lanelet {D_W}" in str(raised.value)
+
+    def test_a_median_past_the_reach_is_named(self, load_map: Any) -> None:
+        manager = load_map(_divided(35.0, u_turn=False))
+        with pytest.raises(ValueError) as raised:
+            _plan_from(manager)
         message = str(raised.value)
         assert "no lane running back beside it within 30 m" in message
-        assert f"lanelet {F_ON}, is 40.0 m across" in message
+        assert f"lanelet {D_W}, is 38.5 m across" in message
         assert "one-way" not in message
+
+    def test_a_staggered_lane_is_named(self, load_map: Any) -> None:
+        manager = load_map(_divided(0.5, u_turn=False, stagger=35.0))
+        with pytest.raises(ValueError) as raised:
+            _plan_from(manager)
+        message = str(raised.value)
+        assert f"lanelet {D_W}, does not reach abreast" in message
+        assert "staggered" in message
+        assert "one-way" not in message
+
+    def test_each_check(self, load_map: Any) -> None:
+        manager = load_map(_divided(3.0))
+        features = manager.features
+        entry = _lanelet(manager, D_E)
+        assert features.back_beside_problem(entry, _lanelet(manager, D_W)) == ""
+        beside = load_map(
+            _road_map(
+                [
+                    (1, _straight(0.0, 0.0, 0.0, 40.0), {}),
+                    (7, _straight(0.0, -3.5, 0.0, 40.0), {}),
+                    (8, _straight(40.0, 0.5, math.pi, 40.0), {}),
+                ]
+            )
+        )
+        lane = _lanelet(beside, 1)
+        assert "is not antiparallel to it (0 degrees" in (
+            beside.features.back_beside_problem(lane, _lanelet(beside, 7))
+        )
+        assert "overlaps it (0.50 m across" in (
+            beside.features.back_beside_problem(lane, _lanelet(beside, 8))
+        )
+        far = load_map(_divided(35.0))
+        assert "is too far across (38.5 m" in far.features.back_beside_problem(
+            _lanelet(far, D_E), _lanelet(far, D_W)
+        )
+
+    def test_a_short_approach_probes_the_lanes_before_it(self, load_map: Any) -> None:
+        manager = load_map(_forked((43.0, 8.0, math.radians(150.0)), approach=1.5))
+        features = manager.features
+        probes = features._probes_back(_lanelet(manager, F_E))
+        assert [round(x, 6) for x, _y, _h in probes] == [39.0, 36.0, 33.0, 30.0]
 
 
 # ---------------------------------------------------------------------------
