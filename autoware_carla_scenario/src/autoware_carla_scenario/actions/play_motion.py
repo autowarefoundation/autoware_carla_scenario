@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional, Union
+from typing import Optional, Protocol, Union
 
 import typesafe_carla.carla as carla
 
@@ -20,17 +20,38 @@ from ..kinematics.walker_motion import WalkerVelocities, world_seconds
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..pedestrian.contract import MAX_MOTION_FPS
 from ..pedestrian.poser import WalkerPoser, motion_frame
-from ..pedestrian.soma import SomaMotion, load_soma_motion
+from ..pedestrian.skeleton import Vector
+from ..pedestrian.soma import load_soma_motion
 from .base import BaseAction, TickTiming
 from ..number_settings import is_finite
 from ..value_text import shown
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["STANDING_SPEED_MS", "PlayMotionAction"]
+__all__ = ["STANDING_SPEED_MS", "MotionFrames", "PlayMotionAction"]
 
 #: The speed (m/s) at or under which a pedestrian stands, and may play a motion.
 STANDING_SPEED_MS: float = 0.1
+
+
+class MotionFrames(Protocol):
+    """What :class:`PlayMotionAction` plays: a SOMA motion
+    (:class:`~autoware_carla_scenario.pedestrian.soma.SomaMotion`) or a held
+    posture (:class:`~autoware_carla_scenario.pedestrian.posture.Posture`)."""
+
+    @property
+    def fps(self) -> float:
+        """Frames per second."""
+        ...
+
+    @property
+    def frame_count(self) -> int:
+        """How many frames it has."""
+        ...
+
+    def frame(self, index: int) -> dict[str, Vector]:
+        """Frame *index*'s bone directions, by SOMA joint."""
+        ...
 
 
 class PlayMotionAction(BaseAction):
@@ -100,7 +121,7 @@ class PlayMotionAction(BaseAction):
     # Declared for the static check (docs/typecheck.md).
     _entity_name: str
     _motion_path: str
-    _motion: SomaMotion
+    _motion: MotionFrames
     _loop: bool
     _duration_s: Optional[float]
     _upper_body_only: bool
@@ -161,13 +182,19 @@ class PlayMotionAction(BaseAction):
         )
         self._entity_name = str(entity_name)
         self._motion_path = str(motion_path)
-        self._motion = load_soma_motion(motion_path, fps)
+        self._motion = self._load_motion(motion_path, fps)
         self._loop = bool_setting("loop", loop)
         self._duration_s = duration_s
         self._upper_body_only = bool_setting("upper_body_only", upper_body_only)
-        self._poser = WalkerPoser(self._entity_name, "PlayMotionAction")
+        self._poser = WalkerPoser(self._entity_name, type(self).__name__)
         self._started_at = 0.0
         self._playing = False
+
+    def _load_motion(
+        self, motion_path: Union[str, Path], fps: Optional[float]
+    ) -> MotionFrames:
+        """The motion *motion_path* names: a SOMA ``.npz``."""
+        return load_soma_motion(motion_path, fps)
 
     @property
     def playing(self) -> bool:
@@ -216,7 +243,8 @@ class PlayMotionAction(BaseAction):
         self._playing = False
         if not self._poser.begin(self._upper_body_only):
             logger.warning(
-                "PlayMotionAction: not playing %s on '%s'",
+                "%s: not playing %s on '%s'",
+                type(self).__name__,
                 self._motion_path,
                 self._entity_name,
             )
@@ -224,7 +252,8 @@ class PlayMotionAction(BaseAction):
         self._started_at = world_seconds(world)
         self._playing = True
         logger.info(
-            "PlayMotionAction: '%s' plays %s (%d frames at %.1f fps)",
+            "%s: '%s' plays %s (%d frames at %.1f fps)",
+            type(self).__name__,
             self._entity_name,
             self._motion_path,
             self._motion.frame_count,
@@ -261,7 +290,9 @@ class PlayMotionAction(BaseAction):
         """Hand the walker back to its animation."""
         self._playing = False
         if self._poser.end():
-            logger.info("PlayMotionAction: '%s' finished its motion", self._entity_name)
+            logger.info(
+                "%s: '%s' finished its motion", type(self).__name__, self._entity_name
+            )
 
 
 class _MotionPlayed(BaseCondition):

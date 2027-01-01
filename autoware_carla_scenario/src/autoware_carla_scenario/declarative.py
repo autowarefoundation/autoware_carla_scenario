@@ -1451,6 +1451,10 @@ class DeclarativeScenario(BaseScenario):
         than from CARLA's mesh, so a map whose footway heights are wrong puts
         the walker slightly above or below the pavement.  That is visible and
         fixable; a pedestrian standing in the road is neither.
+
+        Its ``posture`` goes on its config, and a posture other than
+        ``standing`` is held from when it is registered to the end of the
+        run (:meth:`~.scenario_base.BaseScenario.register_pedestrian`).
         """
         transform = self._declare(entity, world, snapped=False)
         return PedestrianEntity(
@@ -1458,6 +1462,8 @@ class DeclarativeScenario(BaseScenario):
                 role_name=self._compiled.role_of(entity.id),
                 spawn_location=SpawnTransform(transform),
                 walker_type=entity.blueprint,
+                # Held from when it is registered (register_pedestrian).
+                posture=entity.concrete_posture,
             )
         )
 

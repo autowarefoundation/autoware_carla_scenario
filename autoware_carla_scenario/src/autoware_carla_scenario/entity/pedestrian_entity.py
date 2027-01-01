@@ -11,6 +11,7 @@ import typesafe_carla.carla as carla
 
 from ..carla_release import walker_max_speed_mps, walker_speed_scale
 from ..entity_role import _refuse_ego_role_name
+from ..pedestrian.posture import STANDING, get_posture
 from ..perception_fault import move_perception_fault
 from ..traffic.base import TrafficBackend, WalkedEntity
 from ._deferred import Deferrable
@@ -284,15 +285,25 @@ class PedestrianEntityConfig:
             :data:`ANY_WALKER`, :data:`ANY_CHILD` or :data:`ANY_ADULT`: a
             walker of the server, of that age, chosen when it is spawned
             (:func:`resolve_walker_type`).
+        posture: ``standing`` (default), its walking animation; or a posture
+            of the bundled table
+            (:func:`~autoware_carla_scenario.pedestrian.posture.posture_names`:
+            ``lying_supine``, ``sitting``, ...), which a
+            :class:`~autoware_carla_scenario.actions.hold_posture.HoldPostureAction`
+            holds it in from when the scenario registers it
+            (:meth:`~autoware_carla_scenario.BaseScenario.register_pedestrian`)
+            to the end of the run.
 
     Raises:
-        ValueError: For a role name the ego answers to, or a *walker_type*
-            that is none of those (:func:`_check_walker_type`).
+        ValueError: For a role name the ego answers to, a *walker_type*
+            that is none of those (:func:`_check_walker_type`), or a
+            *posture* the table does not have.
     """
 
     role_name: str
     spawn_location: "SpawnTransform"
     walker_type: str = "walker.pedestrian.0015"
+    posture: str = STANDING
 
     def __post_init__(self) -> None:
         # Stored as a string: CARLA's role_name is one, every reader converts
@@ -303,6 +314,8 @@ class PedestrianEntityConfig:
         # ``hero`` would be read as it (#2046).
         _refuse_ego_role_name(self.role_name, "a pedestrian")
         _check_walker_type(self.walker_type)
+        if self.posture != STANDING:
+            get_posture(self.posture)
 
 
 def _check_walker_type(walker_type: str) -> None:
@@ -401,6 +414,12 @@ class PedestrianEntity(WalkedEntity, Deferrable):
         """Return the CARLA blueprint id for this pedestrian (the one chosen,
         once spawned, for an ``auto`` one)."""
         return self._config.walker_type
+
+    @property
+    def posture(self) -> str:
+        """The posture it holds: ``standing``, its animation, or one of the
+        bundled table's (:attr:`PedestrianEntityConfig.posture`)."""
+        return self._config.posture
 
     @property
     def actor(self) -> Optional["carla.Actor"]:

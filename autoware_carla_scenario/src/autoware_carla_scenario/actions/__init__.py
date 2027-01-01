@@ -8,6 +8,7 @@ from .ecu_send import EcuSendAction
 from .teleport import TeleportAction
 from .emergency import EmergencyAction
 from .follow_speed import FollowSpeedAction
+from .hold_posture import HoldPostureAction
 from .spawn import SpawnAction
 from .environment import EnvironmentAction
 from .lane_change import LaneChangeAction, LaneChangeDirection, LaneChoice
@@ -42,6 +43,7 @@ __all__ = [
     "TeleportAction",
     "EmergencyAction",
     "FollowSpeedAction",
+    "HoldPostureAction",
     "SpawnAction",
     "EnvironmentAction",
     "LaneChangeAction",

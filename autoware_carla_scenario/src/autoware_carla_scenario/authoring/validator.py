@@ -73,6 +73,7 @@ from ..action_state import ActionState
 from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
 from ..hils.values import ecu_fields, ecu_value
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
+from ..pedestrian.posture import STANDING, posture_names
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
@@ -2277,6 +2278,7 @@ def _check_entity(
         )
     _check_model(out, path, entity)
     _check_color(out, path, entity)
+    _check_posture(out, path, entity)
     _check_unread_fields(out, path, entity)
     spawn = entity.spawn
     if routed and (entity.kind == "ego" or spawn.hidden):
@@ -2522,6 +2524,36 @@ def _check_color(out: _Collector, path: str, entity: Entity) -> None:
         color_attribute(entity.color)
     except ValueError as exc:
         out.error(f"{path}.color", str(exc), entity.id)
+
+
+def _check_posture(out: _Collector, path: str, entity: Entity) -> None:
+    """Check an entity's posture: ``standing``, or a posture of the bundled
+    table (:func:`~..pedestrian.posture.posture_names`), on a pedestrian.
+
+    Only a walker has a skeleton to hold one, so a posture other than
+    ``standing`` on any other kind would be dropped in silence; it is
+    refused instead.
+    """
+    posture = entity.concrete_posture
+    if posture == STANDING:
+        return
+    kind = entity.concrete_kind
+    if kind != "pedestrian":
+        out.error(
+            f"{path}.posture",
+            f"Only a pedestrian holds a posture; a {kind} has no skeleton to "
+            f"pose. Remove it, or set it to {STANDING}.",
+            entity.id,
+        )
+        return
+    names = posture_names()
+    if posture not in names:
+        out.error(
+            f"{path}.posture",
+            f"No posture {posture!r}: a pedestrian's posture is one of "
+            f"{', '.join(names)}.",
+            entity.id,
+        )
 
 
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:
@@ -3824,6 +3856,8 @@ def _check_expressions(
         if not isinstance(entity.vehicle_type, str):
             path = f"entities[{index}].vehicle_type.by"
             choices[path] = len(entity.vehicle_type.choices)
+        if not isinstance(entity.posture, str):
+            choices[f"entities[{index}].posture.by"] = len(entity.posture.choices)
         if isinstance(entity.kind, KindChoice):
             choices[f"entities[{index}].kind.by"] = len(entity.kind.choices)
     for path, value in sound:

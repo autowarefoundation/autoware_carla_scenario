@@ -298,6 +298,14 @@ def _cases() -> Iterator[tuple[str, str, str, Mutation, Mutation]]:
             _nothing,
             _set(color="dark_grey"),
         )
+        # A walker's skeleton holds a posture; nothing else has one.
+        yield (
+            kind,
+            "posture",
+            "carried" if walker else "refused",
+            _nothing,
+            _set(posture="lying_supine"),
+        )
         # A disabled entity is not built; the ego is in every run.
         yield (
             kind,

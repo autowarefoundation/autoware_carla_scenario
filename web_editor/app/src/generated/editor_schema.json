@@ -420,7 +420,7 @@
       },
       "Entity": {
         "additionalProperties": false,
-        "description": "A vehicle taking part in the scenario.\n\nExactly one entity must have ``kind=\"ego\"``; its\n:attr:`role_name` is fixed to the framework's ego role by the compiler.\nOther entities map onto ``npc<N>`` roles in registration order.\n\n:attr:`goal` and :attr:`driven_by` are the ego's alone; nothing reads\neither on any other entity, so one stored there is a validation error\nrather than something quietly dropped at export.\n\nA ``pedestrian`` is not a vehicle with a different model.  It spawns from\nthe ``walker`` blueprint family, no traffic model drives it, and the only\nthing it can be asked to do is walk -- so :attr:`vehicle_type` follows the\nkind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform\nare the ones whose spec names its kind.\n\nA pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or\n``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running\nCARLA of that age, chosen when it is spawned.\n\nA ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint\n(:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does\nwhatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default\n``auto``, whichever motorcycle the running CARLA has -- or, with a\n:attr:`size`, its motorcycle nearest that size (a range: one whose box\nlies in it), chosen as a vehicle's is among the server's motorcycles.  A\n``bicycle`` is the same on a bicycle's blueprint\n(:class:`~autoware_carla_scenario.entity.BicycleEntity`).\n\nA vehicle other than the ego may have ``vehicle_type: auto`` and a\n:attr:`size`: it is then the vehicle of the running CARLA whose bounding\nbox is nearest that size, chosen when it is spawned -- whatever the\nserver's version and assets -- and the kind's default where there is none.\n\nA ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its\n:attr:`vehicle_type` -- that a condition names by its id as it names a\nroad user (a collision's ``target``, an ``entity_distance``).  It is put\nin the scene as a Spawn card's prop is\n(:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the\nentity's role: at its spawn when the run starts, or, spawned hidden, by\nits Spawn card; a Despawn card takes it away.  Nothing drives it.\n\n:attr:`kind` may be chosen for each case by a parameter\n(:class:`KindChoice`); the model then goes in each choice, not on the\nentity.",
+        "description": "A vehicle taking part in the scenario.\n\nExactly one entity must have ``kind=\"ego\"``; its\n:attr:`role_name` is fixed to the framework's ego role by the compiler.\nOther entities map onto ``npc<N>`` roles in registration order.\n\n:attr:`goal` and :attr:`driven_by` are the ego's alone; nothing reads\neither on any other entity, so one stored there is a validation error\nrather than something quietly dropped at export.\n\nA ``pedestrian`` is not a vehicle with a different model.  It spawns from\nthe ``walker`` blueprint family, no traffic model drives it, and it walks\nor stands -- so :attr:`vehicle_type` follows the kind's default (see\n:data:`DEFAULT_MODELS`) and the actions it may perform are the ones whose\nspec names its kind.  Or, with a :attr:`posture` other than\n``standing``, it lies, sits or crouches where it spawns, for the whole\nrun (``docs/pedestrian_motion.md``, \"Postures\").\n\nA pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or\n``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running\nCARLA of that age, chosen when it is spawned.\n\nA ``motorcycle`` is an NPC vehicle on a motorcycle's blueprint\n(:class:`~autoware_carla_scenario.entity.MotorcycleEntity`): it does\nwhatever a ``vehicle`` may, and its :attr:`vehicle_type` is by default\n``auto``, whichever motorcycle the running CARLA has -- or, with a\n:attr:`size`, its motorcycle nearest that size (a range: one whose box\nlies in it), chosen as a vehicle's is among the server's motorcycles.  A\n``bicycle`` is the same on a bicycle's blueprint\n(:class:`~autoware_carla_scenario.entity.BicycleEntity`).\n\nA vehicle other than the ego may have ``vehicle_type: auto`` and a\n:attr:`size`: it is then the vehicle of the running CARLA whose bounding\nbox is nearest that size, chosen when it is spawned -- whatever the\nserver's version and assets -- and the kind's default where there is none.\n\nA ``prop`` is a static obstacle -- one ``static.prop.*`` blueprint, its\n:attr:`vehicle_type` -- that a condition names by its id as it names a\nroad user (a collision's ``target``, an ``entity_distance``).  It is put\nin the scene as a Spawn card's prop is\n(:class:`~autoware_carla_scenario.actions.spawn.SpawnAction`), under the\nentity's role: at its spawn when the run starts, or, spawned hidden, by\nits Spawn card; a Despawn card takes it away.  Nothing drives it.\n\n:attr:`kind` may be chosen for each case by a parameter\n(:class:`KindChoice`); the model then goes in each choice, not on the\nentity.",
         "properties": {
           "id": {
             "title": "Id",
@@ -531,6 +531,18 @@
             ],
             "default": null,
             "title": "Color"
+          },
+          "posture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/PostureChoice"
+              }
+            ],
+            "default": "standing",
+            "title": "Posture"
           },
           "enabled": {
             "anyOf": [
@@ -1672,6 +1684,30 @@
           "choices"
         ],
         "title": "ModelChoice",
+        "type": "object"
+      },
+      "PostureChoice": {
+        "additionalProperties": false,
+        "description": "A pedestrian's ``posture`` chosen for each case: ``choices[by]``.\n\nAs a :class:`ModelChoice` chooses a ``vehicle_type``: :attr:`by` is an\nexpression over the document's parameters whose value, in every case, is\na whole number from 0 to ``len(choices) - 1``, and the posture at that\nindex (``standing`` or one of the bundled table's,\n:func:`~autoware_carla_scenario.pedestrian.posture.posture_names`) is\nthe pedestrian's in that case.  It is resolved with the other expressions\nwhen the document is compiled (:func:`~.parameters.resolve_document`), so\na run sees a plain ``posture``.",
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Choices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by",
+          "choices"
+        ],
+        "title": "PostureChoice",
         "type": "object"
       },
       "RouteSearch": {
@@ -14820,7 +14856,8 @@
             "binding": null,
             "lanelet_id": 141,
             "s": 0.0
-          }
+          },
+          "posture": "standing"
         },
         {
           "id": "npc1",
@@ -14844,7 +14881,8 @@
             "hidden": false
           },
           "driven_by": "autopilot",
-          "goal": null
+          "goal": null,
+          "posture": "standing"
         }
       ],
       "actions": [
@@ -15054,7 +15092,8 @@
             "binding": null,
             "lanelet_id": 141,
             "s": 0.0
-          }
+          },
+          "posture": "standing"
         }
       ],
       "actions": [],

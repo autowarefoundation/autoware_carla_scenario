@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 import typesafe_carla.carla as carla
 
-from .actions import BaseAction, RoutingAction
+from .actions import BaseAction, HoldPostureAction, RoutingAction
 from .actions.environment import follow_tire_friction
 from .conditions.base import BaseCondition, find_actor_by_role_name, is_post_run
 from .reference_route import MapRoute, ReferenceRoute, RouteInput
@@ -44,6 +44,7 @@ from .entity.registry import register_entity as _register_entity
 from .entity.registry import register_pedestrian_entity as _register_pedestrian_entity
 from .entity.registry import register_vehicle_entity as _register_vehicle_entity
 from .entity.vehicle_entity import VehicleEntity
+from .pedestrian.posture import STANDING
 from .failure import FailureCategory
 from .measures import BUILT_IN_MEASURES, Measure, check_measure_key
 from .seed import check_seed
@@ -866,6 +867,13 @@ class BaseScenario(ABC):
         (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.adopt_pedestrian`,
         :meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.walk_straight`).
 
+        A pedestrian whose config gives it a posture other than standing
+        (:attr:`~autoware_carla_scenario.entity.pedestrian_entity.PedestrianEntityConfig.posture`)
+        is held in it to the end of the run: a
+        :class:`~autoware_carla_scenario.actions.hold_posture.HoldPostureAction`
+        is registered on the pre-tick for it, which takes it over once it
+        stands (docs/pedestrian_motion.md, "Postures").
+
         Args:
             entity: A :class:`PedestrianEntity` spawned in :meth:`setup`.
         """
@@ -873,6 +881,15 @@ class BaseScenario(ABC):
         # always kept it (see register_entity above).
         if isinstance(entity, PedestrianEntity):
             _register_pedestrian_entity(entity.role_name, entity)
+            posture = entity.posture
+            if posture != STANDING:
+                self.register_pre_tick(
+                    HoldPostureAction(
+                        entity.role_name,
+                        posture,
+                        label=f"posture:{entity.role_name}",
+                    )
+                )
             backend = self._traffic_backend
             if backend is not None:
                 entity.set_traffic_backend(backend)

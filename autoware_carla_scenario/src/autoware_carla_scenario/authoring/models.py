@@ -97,6 +97,7 @@ __all__ = [
     "KindChoice",
     "KindOption",
     "ModelChoice",
+    "PostureChoice",
     "DEFAULT_MODELS",
     "GATE_CRITERIA",
     "GateCoverageItem",
@@ -885,6 +886,31 @@ class ModelChoice(_Node):
         return stripped
 
 
+class PostureChoice(_Node):
+    """A pedestrian's ``posture`` chosen for each case: ``choices[by]``.
+
+    As a :class:`ModelChoice` chooses a ``vehicle_type``: :attr:`by` is an
+    expression over the document's parameters whose value, in every case, is
+    a whole number from 0 to ``len(choices) - 1``, and the posture at that
+    index (``standing`` or one of the bundled table's,
+    :func:`~autoware_carla_scenario.pedestrian.posture.posture_names`) is
+    the pedestrian's in that case.  It is resolved with the other expressions
+    when the document is compiled (:func:`~.parameters.resolve_document`), so
+    a run sees a plain ``posture``.
+    """
+
+    by: ExpressionText
+    choices: list[str] = Field(min_length=1)
+
+    @field_validator("choices")
+    @classmethod
+    def _check_choices(cls, value: list[str]) -> list[str]:
+        stripped = [choice.strip() for choice in value]
+        if any(not choice for choice in stripped):
+            raise ValueError("A choice must name a posture, not be blank")
+        return stripped
+
+
 class KindOption(_Node):
     """One choice of a :class:`KindChoice`: a kind and the model it is
     spawned as in the cases that choose it.
@@ -938,10 +964,12 @@ class Entity(_Node):
     rather than something quietly dropped at export.
 
     A ``pedestrian`` is not a vehicle with a different model.  It spawns from
-    the ``walker`` blueprint family, no traffic model drives it, and the only
-    thing it can be asked to do is walk -- so :attr:`vehicle_type` follows the
-    kind's default (see :data:`DEFAULT_MODELS`) and the actions it may perform
-    are the ones whose spec names its kind.
+    the ``walker`` blueprint family, no traffic model drives it, and it walks
+    or stands -- so :attr:`vehicle_type` follows the kind's default (see
+    :data:`DEFAULT_MODELS`) and the actions it may perform are the ones whose
+    spec names its kind.  Or, with a :attr:`posture` other than
+    ``standing``, it lies, sits or crouches where it spawns, for the whole
+    run (``docs/pedestrian_motion.md``, "Postures").
 
     A pedestrian's :attr:`vehicle_type` may be ``auto``, ``auto:child`` or
     ``auto:adult`` (:data:`PEDESTRIAN_AUTO_MODELS`): a walker of the running
@@ -1002,6 +1030,12 @@ class Entity(_Node):
     #: it spawns (:func:`color_attribute`).  ``None`` leaves the blueprint's
     #: own.  Only for a kind of :data:`COLOR_KINDS`.
     color: Optional[str] = None
+    #: A pedestrian's alone: ``standing`` (its walking animation), or a
+    #: posture of the bundled table it holds for the whole run
+    #: (``lying_supine``, ``sitting``, ...,
+    #: :func:`~autoware_carla_scenario.pedestrian.posture.posture_names`), or
+    #: one chosen for each case by a parameter (:class:`PostureChoice`).
+    posture: Union[str, PostureChoice] = "standing"
     #: Whether the entity takes part in the run: ``false`` (or an expression
     #: that is 0 for the case) and it is not spawned, and its actions are not
     #: built.  Never false for the ego, which every run has.
@@ -1057,6 +1091,22 @@ class Entity(_Node):
                 f"{self.vehicle_type.by}: resolve the document for a case first"
             )
         return self.vehicle_type
+
+    @property
+    def concrete_posture(self) -> str:
+        """The ``posture`` of a concrete document's entity (one
+        :func:`~.parameters.resolve_document` has made its choice for).
+
+        Raises:
+            ValueError: When a parameter still chooses it
+                (:class:`PostureChoice`).
+        """
+        if not isinstance(self.posture, str):
+            raise ValueError(
+                f"Entity {self.id!r}'s posture is chosen by "
+                f"{self.posture.by}: resolve the document for a case first"
+            )
+        return self.posture
 
     @property
     def concrete_kind(self) -> EntityKind:
