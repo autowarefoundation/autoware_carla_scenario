@@ -32,7 +32,9 @@ makes_progress   (□ clear) ⇒ ◇[0,4s] (progress_slack > 0)
 ```
 
 With the turn speed cap set (`turning.speed_mps`), a thirteenth,
-`speed_zone □ (zone_headroom > 0)`, keeps to it.
+`speed_zone □ (zone_headroom > 0)`, keeps to it; with a requirement's time
+headway (`limits.time_headway_s`), one more,
+`time_headway □ (time_headway_slack > 0)`.
 
 `uv run stl-driver explain` prints the live specification with its bounds.
 [`docs/RULES.md`](docs/RULES.md) explains why each rule is phrased the way it
@@ -388,6 +390,12 @@ checked, so that an old settings file loads, but nothing uses them.
 `{"config": {"turning": {"speed_mps": 2.78}}}` caps a turn through a junction
 at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
 `speed_limit`).
+
+`{"config": {"limits": {"time_headway_s": 2.0}}}` keeps at least 2 s of
+time headway, centre to centre, behind the vehicle ahead, as a scenario's
+`time_headway` condition measures it, and brakes towards it as hard as the
+comfort bounds allow where a cut-in leaves it short (off by default;
+[docs/RULES.md](docs/RULES.md), `time_headway`).
 
 `{"config": {"driving_side": "left"}}` drives as traffic keeping left: a right
 turn gives way to oncoming traffic, and a left turn, on the kerb side, to

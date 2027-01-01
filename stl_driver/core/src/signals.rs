@@ -142,7 +142,13 @@ pub mod col {
     /// plan heading at a vehicle fast enough to eat into `HEADWAY_SLACK`
     /// made itself obstructed, and the rule asked it for nothing.
     pub const LEAD_ROOM: usize = 19;
-    pub const N_COLUMNS: usize = 20;
+    /// Centre-to-centre gap to the lead along the route less
+    /// `limits.time_headway_s` times the planned speed, m -- or, where the
+    /// plan braking as hard as the comfort envelope allows is short of that
+    /// too, less that plan's shortfall (`time_headway`, `docs/RULES.md`); the
+    /// saturation with no lead or no such requirement.
+    pub const TIME_HEADWAY_SLACK: usize = 20;
+    pub const N_COLUMNS: usize = 21;
 }
 
 /// The driving signal's column names, in column order: what a predicate in
@@ -168,6 +174,7 @@ pub const DRIVING_COLUMNS: [&str; col::N_COLUMNS] = [
     "crosswalk_slack",
     "crosswalk_gate",
     "lead_room",
+    "time_headway_slack",
 ];
 
 /// Squash a distance-like quantity into `(-cap, cap)`, smoothly: within a
@@ -190,7 +197,7 @@ pub fn signal_from_columns(columns: &[(&str, Vec<f64>)]) -> Signal<f64> {
     );
     let defaults = [
         8.0, 0.0, 0.0, 0.0, 0.0, 50.0, 50.0, 50.0, -20.0, 50.0, 10.0, 5.0, 50.0, 50.0, 5.0, 50.0,
-        -20.0, 50.0, -20.0, 50.0,
+        -20.0, 50.0, -20.0, 50.0, 50.0,
     ];
     let mut signal = Signal::<f64>::filled(n_steps, col::N_COLUMNS, 0.0);
     for t in 0..n_steps {

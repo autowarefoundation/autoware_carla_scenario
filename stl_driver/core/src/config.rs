@@ -195,6 +195,13 @@ pub struct Limits {
     /// What we might still be doing during that delay.
     #[serde(with = "crate::jsonf::num")]
     pub rss_response_accel_mps2: f64,
+    /// A requirement's least time headway to the vehicle ahead, s: the
+    /// centre-to-centre gap along the route over the ego's speed
+    /// (`time_headway`, `docs/RULES.md`). The scenario's, never the
+    /// driver's: `None` by default, no rule. A campaign sets it to a
+    /// requirement's "keep at least `T_h` s behind the vehicle ahead".
+    #[serde(with = "crate::jsonf::opt")]
+    pub time_headway_s: Option<f64>,
     /// Never ride closer than this, whatever the arithmetic says.
     #[serde(with = "crate::jsonf::num")]
     pub standstill_gap_m: f64,
@@ -338,7 +345,10 @@ pub struct Limits {
     /// Predict other vehicles along the road rather than in a straight line.
     pub frenet_prediction: bool,
     /// Time constant on an actor's lateral rate relative to our route. 0
-    /// integrates it unchanged over the whole horizon.
+    /// integrates it unchanged over the whole horizon. Not for one seen
+    /// setting out across into our lane, whose lateral acceleration is
+    /// carried on instead, within its kind's lateral bounds
+    /// (`perception::ActorTracks`, `docs/RULES.md`).
     #[serde(with = "crate::jsonf::num")]
     pub prediction_lateral_decay_s: f64,
     /// How far off the route Frenet coordinates still describe a vehicle
@@ -382,6 +392,7 @@ impl Default for Limits {
             tick_s: None,
             actuation_lag_s: None,
             rss_response_accel_mps2: 2.0,
+            time_headway_s: None,
             standstill_gap_m: 2.5,
             lane_half_width_m: 1.2,
             road_bridge_m: 2.5,
@@ -586,6 +597,14 @@ impl Limits {
                         py_float(value)
                     )));
                 }
+            }
+        }
+        if let Some(headway) = self.time_headway_s {
+            if !(headway.is_finite() && headway > 0.0) {
+                return Err(Error::new(format!(
+                    "time_headway_s must be positive, got {}",
+                    py_float(headway)
+                )));
             }
         }
         if let Some(lag) = self.actuation_lag_s {
@@ -1383,10 +1402,11 @@ fn whole_setting(number: Numeric, value: &Value, place: &str) -> Result<Value, E
 }
 
 /// The settings that take `None` as well as a number.
-const OPTIONAL: [&str; 3] = [
+const OPTIONAL: [&str; 4] = [
     ".optimizer.time_budget_s",
     ".turning.speed_mps",
     ".limits.max_curvature_per_m",
+    ".limits.time_headway_s",
 ];
 /// The settings that take `None` as well as a text.
 const OPTIONAL_TEXT: [&str; 1] = ["config.driving_side"];
@@ -1602,6 +1622,22 @@ mod tests {
             error,
             "config.turning.speed_mps must be positive or None, got -1.0"
         );
+    }
+
+    #[test]
+    fn no_time_headway_is_asked_for_unless_set() {
+        assert_eq!(StlDriverConfig::default().limits.time_headway_s, None);
+        let config = config_from_value(&json!({"limits": {"time_headway_s": 2.0}}), None).unwrap();
+        assert_eq!(config.limits.time_headway_s, Some(2.0));
+        let again =
+            config_from_value(&json!({"limits": {"time_headway_s": null}}), Some(&config)).unwrap();
+        assert_eq!(again.limits.time_headway_s, None);
+        for bad in [0.0, -1.0] {
+            let error = config_from_value(&json!({"limits": {"time_headway_s": bad}}), None)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("time_headway_s must be positive"), "{error}");
+        }
     }
 
     #[test]

@@ -1638,3 +1638,229 @@ fn a_velocity_limit_above_the_cruise_is_driven_to_and_held() {
     assert!(held.iter().all(|s| *s > 0.97 * 19.44), "{held:?}");
     assert!(held.iter().all(|s| *s < 19.44 + tolerance), "{held:?}");
 }
+
+/// What [`a_car_cutting_in`] saw.
+#[derive(Debug)]
+struct CutInRun {
+    /// When the ego first braked (its acceleration below -0.5 m/s^2), s.
+    braked_s: Option<f64>,
+    /// The hardest it braked, m/s^2 (negative).
+    hardest_mps2: f64,
+    /// Steps whose plan braked beyond comfort.
+    beyond_comfort: usize,
+    /// Steps that needed the emergency plan.
+    fallbacks: usize,
+    /// The least gap between the two boxes, m.
+    nearest: f64,
+}
+
+/// The made-up lateral bounds of a vehicle in these scenes
+/// (`road_users.vehicle_lateral_*`): 1.6 m/s^2 and 1.2 m/s sideways.
+const CUT_IN_LATERAL_ACCEL_MPS2: f64 = 1.6;
+const CUT_IN_LATERAL_SPEED_MPS: f64 = 1.2;
+
+/// The ego at 7.1 m/s on the centre of a straight lane along x, and a car in
+/// the next lane to the left, 3.5 m over, its rear 6.45 m ahead of the ego's
+/// front at 2.85 m/s, that cuts in straight away: across towards the ego's
+/// lane at its lateral bounds -- speeding up at 1.6 m/s^2 to 1.2 m/s, braking
+/// that at 1.6 m/s^2 to settle on the lane's centre -- and on at its speed.
+/// With `map`, the ego is told the car's way along its lane (its lane's
+/// centre); without, nothing says where its lane is, no acceleration is read
+/// (`perception::ActorTracks`), and it is predicted as the decay alone did.
+fn a_car_cutting_in(map: bool) -> CutInRun {
+    let mut config = common::ego_config();
+    config.road_users.vehicle_lateral_accel_max_mps2 = Some(CUT_IN_LATERAL_ACCEL_MPS2);
+    config.road_users.vehicle_lateral_speed_max_mps = Some(CUT_IN_LATERAL_SPEED_MPS);
+    config.road_users.vehicle_decel_max_mps2 = Some(8.0);
+    let limits = config.limits.clone();
+    let front = limits.ego_front_m();
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 7.1;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    let mut car = Vehicle::at(world.x + front + 6.45 + 2.25, 3.5, 0.0, 2.85);
+    let mut vy = 0.0f64;
+    let mut run = CutInRun {
+        braked_s: None,
+        hardest_mps2: 0.0,
+        beyond_comfort: 0,
+        fallbacks: 0,
+        nearest: f64::INFINITY,
+    };
+    for _ in 0..60 {
+        let mut input = world.input();
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(car.xy[0], car.xy[1], 0.0, car.yaw),
+            velocity_mps: [car.speed * car.yaw.cos(), vy, 0.0],
+            size_m: car.size,
+            heading_unknown: false,
+            pedestrian: false,
+            two_wheeler: false,
+            static_object: false,
+        }];
+        if map {
+            // Its way starts where it is and runs on along its lane's
+            // centre: ours once it is more over ours than its own.
+            let lane_y = if car.xy[1] > 1.75 { 3.5 } else { 0.0 };
+            let x = car.xy[0];
+            input.actor_lanes = vec![vec![vec![
+                [x, car.xy[1]],
+                [x + 1.0, lane_y],
+                [x + 5.0, lane_y],
+                [x + 40.0, lane_y],
+            ]]];
+        }
+        let output = driver.step(&input);
+        if output.scalar("stl_beyond_comfort") == Some(1.0) {
+            run.beyond_comfort += 1;
+        }
+        if output.scalar("stl_fallback") == Some(1.0) {
+            run.fallbacks += 1;
+        }
+        let dt = (output.trajectory[0].timestamp_us - world.time_us) as f64 * 1e-6;
+        world.advance(&output);
+        run.hardest_mps2 = run.hardest_mps2.min(world.accel);
+        if world.accel < -0.5 && run.braked_s.is_none() {
+            run.braked_s = Some(world.time_s());
+        }
+        // Across at its bounds, braking in time to stop on our centre.
+        let y = car.xy[1];
+        let braking = vy * vy / (2.0 * CUT_IN_LATERAL_ACCEL_MPS2);
+        vy = if y - braking <= 0.0 {
+            (vy + CUT_IN_LATERAL_ACCEL_MPS2 * dt).min(0.0)
+        } else {
+            (vy - CUT_IN_LATERAL_ACCEL_MPS2 * dt).max(-CUT_IN_LATERAL_SPEED_MPS)
+        };
+        car.xy[0] += car.speed * dt;
+        car.xy[1] = (y + vy * dt).max(0.0);
+        let ego = Vehicle {
+            xy: [world.x + limits.ego_rear_axle_to_centre_m, 0.0],
+            yaw: 0.0,
+            speed: world.speed,
+            size: [limits.ego_length_m, limits.ego_width_m],
+        };
+        run.nearest = run.nearest.min(ego.gap(&car));
+    }
+    run
+}
+
+#[test]
+fn brakes_early_and_within_comfort_for_a_car_cutting_in() {
+    let max_decel = common::ego_config().limits.max_decel_mps2;
+    let seen = a_car_cutting_in(true);
+    let decayed = a_car_cutting_in(false);
+    // Predicted from its lateral rate alone, decayed, the car reaches our
+    // lane late: the ego brakes at 0.7 s, then at up to 7 m/s^2, beyond the
+    // 4 m/s^2 it may brake by in comfort.
+    assert!(
+        decayed.hardest_mps2 < -max_decel,
+        "the decay alone kept to comfort: {decayed:?}"
+    );
+    // Its shift read as it sets out -- from its third sighting, two plan
+    // periods in -- the ego brakes from then on, earlier, and never harder
+    // than comfort allows.
+    let (early, late) = (seen.braked_s.unwrap(), decayed.braked_s.unwrap());
+    assert!(
+        early <= 0.45 && early < late,
+        "braked at {early} s, not before {late} s"
+    );
+    assert!(
+        seen.hardest_mps2 >= -max_decel,
+        "braked beyond comfort: {seen:?}"
+    );
+    for run in [&seen, &decayed] {
+        assert!(run.nearest > 0.5, "came too near: {run:?}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    }
+}
+
+/// What a cut-in left the ego with, over `steps` steps of 0.1 s.
+struct CutIn {
+    /// The time headway, centre to centre over the ego's speed, each step.
+    headways: Vec<f64>,
+    /// The ego's acceleration each step, m/s².
+    accels: Vec<f64>,
+    /// How many steps needed the emergency plan.
+    fallbacks: usize,
+}
+
+/// A car cuts in 0.9 s ahead of the ego, centre to centre, at 10 m/s
+/// while the ego does 11 on a road it may do 12 on, and holds its speed:
+/// the ego under `time_headway_s` (`None`, no requirement), from the
+/// moment the car is in its lane.
+fn after_a_cut_in(time_headway_s: Option<f64>, steps: usize) -> CutIn {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 12.0,
+        ..common::ego_config()
+    };
+    config.limits.time_headway_s = time_headway_s;
+    let centre = config.limits.ego_rear_axle_to_centre_m;
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 11.0;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = 12.0;
+    world.lead_speed = 10.0;
+    world.lead_x = Some(centre + 0.9 * world.speed);
+    let (mut headways, mut accels, mut fallbacks) = (Vec::new(), Vec::new(), 0);
+    for _ in 0..steps {
+        let mut input = world.input();
+        let start = (world.x / 2.0).floor() * 2.0;
+        input.route = (0..100)
+            .map(|i| [start + i as f64 * 2.0, 0.0, 0.0])
+            .collect();
+        input.traffic_light = None;
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            fallbacks += 1;
+        }
+        world.advance(&output);
+        let gap = world.lead_x.unwrap() - (world.x + centre);
+        headways.push(gap / world.speed.max(1e-3));
+        accels.push(world.accel);
+    }
+    CutIn {
+        headways,
+        accels,
+        fallbacks,
+    }
+}
+
+/// The first step from which the headway stays at least `headway_s` (less
+/// a hundredth of a second), as a time, s; `None` if it never does.
+fn recovered_by_s(run: &CutIn, headway_s: f64) -> Option<f64> {
+    let last_short = run.headways.iter().rposition(|h| *h < headway_s - 0.01);
+    match last_short {
+        None => Some(0.0),
+        Some(k) if k + 1 < run.headways.len() => Some((k + 1) as f64 * 0.1),
+        Some(_) => None,
+    }
+}
+
+/// Right after a cut-in a requirement's 1.5 s of time headway is out of
+/// reach; the ego brakes towards it as hard as the comfort envelope allows
+/// and keeps it within a scenario's usual 2 s of grace (from 1.4 s on).
+/// Without the requirement `safe_headway` alone asks for the gap, and the
+/// RSS distance is as far out of reach: the soft rule traded off, the ego
+/// barely braked and the headway stayed at 0.7-0.9 s for the 10 s.
+#[test]
+fn recovers_a_time_headway_after_a_cut_in() {
+    let headway_s = 1.5;
+    let kept = after_a_cut_in(Some(headway_s), 100);
+    let free = after_a_cut_in(None, 100);
+    let by = recovered_by_s(&kept, headway_s);
+    let free_by = recovered_by_s(&free, headway_s);
+    assert_eq!(kept.fallbacks, 0);
+    let by = by.expect("never kept the headway");
+    assert!(by <= 2.0, "kept the headway only from {by} s");
+    let decel = StlDriverConfig::default().limits.max_decel_mps2;
+    let hardest = kept.accels.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(hardest > -decel, "braked at {hardest} m/s²");
+    assert!(
+        free_by.is_none_or(|free_by| free_by > by + 1.0),
+        "free by {free_by:?}"
+    );
+}
