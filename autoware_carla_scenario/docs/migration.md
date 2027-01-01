@@ -7,8 +7,9 @@
 used to be refused, by the validator and when the condition was built. It is
 now measured: how far the target is across the subject's lane, the
 difference of their offsets from its centreline, signed to the lane's left
-with `signed` and between the boxes with `edge_to_edge`
-([trajectory.md](trajectory.md)). An ssv2 lateral `RelativeDistanceCondition`
+with `signed` and between the boxes with `edge_to_edge`, where the lane is
+unambiguous -- not where lanelets overlap and disagree, as in a junction, at
+its exit or at a fork's start ([trajectory.md](trajectory.md)). An ssv2 lateral `RelativeDistanceCondition`
 in the `lane` coordinate system, which the import left out as unsupported,
 now imports as a condition that runs (#4524).
 

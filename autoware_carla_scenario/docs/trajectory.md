@@ -1165,43 +1165,44 @@ subject. It is cut, each way, where it has turned more than 135 degrees,
 either way, from the way the subject faces -- the turning accumulated along
 the lane from the subject, so a subject already on a turn does not see round
 the U-turn it leads into -- or where it comes back within 10 m of itself (a
-U-turn, round a block).
-The target is projected onto that line's centreline, and measured when a
-lanelet holding it, running its way, is on the lane there or in a lane
+U-turn, round a block). The target is projected onto that line's
+centreline, and measured when its lanelet is on the lane there or in a lane
 beside it (the routing graph's neighbours of the lanelet it is abreast of,
 or the one before or after, which lanes side by side cut at different
-places) and does not run the other way. Where lanelets overlap, at a turn,
-a fork's start or a seam, nothing says which of them the subject is on, so
-the lane is built from each holding it and running its way (within 45
-degrees). A target on the subject's own lanelet, or ahead of it or abreast
-of it in any of those lanes or beside them, is read (preferring the one the
-subject is placed on, and the target on the lane rather than beside it).
-Behind the subject, where those lanes come from different roads, they must
-agree: every one reads the target, within 0.3 m, or the one best aligned
-with the subject beats the others by more than 3 degrees and answers.
-Otherwise the target is not measured. The distance is the difference of their offsets from the lane's
-centreline, `signed` to the lane's left positive, the way it runs. It follows
-the lane round a bend, where the entity frame's lateral, across the subject's
-heading, counts how far ahead the target is. With `edge_to_edge` each box's
-reach across the lane (a half width) comes off, zero while the two overlap
-across it. Otherwise the target is not measured, as along the road for two no
-chain of roads joins, and the condition does not hold:
+places) and does not run the other way. The distance is the difference of
+their offsets from the lane's centreline, `signed` to the lane's left
+positive, the way it runs. It follows the lane round a bend, where the
+entity frame's lateral, across the subject's heading, counts how far ahead
+the target is. With `edge_to_edge` each box's reach across the lane (a half
+width) comes off, zero while the two overlap across it.
 
-- the lane the other way;
-- behind the subject, the crossing road and the roads that turn in from it
-  -- and, ahead, a road the lane does not go on along: a car that has turned
-  off ahead of the subject, onto the crossing road or the other branch of a
-  fork;
-- behind a subject at a junction's exit, where a left or right turn overlaps
-  its lanelet, a car on the road the turn comes from -- whichever way the
-  subject came, as nothing tells the two apart -- and, for a subject that did
-  turn in, a car behind it on its own approach;
-- lanes side by side inside a junction, or a lane merging in, where the map
-  gives them no neighbour relation;
-- a pedestrian on a crosswalk, which is a lanelet of its own;
-- a target past either end of the lane, past where it has turned 135
-  degrees from the way the subject faces, or more than 200 m along it from
-  the subject.
+It is measured only where the lane is unambiguous. Where lanelets overlap --
+a junction, where turns merge into its exit, a fork's start, where the
+branches share it, a merge -- nothing says which of them the subject or the
+target is on. Each may be on any lanelet holding it that runs within 20
+degrees of the way it faces with it within 1 m of the centreline (else the
+one it is placed on), and the subject's lane built from each of its
+lanelets, with each of the target's, must read the target, all within
+0.3 m of each other. Otherwise the target is not measured, as along the road
+for two no chain of roads joins, and the condition does not hold. That is,
+it is not measured:
+
+- in the lane the other way;
+- behind the subject, on the crossing road and the roads that turn in from
+  it -- and, ahead, on a road the lane does not go on along: a car that has
+  turned off ahead of the subject, onto the crossing road or the other
+  branch of a fork;
+- where the subject or the target is where lanelets overlap and they do not
+  all agree: inside a junction where its turns overlap; at a junction's exit,
+  where the turns merging into it overlap (a car behind, or at the start of
+  another turn into it, even in the subject's own lane); at a fork's start,
+  where the branches overlap (even a car further along the subject's own
+  branch); at a merge;
+- in lanes side by side inside a junction, or a lane merging in, where the
+  map gives them no neighbour relation;
+- on a crosswalk, which is a lanelet of its own;
+- past either end of the lane, past where it has turned 135 degrees from the
+  way the subject faces, or more than 200 m along it from the subject.
 
 "npc1 beside the ego, within half a lane" is
 

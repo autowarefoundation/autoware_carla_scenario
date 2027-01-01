@@ -234,9 +234,10 @@ Where the frameworks differ, the document does what ssv2 does:
   routes to the target without a length limit; here it is measured only in
   the triggering entity's lane straight on, or a lane beside it, within
   200 m ([trajectory.md](trajectory.md)), so a target in the oncoming lane, in
-  a lane reached only round the block, on a road the lane turns off onto, or
-  behind a triggering entity at a junction's exit on the road a turn
-  overlapping it comes from, is not measured and the condition does not hold. With `freespace` the distance
+  a lane reached only round the block, or on a road the lane turns off onto,
+  is not measured and the condition does not hold; nor is one where lanelets
+  overlap (a junction, where its turns merge into its exit, a fork's start)
+  and which the two are on is not known. With `freespace` the distance
   between the boxes is clamped at 0 where they overlap across the lane.
 * A `RelativeClearanceCondition` is measured along the roads, in every lane of
   them, as ssv2 does without a `RelativeLaneRange`; one with a range is left

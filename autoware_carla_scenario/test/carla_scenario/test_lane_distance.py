@@ -12,6 +12,7 @@ round trip through the same projection the runtime uses.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
@@ -48,6 +49,7 @@ from autoware_carla_scenario.coordinate.transform import (
     project_onto_lanelet,
     roads_holding,
     to_carla_world,
+    to_lanelet2,
     to_opendrive,
 )
 from autoware_carla_scenario.maps.road_network import OpenDriveNetwork
@@ -844,8 +846,9 @@ LANE, LANE_LEFT = 20, 19
 LANE_NEXT, LANE_LEFT_NEXT = 22, 21
 ONCOMING = 28
 
-#: A lanelet that turns about 87 degrees over its 46.5 m: a junction's turn.
-TURN = 318
+#: A lanelet that turns 90 degrees over its 42 m, a junction's right turn no
+#: other lanelet overlaps.
+TURN = 3002083
 
 #: A junction the fixture's lanelet 2 (a crossing road) ends at: it turns
 #: right into 19 (by 394) and into 20 (by 485), and left by 467 and 551.
@@ -864,11 +867,15 @@ def _on_lanelet(
     t: float = 0.0,
     *,
     half_width: "float | None" = None,
+    yaw: float = 0.0,
 ) -> MagicMock:
     """A vehicle *t* m left of *lanelet_id*'s centreline at *s*, facing the
-    way the lanelet runs, with a box 4 m long and *half_width* m either side
-    of its middle (no box without one)."""
+    way the lanelet runs (turned *yaw* degrees from it, CARLA's way), with a
+    box 4 m long and *half_width* m either side of its middle (no box
+    without one)."""
     pose = to_carla_world(Lanelet2Pose(lanelet_id=lanelet_id, s=s, t=t))
+    if yaw:
+        pose = dataclasses.replace(pose, yaw=pose.yaw + yaw)
     actor = _actor(role, pose)
     actor.get_transform.return_value = carla.Transform(
         carla.Location(pose.x, pose.y, pose.z), carla.Rotation(yaw=pose.yaw)
@@ -880,6 +887,28 @@ def _on_lanelet(
             carla.Location(0.0, 0.0, 0.0), carla.Vector3D(2.0, half_width, 0.75)
         )
     return actor
+
+
+def _ambiguous(actor: MagicMock) -> bool:
+    """Whether more than one lanelet may hold *actor* where it is, facing the
+    way it does (:func:`lane_distance._candidates`)."""
+    location = actor.get_location()
+    yaw = actor.get_transform().rotation.yaw
+    placed = to_lanelet2(
+        CarlaWorldPose(x=location.x, y=location.y, z=location.z, yaw=yaw)
+    )
+    xy = lane_distance.carla_xy_to_map(
+        location.x, location.y, MapManager.get_instance().mgrs_offset
+    )
+    found = lane_distance._candidates(*xy, -math.radians(yaw), int(placed.lanelet_id))
+    return len(found) > 1
+
+
+def _facing(lanelet_id: int, s: float, yaw: float = 0.0) -> CarlaWorldPose:
+    """The pose on *lanelet_id*'s centreline at *s*, turned *yaw* degrees
+    from the way it runs."""
+    pose = to_carla_world(Lanelet2Pose(lanelet_id=lanelet_id, s=s))
+    return dataclasses.replace(pose, yaw=pose.yaw + yaw)
 
 
 def _t_on(actor: MagicMock, lanelet_id: int) -> float:
@@ -971,7 +1000,10 @@ class TestAcrossTheLane:
     ) -> None:
         """Two in one lane round a bend are nothing apart across it, and far
         apart across the source's heading."""
-        world = _world(_on_lanelet("Ego", TURN, 5.0), _on_lanelet("npc1", TURN, 35.0))
+        world = _world(
+            _on_lanelet("Ego", TURN, 5.0),
+            _on_lanelet("npc1", TURN, lanelet_length(TURN) - 5.0),
+        )
         entity_frame = EntityDistanceCondition(
             source="Ego",
             target="npc1",
@@ -1037,12 +1069,17 @@ class TestAcrossTheLane:
         """Lanelet 2 has no way straight on: its lane goes on along the turn
         that turns least (551), where a target is in it, and not round the
         right turns into 19 and 20, where a target read -26 m and -28 m
-        against a sibling turn passing nearer."""
+        against a sibling turn passing nearer.  Where 551 overlaps the other
+        left turn, 467, a target may be on either, and is not measured."""
         on_it = _world(
+            _on_lanelet("Ego", CROSSING, 10.0), _on_lanelet("npc1", 551, 20.0)
+        )
+        on_either = _world(
             _on_lanelet("Ego", CROSSING, 10.0), _on_lanelet("npc1", 551, 10.0)
         )
 
         assert self._distance(on_it) == pytest.approx(0.0, abs=1e-3)
+        assert self._distance(on_either) is None
         for lanelet_id in (LANE_LEFT, LANE):
             turned = _world(
                 _on_lanelet("Ego", CROSSING, 10.0),
@@ -1055,14 +1092,20 @@ class TestAcrossTheLane:
     ) -> None:
         """In the junction behind the source, beside the lanelet its lane
         runs back along straight, not beside the right turn that also leads
-        into it (it read 3.71 m)."""
+        into it (it read 3.71 m).  Further on, where that turn overlaps it,
+        the target may be on either, and is not measured."""
         world = _world(
             _on_lanelet("Ego", LANE, 5.0),
-            target := _on_lanelet("npc1", STRAIGHT_INTO_LANE_LEFT, 15.0),
+            target := _on_lanelet("npc1", STRAIGHT_INTO_LANE_LEFT, 10.0),
+        )
+        on_either = _world(
+            _on_lanelet("Ego", LANE, 5.0),
+            _on_lanelet("npc1", STRAIGHT_INTO_LANE_LEFT, 15.0),
         )
 
         assert self._distance(world) == pytest.approx(_t_on(target, 396), abs=1e-3)
         assert self._distance(world) == pytest.approx(3.0, abs=0.1)
+        assert self._distance(on_either) is None
 
     @pytest.mark.parametrize(
         ("lanelet_id", "s"),
@@ -1090,7 +1133,8 @@ class TestAcrossTheLane:
     ) -> None:
         """On a left turn off the crossing road, a right turn off it is
         neither ahead, behind nor beside.  (The two right turns, 394 and 485,
-        run side by side and overlap: one reads across the other.)"""
+        run side by side and overlap: which either is on is not known, so
+        neither is measured from the other.)"""
         world = _world(
             _on_lanelet("Ego", 467, 15.0),
             _on_lanelet("npc1", RIGHT_INTO_LANE, 15.0),
@@ -1101,8 +1145,7 @@ class TestAcrossTheLane:
         )
 
         assert self._distance(world) is None
-        across = self._distance(side_by_side, signed=True)
-        assert across is not None and -2.5 < across < -1.0
+        assert self._distance(side_by_side) is None
 
     def test_a_pedestrian_on_a_crosswalk_is_not_in_the_lane(
         self, loaded_map: MapManager
@@ -1219,6 +1262,23 @@ class TestAcrossTheLane:
         [
             # 485 turns right off 2: 2 is its lane behind it.
             pytest.param((RIGHT_INTO_LANE, 15.0), (CROSSING, 10.0), id="behind"),
+        ],
+    )
+    def test_a_vehicle_behind_on_a_turn_is_in_the_lane(
+        self,
+        loaded_map: MapManager,
+        source: "tuple[int, float]",
+        target: "tuple[int, float]",
+    ) -> None:
+        """Where no other lanelet could hold either, the lane behind a turn
+        is the road it turns off."""
+        world = _world(_on_lanelet("Ego", *source), _on_lanelet("npc1", *target))
+
+        assert self._distance(world) == pytest.approx(0.0, abs=0.05)
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
             # The source placed on 396, which 485 overlaps as it ends.
             pytest.param(
                 (RIGHT_INTO_LANE, 23.8), (RIGHT_INTO_LANE, 15.0), id="overlap"
@@ -1227,18 +1287,18 @@ class TestAcrossTheLane:
             pytest.param((RIGHT_INTO_LANE, 13.4), (RIGHT_INTO_LANE, 3.0), id="same"),
         ],
     )
-    def test_a_vehicle_behind_on_overlapping_lanelets_is_in_the_lane(
+    def test_on_overlapping_lanelets_of_a_turn_nothing_is_measured(
         self,
         loaded_map: MapManager,
         source: "tuple[int, float]",
         target: "tuple[int, float]",
     ) -> None:
-        """Where the lanelets of a turn overlap, each is placed on the one
-        :func:`to_lanelet2` chooses, which need not be its own: they read no
-        measurement for a vehicle right behind in the same lane."""
+        """Where the lanelets of a turn overlap, either may be on either: the
+        lanes built from them do not all read the target, and it is not
+        measured (they read 0 m, chosen between)."""
         world = _world(_on_lanelet("Ego", *source), _on_lanelet("npc1", *target))
 
-        assert self._distance(world) == pytest.approx(0.0, abs=0.05)
+        assert self._distance(world) is None
 
     @pytest.mark.parametrize(
         ("source", "target"),
@@ -1252,6 +1312,19 @@ class TestAcrossTheLane:
             # Here the source is on the turn, 485, but where it overlaps 396
             # nothing says so: behind it is as ambiguous, and not measured.
             pytest.param((RIGHT_INTO_LANE, 23.8), (CROSSING, 10.0), id="485-overlap-2"),
+            # The source near a junction's exit; the target at the start of
+            # a turn that merges into the same exit (they read about 0 m).
+            pytest.param((343, 29.6), (483, 2.0), id="343-483"),
+            pytest.param((483, 34.4), (343, 2.0), id="483-343"),
+            pytest.param((344, 30.2), (484, 2.0), id="344-484"),
+            pytest.param((439, 36.8), (430, 2.0), id="439-430"),
+            pytest.param((430, 29.0), (439, 2.0), id="430-439"),
+            pytest.param((124424, 10.8), (568, 2.0), id="124424-568"),
+            pytest.param((441, 17.67), (377, 2.11), id="441-377"),
+            pytest.param((457, 20.8), (461, 2.05), id="457-461"),
+            pytest.param((574, 25.32), (363, 2.1), id="574-363"),
+            pytest.param((426, 27.79), (424, 2.09), id="426-424"),
+            pytest.param((462, 36.54), (455, 2.18), id="462-455"),
         ],
     )
     def test_at_a_junction_exit_the_road_a_turn_comes_from_is_not_in_the_lane(
@@ -1261,8 +1334,8 @@ class TestAcrossTheLane:
         target: "tuple[int, float]",
     ) -> None:
         """Through the turn overlapping the source, a car on the crossing
-        approach read 0 m: the first lanelet holding the source that read
-        anything answered."""
+        approach, or at the start of a turn merging into the same exit, read
+        0 m: one of the lanelets holding the source was chosen."""
         world = _world(_on_lanelet("Ego", *source), _on_lanelet("npc1", *target))
 
         across = self._distance(world)
@@ -1284,14 +1357,15 @@ class TestAcrossTheLane:
             pytest.param((3012728, 0.0), (3012728, None), id="3012728"),
         ],
     )
-    def test_at_a_fork_s_start_a_target_on_the_source_s_lanelet_is_in_its_lane(
+    def test_at_a_fork_s_start_where_the_branches_overlap_nothing_is_measured(
         self,
         loaded_map: MapManager,
         source: "tuple[int, float]",
         target: "tuple[int, float | None]",
     ) -> None:
         """Where a fork's branches overlap, the source was read against the
-        branch it is placed on, and a target on its own lanelet a lane over."""
+        branch it is placed on, and a target on its own lanelet a lane over
+        (2.3 m, 0.7 m, -2.9 m).  Which branch it is on is not known there."""
         target_id, target_s = target
         world = _world(
             _on_lanelet("Ego", *source),
@@ -1302,7 +1376,57 @@ class TestAcrossTheLane:
             ),
         )
 
-        assert self._distance(world) == pytest.approx(0.0, abs=0.05)
+        assert self._distance(world) is None
+
+    @pytest.mark.parametrize(
+        ("source", "target", "yaw"),
+        [
+            pytest.param((172, 10.0), (178, 7.8), 4.0, id="172-178"),
+            pytest.param((172, 10.0), (177, 7.8), 4.0, id="172-177"),
+            pytest.param((240, 6.8), (244, 12.0), 2.0, id="240-244"),
+            pytest.param((116, 5.8), (118, 20.0), -4.0, id="116-118"),
+        ],
+    )
+    def test_at_a_fork_a_few_degrees_of_yaw_do_not_choose_the_branch(
+        self,
+        loaded_map: MapManager,
+        source: "tuple[int, float]",
+        target: "tuple[int, float]",
+        yaw: float,
+    ) -> None:
+        """The branch the source faces most nearly was its lane: 2 to 4
+        degrees of yaw read a car on the other branch's way on as in it."""
+        world = _world(
+            _on_lanelet("Ego", *source, yaw=yaw), _on_lanelet("npc1", *target)
+        )
+
+        across = self._distance(world)
+
+        assert across is None or across > 1.75
+
+    @pytest.mark.parametrize("source_s", [2.7, 4.0, 5.5, 6.8, 8.1])
+    def test_at_a_fork_s_start_the_lane_beside_a_sibling_branch_is_not_read(
+        self, loaded_map: MapManager, source_s: float
+    ) -> None:
+        """On 485 where it leaves the crossing road with its siblings, a car
+        in 19 read 0 m; and on 299, a car on 125 or 124, up to 150 m on."""
+        for target in ((LANE_LEFT, 2.0), (LANE_LEFT, 10.0)):
+            world = _world(
+                _on_lanelet("Ego", RIGHT_INTO_LANE, source_s),
+                _on_lanelet("npc1", *target),
+            )
+            across = self._distance(world)
+            assert across is None or across > 1.75
+        for target_id in (125, 124):
+            for fraction in (0.05, 0.25, 0.5):
+                world = _world(
+                    _on_lanelet("Ego", 299, source_s - 2.0),
+                    _on_lanelet(
+                        "npc1", target_id, lanelet_length(target_id) * fraction
+                    ),
+                )
+                across = self._distance(world)
+                assert across is None or across > 1.75
 
     @pytest.mark.parametrize("target", [276, 277])
     def test_the_lane_is_cut_where_it_has_turned_back_from_the_source(
@@ -1369,12 +1493,12 @@ class TestAcrossTheLane:
         assert pairs > 100
         assert wrong == []
 
-    def test_a_target_on_a_lanelet_after_a_fork_reads_it_in_the_lane(
+    def test_a_target_on_a_lanelet_after_a_fork_is_never_a_lane_over(
         self, loaded_map: MapManager
     ) -> None:
         """On every lanelet that starts a branch of a fork, where the
         branches overlap: a target further along the same lanelet is in the
-        source's lane."""
+        source's lane, or not measured -- never a lane over."""
         graph = loaded_map.routing_graph
         wrong = []
         pairs = 0
@@ -1397,10 +1521,121 @@ class TestAcrossTheLane:
                 )
                 pairs += 1
                 across = lane_distance.lane_lateral(source, target)
-                if across is None or abs(across.offset) > 0.05:
-                    wrong.append((lanelet_id, fraction, across and across.offset))
+                if across is not None and abs(across.offset) > 0.05:
+                    wrong.append((lanelet_id, fraction, across.offset))
 
         assert pairs > 500
+        assert wrong == []
+
+    def test_no_turn_merging_into_a_junction_s_exit_is_in_the_lane(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Near the end of each lanelet that merges with another into a
+        junction's exit, a target at the start of the other -- not a lane
+        beside -- is not in the source's lane."""
+        graph = loaded_map.routing_graph
+        wrong = []
+        pairs = 0
+        for lanelet in loaded_map.lanelet_map.laneletLayer:
+            merging = [int(previous.id) for previous in graph.previous(lanelet, False)]
+            for source_id in merging:
+                source = to_carla_world(
+                    Lanelet2Pose(
+                        lanelet_id=source_id, s=lanelet_length(source_id) * 0.9
+                    )
+                )
+                for target_id in merging:
+                    if target_id == source_id or target_id in lane_distance._beside(
+                        source_id
+                    ):
+                        continue
+                    for start in (1.0, 2.0):
+                        pairs += 1
+                        target = to_carla_world(
+                            Lanelet2Pose(
+                                lanelet_id=target_id,
+                                s=min(start, lanelet_length(target_id) / 2.0),
+                            )
+                        )
+                        across = lane_distance.lane_lateral(source, target)
+                        if across is not None and abs(across.offset) <= 1.75:
+                            wrong.append((source_id, target_id, start, across.offset))
+
+        assert pairs > 500
+        assert wrong == []
+
+    def test_no_few_degrees_of_yaw_put_a_fork_s_other_way_on_in_the_lane(
+        self, loaded_map: MapManager
+    ) -> None:
+        """On each branch of a fork, facing 2 or 4 degrees either way of it:
+        a target on the way on from another branch, not the source's lane or
+        a lane beside it, is not in the lane."""
+        graph = loaded_map.routing_graph
+        layer = loaded_map.lanelet_map.laneletLayer
+        wrong = []
+        pairs = 0
+        for fork in layer:
+            branches = [int(branch.id) for branch in graph.following(fork, False)]
+            if len(branches) < 2:
+                continue
+            for source_id in branches:
+                lane: "set[int]" = set()
+                for lanelet_id in lane_distance._chain(source_id).ids:
+                    lane |= lane_distance._beside(lanelet_id)
+                for other in branches:
+                    if other == source_id:
+                        continue
+                    for way_on in graph.following(layer[other], False):
+                        target_id = int(way_on.id)
+                        if target_id in lane:
+                            continue
+                        target = _facing(
+                            target_id, min(7.8, lanelet_length(target_id) / 2.0)
+                        )
+                        for s in (2.0, 8.0):
+                            if s > lanelet_length(source_id):
+                                continue
+                            for yaw in (-4.0, -2.0, 2.0, 4.0):
+                                pairs += 1
+                                across = lane_distance.lane_lateral(
+                                    _facing(source_id, s, yaw), target
+                                )
+                                if across is not None and abs(across.offset) <= 1.75:
+                                    wrong.append(
+                                        (source_id, target_id, s, yaw, across.offset)
+                                    )
+
+        assert pairs > 1000
+        assert wrong == []
+
+    def test_a_few_degrees_of_yaw_do_not_move_a_target_in_the_lane(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Facing 4 degrees either way of its lanelet, a target on the same
+        lanelet, or on its only way on, is in the lane or not measured --
+        never read off it."""
+        graph = loaded_map.routing_graph
+        wrong = []
+        pairs = 0
+        for lanelet in loaded_map.lanelet_map.laneletLayer:
+            lanelet_id = int(lanelet.id)
+            length = lanelet_length(lanelet_id)
+            if length < 4.0:
+                continue
+            ways_on = list(graph.following(lanelet, False))
+            targets = [(lanelet_id, length * 0.9)]
+            if len(ways_on) == 1:
+                way_on = int(ways_on[0].id)
+                targets.append((way_on, min(3.0, lanelet_length(way_on) / 2.0)))
+            for yaw in (-4.0, 4.0):
+                source = _facing(lanelet_id, length * 0.1, yaw)
+                for target_id, s in targets:
+                    pairs += 1
+                    across = lane_distance.lane_lateral(source, _facing(target_id, s))
+                    if across is not None and abs(across.offset) > 0.3:
+                        wrong.append((lanelet_id, target_id, yaw, across.offset))
+
+        assert pairs > 2000
         assert wrong == []
 
     @pytest.mark.parametrize("fraction", [0.25, 0.5])
@@ -1409,10 +1644,12 @@ class TestAcrossTheLane:
     ) -> None:
         """Over every pair of lanelets the routing graph puts side by side: a
         target abreast of the source reads its offset from the source's
-        lanelet, about a lane's width."""
+        lanelet, about a lane's width -- or, where another lanelet overlaps
+        either there (a fork's start, a merge), nothing."""
         graph = loaded_map.routing_graph
         wrong = []
         pairs = 0
+        unknown = 0
         for lanelet in loaded_map.lanelet_map.laneletLayer:
             for beside in (
                 graph.left(lanelet),
@@ -1435,11 +1672,14 @@ class TestAcrossTheLane:
                 pairs += 1
                 across = self._distance(_world(source, target), signed=True)
                 expected = _t_on(target, source_id)
-                if across is None or abs(across - expected) > 0.05:
+                if across is None and (_ambiguous(source) or _ambiguous(target)):
+                    unknown += 1
+                elif across is None or abs(across - expected) > 0.05:
                     wrong.append((source_id, target_id, across, expected))
 
         assert pairs > 500
         assert wrong == []
+        assert unknown < pairs // 10
 
     @pytest.mark.parametrize(
         "where",
