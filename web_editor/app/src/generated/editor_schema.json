@@ -12955,7 +12955,7 @@
           "default": false,
           "options": [],
           "unit": "",
-          "help": "Measure between the vehicles' bounding boxes rather than between their centres.  The difference is about a vehicle length, which matters most where the answer is a handful of seconds.  This is OpenSCENARIO's freespace.  Along the road, each box's reach along the way the subject faces comes off.",
+          "help": "Measure between the vehicles' bounding boxes rather than between their centres.  The difference is about a vehicle length, which matters most where the answer is a handful of seconds.  This is OpenSCENARIO's freespace.  Along the road, each box's reach along the way the subject faces comes off (across the subject's lane, its reach across it).",
           "required": false,
           "place": "watched",
           "item_fields": [],
