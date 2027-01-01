@@ -14856,8 +14856,7 @@
             "binding": null,
             "lanelet_id": 141,
             "s": 0.0
-          },
-          "posture": "standing"
+          }
         },
         {
           "id": "npc1",
@@ -14881,8 +14880,7 @@
             "hidden": false
           },
           "driven_by": "autopilot",
-          "goal": null,
-          "posture": "standing"
+          "goal": null
         }
       ],
       "actions": [
@@ -15092,8 +15090,7 @@
             "binding": null,
             "lanelet_id": 141,
             "s": 0.0
-          },
-          "posture": "standing"
+          }
         }
       ],
       "actions": [],

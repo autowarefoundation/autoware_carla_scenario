@@ -24,6 +24,7 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Mapping, Union
 
 import yaml
@@ -195,8 +196,9 @@ def _posture(where: str, name: Any, entry: Any) -> Posture:
 
 @functools.cache
 def postures() -> Mapping[str, Posture]:
-    """The bundled table's postures (:data:`POSTURE_TABLE`), read once."""
-    return read_postures(POSTURE_TABLE)
+    """The bundled table's postures (:data:`POSTURE_TABLE`), read once; a
+    read-only view, so no caller changes what the others read."""
+    return MappingProxyType(read_postures(POSTURE_TABLE))
 
 
 def posture_names() -> tuple[str, ...]:

@@ -6,6 +6,7 @@ its ``set_bones`` keeping what it was given.
 
 from __future__ import annotations
 
+import itertools
 import math
 from pathlib import Path
 from typing import Any
@@ -30,9 +31,11 @@ from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.control_domain import ControlConflictError, ControlDomain
 from autoware_carla_scenario.entity.registry import clear_entities
 from autoware_carla_scenario.pedestrian.bones import CARLA_BONES
+from autoware_carla_scenario.declarative import document_digest
 from autoware_carla_scenario.pedestrian.posture import (
     POSTURE_TABLE,
     STANDING,
+    Posture,
     bone_direction,
     get_posture,
     posture_names,
@@ -237,7 +240,14 @@ def test_lying_on_its_side_lies_across_the_way_it_faced() -> None:
     # Facing +y, its right is -x.
     retarget, at = _posed("lying_side", yaw=90.0)
     assert _close(_direction(at, "crl_spine__C", "crl_spine01__C"), (-1, 0, 0))
-    assert _close(_direction(at, "crl_thigh__L", "crl_leg__L"), (1, 0, 0))
+    # A recovery position: the left leg bent forward (+y) at the hip and the
+    # knee, the right straight behind, the arms reaching ahead.
+    half = math.sqrt(0.75)
+    assert _close(_direction(at, "crl_thigh__L", "crl_leg__L"), (0.5, half, 0))
+    assert _close(_direction(at, "crl_leg__L", "crl_foot__L"), (half, -0.5, 0))
+    assert _close(_direction(at, "crl_thigh__R", "crl_leg__R"), (0.5, -half, 0))
+    assert _close(_direction(at, "crl_leg__R", "crl_foot__R"), (0.5, -half, 0))
+    assert _close(_direction(at, "crl_arm__L", "crl_foreArm__L"), (0, 1, 0))
     # On its right side: its right shoulder below its left.
     assert at["crl_arm__R"][2] < at["crl_arm__L"][2]
     assert -1.0 < retarget.lift < -0.8
@@ -253,15 +263,85 @@ def test_sitting_sits_on_the_ground_its_hands_above_it() -> None:
     assert at["crl_hand__L"][2] > hips - 0.05
 
 
-def test_crouching_squats_on_its_feet() -> None:
+def test_crouching_squats_deep_its_hips_over_its_heels() -> None:
     retarget, at = _posed("crouching")
-    assert _direction(at, "crl_leg__L", "crl_foot__L")[2] < -0.9
     assert _close(_direction(at, "crl_foot__L", "crl_toe__L"), (1, 0, 0))
-    # Its hips half as high as they stood, its ankles just off the ground
-    # where the soles stood (3 cm below the toes' bone): the flesh of the
-    # shins (5 cm) rests on it.
-    assert -0.6 < retarget.lift < -0.4
-    assert at["crl_foot__L"][2] == pytest.approx(0.02, abs=1e-6)
+    # The knees folded up: the thigh and the shin under 45 degrees apart.
+    thigh = _direction(at, "crl_thigh__L", "crl_leg__L")
+    shin = _direction(at, "crl_leg__L", "crl_foot__L")
+    folded = math.degrees(math.acos(-sum(a * b for a, b in zip(thigh, shin))))
+    assert folded < 45.0
+    # Its hips under a third of their standing height (1.03 m over the soles)
+    # above the ground, and within 20 cm of its ankles along the way it faces.
+    hips, ankle = at["crl_hips__C"], at["crl_foot__L"]
+    assert hips[2] - (-0.03) < 0.33
+    assert abs(ankle[0] - hips[0]) < 0.2
+    # Its ankles just off the ground where the soles stood (3 cm below the
+    # toes' bone): the flesh of the shins (5 cm) rests on it.
+    assert ankle[2] == pytest.approx(0.02, abs=1e-6)
+    assert -0.85 < retarget.lift < -0.7
+
+
+def _segments(at: dict[str, Any]) -> dict[str, tuple[str, Any, Any]]:
+    """Each posed bone's segment, from its head to the child it points at:
+    ``(parent, head, tip)`` by bone."""
+    segments = {}
+    for bone in CARLA_BONES:
+        child = next((c for c in bone.children if c in at), None)
+        if bone.name in at and child is not None:
+            segments[bone.name] = (bone.parent, at[bone.name], at[child])
+    return segments
+
+
+def _segment_gap(p1: Any, q1: Any, p2: Any, q2: Any) -> float:
+    """The closest two segments come (sampled finely enough for a test)."""
+    steps = 40
+    best = math.inf
+    for i in range(steps + 1):
+        a = [p + (q - p) * i / steps for p, q in zip(p1, q1)]
+        for j in range(steps + 1):
+            b = [p + (q - p) * j / steps for p, q in zip(p2, q2)]
+            best = min(best, math.dist(a, b))
+    return best
+
+
+#: How close two bones that share no joint may come: their bones, not their
+#: flesh, so a limb laid over another is caught, not one resting against it.
+_MIN_GAP_M = 0.05
+
+
+@pytest.mark.parametrize("name", list(postures()))
+def test_no_two_limbs_of_a_posture_overlap(name: str) -> None:
+    # #3577's review: lying_side once put both legs on one line through the
+    # pelvis.  Bones that meet at a joint -- a parent and its child, two
+    # children of one bone -- are not compared.
+    _, at = _posed(name)
+    segments = _segments(at)
+    close = []
+    for (a, (pa, ha, ta)), (b, (pb, hb, tb)) in itertools.combinations(
+        segments.items(), 2
+    ):
+        if pa == b or pb == a or pa == pb:
+            continue
+        gap = _segment_gap(ha, ta, hb, tb)
+        if gap < _MIN_GAP_M:
+            close.append((a, b, round(gap, 3)))
+    assert not close, close
+
+
+def test_the_overlap_check_sees_legs_laid_on_one_line() -> None:
+    table = {
+        "legs_in_line": Posture(
+            name="legs_in_line",
+            description="",
+            bones=(("crl_thigh__L", 0.0, -90.0), ("crl_thigh__R", 0.0, -90.0)),
+        )
+    }
+    retarget = WalkerRetarget(_bones(), carla.Rotation(), upper_body_only=False)
+    at = _posed_positions(dict(retarget.pose(table["legs_in_line"].frame(0))))
+    _, head, tip = _segments(at)["crl_thigh__R"]
+    _, other, other_tip = _segments(at)["crl_thigh__L"]
+    assert _segment_gap(head, tip, other, other_tip) < _MIN_GAP_M
 
 
 # ----------------------------------------------------------------------
@@ -470,7 +550,57 @@ class TestDocument:
             for e in validate_document(document).errors
         )
 
+    def test_the_ego_s_posture_is_not_chosen(self) -> None:
+        document = _document()
+        document.entities[0].posture = PostureChoice(
+            by="${walker_posture}", choices=[STANDING, STANDING]
+        )
+        assert any(
+            e.path == "entities[0].posture" and "The ego holds no posture" in e.message
+            for e in validate_document(document).errors
+        )
+
     def test_standing_is_any_kind_s(self) -> None:
         document = _document()
         document.entities[2].posture = STANDING
         assert not validate_document(document).errors
+
+
+#: A document from before postures: ``document_digest`` gave it
+#: :data:`PRE_POSTURE_DIGEST` on e101df7d59 (origin/master before #3577), so
+#: a gate baseline recorded then still names the same document.
+PRE_POSTURE: dict[str, Any] = {
+    "id": "pinned",
+    "entities": [
+        {"id": "ego", "kind": "ego"},
+        {"id": "walker", "kind": "pedestrian", "vehicle_type": "auto:child"},
+        {"id": "car", "kind": "vehicle"},
+    ],
+}
+PRE_POSTURE_DIGEST = "68e132c1244bddc3d7383af9341304febe1d90fa655f1ee9b599d32506f8febc"
+
+
+class TestSavedDocument:
+    def test_a_standing_posture_is_not_written(self) -> None:
+        dumped = ScenarioDocument.model_validate(PRE_POSTURE).to_yaml_dict()
+        assert all("posture" not in entity for entity in dumped["entities"])
+
+    def test_a_document_from_before_postures_digests_as_it_did(self) -> None:
+        document = ScenarioDocument.model_validate(PRE_POSTURE)
+        assert document_digest(document) == PRE_POSTURE_DIGEST
+
+    def test_a_posture_is_written_and_read_back(self) -> None:
+        document = ScenarioDocument.model_validate(PRE_POSTURE)
+        document.entities[1].posture = "lying_prone"
+        dumped = document.to_yaml_dict()
+        assert dumped["entities"][1]["posture"] == "lying_prone"
+        assert document_digest(document) != PRE_POSTURE_DIGEST
+        again = ScenarioDocument.model_validate(dumped)
+        assert again.entities[1].posture == "lying_prone"
+
+    def test_a_chosen_posture_is_written(self) -> None:
+        dumped = _document().to_yaml_dict()
+        assert dumped["entities"][1]["posture"] == {
+            "by": "${walker_posture}",
+            "choices": ["standing", "lying_supine"],
+        }

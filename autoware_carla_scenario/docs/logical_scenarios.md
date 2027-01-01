@@ -2180,6 +2180,11 @@ entities:
   does not have, or one other than `standing` on any kind but a pedestrian,
   is an error at `posture`, and a `by` that is no index of the choices an
   error at `posture.by`.
+* The ego's posture is never chosen (an error at `posture`): only a
+  pedestrian holds one.
+* A pedestrian holding a posture takes its movement and animation: a walk or
+  motion card on it that does not override ends the run in error, which the
+  validator cannot tell ([Postures](pedestrian_motion.md#postures)).
 * The editor shows no posture on the entity's card, and leaves it as it is;
   it is edited in the document's YAML.
 

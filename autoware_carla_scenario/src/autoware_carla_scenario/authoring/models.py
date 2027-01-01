@@ -3435,7 +3435,8 @@ class ScenarioDocument(_Node):
         before routes existed; a route search leaves its unset bounds out.
         Likewise a document with no gate, and a gate its unset thresholds,
         and a document with no parameters or no sweep or no invalid
-        conditions, an entity with no colour or no specified vehicle, a
+        conditions, an entity with no colour, no specified vehicle or a
+        ``standing`` posture, a
         map whose OpenDRIVE is not generated, and an
         entity or an action that is ``enabled`` (the default):
         a document written before
@@ -3451,6 +3452,8 @@ class ScenarioDocument(_Node):
                 entity.pop("color", None)
             if entity.get("specified_vehicle") is None:
                 entity.pop("specified_vehicle", None)
+            if entity.get("posture") == "standing":
+                entity.pop("posture", None)
             if isinstance(model.kind, KindChoice):
                 # The model is each choice's: what the entity holds is no
                 # one's, and a choice says only what it sets.

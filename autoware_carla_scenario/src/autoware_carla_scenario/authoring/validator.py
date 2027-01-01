@@ -4363,13 +4363,21 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
     on the ego: its model is the run's ``ego.vehicle_type``, which the export
     reads off the document as written, and which a sweep sets as any config
     key.  The choices themselves are checked in each case, as the
-    ``vehicle_type`` the case resolves to."""
+    ``vehicle_type`` the case resolves to.  Nor is the ego's ``posture``
+    (:class:`~.models.PostureChoice`): only a pedestrian holds one."""
     for index, entity in enumerate(document.entities):
         if entity.kind == "ego" and not isinstance(entity.vehicle_type, str):
             out.error(
                 f"entities[{index}].vehicle_type",
                 "The ego's model is not chosen by a parameter: name its "
                 "blueprint, and set ego.vehicle_type to vary it.",
+                entity.id,
+            )
+        if entity.kind == "ego" and not isinstance(entity.posture, str):
+            out.error(
+                f"entities[{index}].posture",
+                "The ego holds no posture, in any case: only a pedestrian "
+                "does. Remove the choice.",
                 entity.id,
             )
 

@@ -14,8 +14,11 @@
 # knee).  It is swung there from where the walker's animation holds it, so its
 # twist about its own length stays the animation's.  A bone a posture leaves
 # out keeps its place relative to its parent, which carries it: the arms of a
-# body laid on its back lie along it.  The hips are never turned; the whole
-# body is lowered so its lowest point rests on the ground.
+# body laid on its back lie along it.  The hips are never turned: the pelvis
+# stays upright, as the walker stands, even lying down, so the two legs leave
+# it side by side from where the walker's hips hold them -- give them
+# directions that keep them apart.  The whole body is lowered so its lowest
+# point rests on the ground.
 version: 1
 postures:
   lying_supine:
@@ -38,12 +41,17 @@ postures:
       crl_foot__R: [0, 180]
   lying_side:
     description: >-
-      Lying on its right side, across the way it faced: its head to its
-      right, its feet to its left, facing the way it faced.
+      Lying on its right side across the way it faced, in a recovery
+      position: its head to its right, its arms reaching ahead, its right leg
+      straight behind it and its left leg bent forward at the hip and the
+      knee.
     bones:
       crl_spine__C: [0, 90]
-      crl_thigh__L: [0, -90]
-      crl_thigh__R: [0, -90]
+      crl_arm__L: [0, 0]
+      crl_arm__R: [0, 0]
+      crl_thigh__L: [0, -30]
+      crl_leg__L: [0, -120]
+      crl_thigh__R: [0, -150]
   sitting:
     description: >-
       Sitting on the ground, upright, its legs stretched out ahead and its
@@ -57,14 +65,15 @@ postures:
       crl_foreArm__R: [-10, 0]
   crouching:
     description: >-
-      Squatting on its heels, its back leaning forward and its arms reaching
-      over its knees.
+      Squatting deep, its hips low over its heels, its knees folded up to
+      its chest, its back leaning forward and its arms reaching over its
+      knees.
     bones:
       crl_spine__C: [60, 0]
-      crl_thigh__L: [-10, 0]
-      crl_thigh__R: [-10, 0]
-      crl_leg__L: [-75, 180]
-      crl_leg__R: [-75, 180]
+      crl_thigh__L: [10, 0]
+      crl_thigh__R: [10, 0]
+      crl_leg__L: [-45, 180]
+      crl_leg__R: [-45, 180]
       crl_foot__L: [0, 0]
       crl_foot__R: [0, 0]
       crl_arm__L: [-60, 0]
