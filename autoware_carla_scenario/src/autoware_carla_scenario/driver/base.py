@@ -561,10 +561,13 @@ class DriverClientConfig:
 
     route_horizon_m: float = 80.0
     """How far ahead the route sent to the policy extends, from its first
-    waypoint, which is level with the rig (the rear axle); positive."""
+    waypoint, which is level with the rig (the rear axle), out to and
+    including this: 80 m at 2 m is 41 points, the last at 80 m, with or
+    without a route line; positive."""
 
     route_resolution_m: float = 2.0
-    """Spacing between route waypoints; positive."""
+    """Spacing between route waypoints, from the first, level with the rig,
+    out to and including ``route_horizon_m``; positive."""
 
     rear_axle_offset_m: Optional[float] = None
     """Distance from the CARLA actor origin back to the rig origin.
