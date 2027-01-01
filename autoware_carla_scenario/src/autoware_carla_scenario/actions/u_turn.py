@@ -57,10 +57,12 @@ __all__ = [
     "MAX_LANE_HEADING_DEG",
     "MAX_OPPOSITE_GAP_M",
     "MIN_RADIUS_M",
+    "OFF_ROAD_STEP_M",
     "OFF_ROAD_TOLERANCE_M",
     "OppositeLane",
     "UTurnAction",
     "UTurnPath",
+    "barrier_on",
     "drivable_lanelets",
     "no_room",
     "off_road",
@@ -99,7 +101,11 @@ MAX_LANE_HEADING_DEG = 45.0
 #: (:func:`drivable_lanelets`) before the turn is taken to leave it.
 OFF_ROAD_TOLERANCE_M = 0.3
 
-#: How far apart (m), at most, the vertices along the turn's arcs are.
+#: How far apart (m), at most, :func:`off_road` looks along the path.
+OFF_ROAD_STEP_M = 0.1
+
+#: How far apart (m), at most, the vertices along the turn's arcs and its
+#: straight leg are.
 ARC_STEP_M = 0.25
 
 #: How far apart (m) the vertices along the opposite lane are after the turn.
@@ -119,7 +125,8 @@ class UTurnPath:
     Attributes:
         points: ``(x, y, yaw)`` along it (m, m, rad counter-clockwise from
             East), from the start pose to the end pose, no two more than
-            :data:`ARC_STEP_M` apart along an arc.
+            :data:`ARC_STEP_M` apart, along the arcs and the straight leg
+            alike (the last, snapped onto the end, a hair more or less).
         radius: The radius (m) of its arcs: its curvature is at most
             ``1 / radius`` everywhere.
         lateral: How far (m) the end lies across from the start, towards
@@ -313,13 +320,17 @@ def u_turn_path(
     points += _arc_points(x0, y0, h0, sign, used, first)
     ax, ay, _yaw = points[-1]
     if straight > 1e-9:
-        points.append(
+        # A vertex every ARC_STEP_M along the leg too, so what the road is
+        # checked against is the whole path, not the leg's ends.
+        steps = max(1, math.ceil(straight / ARC_STEP_M - 1e-9))
+        points += [
             (
-                ax + straight * math.cos(heading),
-                ay + straight * math.sin(heading),
+                ax + straight * k / steps * math.cos(heading),
+                ay + straight * k / steps * math.sin(heading),
                 h0 + sign * first,
             )
-        )
+            for k in range(1, steps + 1)
+        ]
     bx, by, byaw = points[-1]
     points += _arc_points(bx, by, byaw, sign, used, second)
     # The last point is the end itself, not the sum of the legs' rounding.
@@ -365,6 +376,19 @@ class OppositeLane:
     lateral: float
 
 
+def _ground_at(lanelet: "ConstLanelet", x: float, y: float) -> Optional[float]:
+    """The height (m, the map frame) of *lanelet*'s centreline abreast of
+    ``(x, y)``, or ``None`` for a centreline without one."""
+    from ..coordinate.stacked import height_at  # noqa: PLC0415
+    from ..trajectory.relative_lane import _arc  # noqa: PLC0415
+
+    points = [(float(p.x), float(p.y), float(p.z)) for p in lanelet.centerline]
+    if len(points) < 2:
+        return None
+    s, _t = _arc(lanelet, x, y)
+    return height_at(points, s)
+
+
 def require_road(features: "MapFeatures", lanelet: "ConstLanelet", where: str) -> None:
     """Refuse *lanelet* (named *where*) unless it is a road lane: not a
     crosswalk, a walkway, a bicycle lane, a shoulder or a parking space
@@ -395,46 +419,108 @@ def drivable_lanelets(
     Every lane of the road abreast of the point, both ways
     (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.lanes_across`:
     the vehicle's own, the same-direction lanes, the opposite lane and the
-    lanes beyond it), and the lanelets before and after them through the
-    routing graph to *reach* metres beyond the ones abreast.
+    lanes beyond it, however long), and every lanelet the routing graph joins to them,
+    either way, that starts or ends within *reach* metres of the point along
+    it: the lanes before and after, and the ones forking from or merging
+    into those (the ends of lanelets that join are one place, so each costs
+    nothing to pass).  Searched nearest first, so a long way round never
+    hides a short one.
     """
-    seeds: list["ConstLanelet"] = [lanelet]
-    seeds += [each for each, _same in features.lanes_across(lanelet, x, y)]
-    seed_ids = {int(each.id) for each in seeds}
-    found: dict[int, "ConstLanelet"] = {}
-    frontier: list[tuple["ConstLanelet", float]] = [(each, 0.0) for each in seeds]
-    while frontier:
-        current, travelled = frontier.pop()
-        if int(current.id) in found:
+    import heapq  # noqa: PLC0415
+
+    from ..trajectory.relative_lane import _arc  # noqa: PLC0415
+
+    seeds: dict[int, "ConstLanelet"] = {int(lanelet.id): lanelet}
+    for each, _same in features.lanes_across(lanelet, x, y):
+        seeds.setdefault(int(each.id), each)
+    by_id = dict(seeds)
+    # A node is one end of a lanelet: (cost, lanelet id, end) -- end 0 is
+    # where it starts, 1 where it ends.
+    best: dict[tuple[int, int], float] = {}
+    heap: list[tuple[float, int, int]] = []
+    for lanelet_id, each in seeds.items():
+        s, _t = _arc(each, x, y)
+        heap.append((s, lanelet_id, 0))
+        heap.append((max(0.0, features.length(each) - s), lanelet_id, 1))
+    heapq.heapify(heap)
+    while heap:
+        cost, lanelet_id, end = heapq.heappop(heap)
+        if cost > reach or (lanelet_id, end) in best:
             continue
-        found[int(current.id)] = current
-        if int(current.id) not in seed_ids:
-            travelled += features.length(current)
-        if travelled > reach:
-            continue
-        for beside in features.previous(current) + features.following(current):
-            if int(beside.id) not in found:
-                frontier.append((beside, travelled))
-    return list(found.values())
+        best[(lanelet_id, end)] = cost
+        current = by_id[lanelet_id]
+        # Along the lanelet to its other end.
+        heapq.heappush(heap, (cost + features.length(current), lanelet_id, 1 - end))
+        # The lanelets whose ends are this one: after it at its end (and the
+        # others before those), before it at its start (and the others
+        # after those).
+        if end == 1:
+            joined = [(each, 0) for each in features.following(current)]
+            joined += [
+                (other, 1)
+                for each in features.following(current)
+                for other in features.previous(each)
+            ]
+        else:
+            joined = [(each, 1) for each in features.previous(current)]
+            joined += [
+                (other, 0)
+                for each in features.previous(current)
+                for other in features.following(each)
+            ]
+        for each, its_end in joined:
+            by_id.setdefault(int(each.id), each)
+            if (int(each.id), its_end) not in best:
+                heapq.heappush(heap, (cost, int(each.id), its_end))
+    found = set(seeds) | {key[0] for key in best}
+    return [by_id[lanelet_id] for lanelet_id in sorted(found)]
 
 
 def off_road(
     points: list[tuple[float, float, float]], lanelets: list["ConstLanelet"]
-) -> tuple[float, int]:
-    """How far (m) the point of *points* farthest off every one of
-    *lanelets* lies off them, and which point that is (0 when all are on)."""
+) -> tuple[float, tuple[float, float]]:
+    """How far (m) the point of the polyline *points* farthest off every one
+    of *lanelets* lies off them, and where it is -- ``(0, first point)``
+    when it is all on them.  Each segment is looked at every
+    :data:`OFF_ROAD_STEP_M` along it, not only at its ends."""
     import lanelet2.core  # noqa: PLC0415
     import lanelet2.geometry  # noqa: PLC0415
 
-    worst, at = 0.0, 0
-    for index, (px, py, _yaw) in enumerate(points):
+    samples: list[tuple[float, float]] = [(points[0][0], points[0][1])]
+    for (ax, ay, _a), (bx, by, _b) in zip(points, points[1:]):
+        span = math.hypot(bx - ax, by - ay)
+        steps = max(1, math.ceil(span / OFF_ROAD_STEP_M - 1e-9))
+        samples += [
+            (ax + (bx - ax) * k / steps, ay + (by - ay) * k / steps)
+            for k in range(1, steps + 1)
+        ]
+    worst, at = 0.0, samples[0]
+    for px, py in samples:
         point = lanelet2.core.BasicPoint2d(px, py)
         nearest = min(
             float(lanelet2.geometry.distance(each, point)) for each in lanelets
         )
         if nearest > worst:
-            worst, at = nearest, index
+            worst, at = nearest, (px, py)
     return worst, at
+
+
+def barrier_on(
+    features: "MapFeatures",
+    points: list[tuple[float, float, float]],
+    z: Optional[float],
+) -> Optional[tuple[float, float]]:
+    """Where a barrier (a kerb, a road border, a fence, a guard rail, a
+    wall) crosses the polyline *points*, or ``None``.  With *z* (m, the map
+    frame), one more than
+    :data:`~autoware_carla_scenario.route.geometry.BARRIER_HEIGHT_M` above
+    or below it -- on another road, at a grade separation -- does not
+    count."""
+    for (ax, ay, _a), (bx, by, _b) in zip(points, points[1:]):
+        found = features.barrier_across((ax, ay), (bx, by), z=z)
+        if found is not None:
+            return found
+    return None
 
 
 def opposite_lane(
@@ -454,8 +540,9 @@ def opposite_lane(
             junction (this is a mid-block turn), the road is one-way (no lane
             runs the other way beside it), or the two directions are parted
             -- by a barrier (a kerb, a fence, a road border) or by a median
-            wider than :data:`MAX_OPPOSITE_GAP_M` with no lanelet across it
-            -- or overlaps it: a two-way aisle or driveway mapped as two
+            -- the gap between the two lanelets' facing bounds, abreast of
+            the point -- wider than :data:`MAX_OPPOSITE_GAP_M` -- or
+            overlaps it: a two-way aisle or driveway mapped as two
             lanelets over one another, one each way, with no room between
             them to turn round in (the opposite lane's centreline, abreast,
             inside *lanelet*).  *lanelet* that is no road (a crosswalk, a
@@ -497,8 +584,8 @@ def opposite_lane(
     if gap > MAX_OPPOSITE_GAP_M:
         raise ValueError(
             f"u_turn: {where} is parted from the opposite lane, lanelet "
-            f"{int(other.id)}, by a median {gap:.2f} m wide that no lanelet "
-            "crosses: no way across"
+            f"{int(other.id)}, by a median: a gap of {gap:.2f} m between their "
+            f"bounds, more than {MAX_OPPOSITE_GAP_M:g} m: no way across"
         )
     points = _centreline(other)
     s, t = _arc(other, x, y)
@@ -579,33 +666,36 @@ class UTurnAction(TrajectoryRun):
       goes: two arcs of *radius* towards the opposite lane with a straight
       leg between (none, a half circle, at the largest radius, the default,
       which is half the distance from the vehicle to the opposite lane's
-      centreline).  Its
-      curvature is at most ``1 / radius``, and it starts exactly where the
-      vehicle stands, facing the way it faces;
+      centreline).  Its curvature is at most ``1 / radius``, and it starts
+      exactly where the vehicle stands, facing the way it faces;
     * **after the turn** it goes on along the opposite lane's centreline for
       *distance_after* metres (0: none), a vertex every
       :data:`LANE_STEP_M`, through the lanelets that follow.
 
     **Refused** when the run starts (a ``ValueError`` saying why): a vehicle
-    in a junction (a junction's ``u_turn`` path is not this card), one not
-    running along its lane (more than :data:`MAX_LANE_HEADING_DEG` off it) or
-    already facing about the opposite lane's way, a road with no lane the
-    other way (one-way), two directions parted by a barrier or by a median
-    wider than :data:`MAX_OPPOSITE_GAP_M` no lanelet crosses, an opposite
-    lanelet overlapping the vehicle's own (a two-way aisle mapped a lanelet
-    each way), no room to turn round -- the opposite lane's centreline less
-    than the vehicle's width (its bounding box's, else
-    :data:`DEFAULT_VEHICLE_WIDTH_M`) or ``2 * MIN_RADIUS_M`` from the
-    vehicle, or a largest radius that fits under :data:`MIN_RADIUS_M` -- a
-    *radius* too
-    wide for the road (turning round at ``r`` takes ``2 r`` across: a
-    three-point turn is not supported), a turn that would leave the road
-    -- a vertex of it more than :data:`OFF_ROAD_TOLERANCE_M` off every
-    lanelet :func:`drivable_lanelets` gives, where the road ends, narrows
-    or parts within it (the gap and barrier checks above are abreast of the
-    vehicle alone) -- and an opposite lane that ends before
-    *distance_after*.  A lanelet that is no road (a crosswalk, a walkway)
-    is refused to start from.
+    on a lanelet that is no road (a crosswalk, a walkway), in a junction (a
+    junction's ``u_turn`` path is not this card), not running along its lane
+    (more than :data:`MAX_LANE_HEADING_DEG` off it) or already facing about
+    the opposite lane's way; a road with no lane the other way (one-way);
+    abreast of the vehicle, two directions parted by a barrier, or by a
+    median -- a gap between their facing bounds wider than
+    :data:`MAX_OPPOSITE_GAP_M` -- or an opposite lanelet overlapping the
+    vehicle's own (a two-way aisle mapped a lanelet each way); no room to
+    turn round -- the opposite lane's centreline less than the vehicle's
+    width (its bounding box's, else :data:`DEFAULT_VEHICLE_WIDTH_M`) or
+    ``2 * MIN_RADIUS_M`` from the vehicle, or a largest radius that fits
+    under :data:`MIN_RADIUS_M`; a *radius* too wide for the road (turning
+    round at ``r`` takes ``2 r`` across: a three-point turn is not
+    supported); a turn that would leave the road -- a point of it, every
+    :data:`OFF_ROAD_STEP_M` along its arcs and its straight leg, more than
+    :data:`OFF_ROAD_TOLERANCE_M` off every lanelet
+    :func:`drivable_lanelets` gives, where the road ends, narrows or parts
+    within it -- or cross a barrier (:func:`barrier_on`, one within
+    :data:`~autoware_carla_scenario.route.geometry.BARRIER_HEIGHT_M` of the
+    road's height); and an opposite lane that ends before *distance_after*.
+    The checks before the path's are made abreast of the vehicle alone; the
+    path's cover the rest of the turn.  (The part after the turn follows
+    the opposite lane's centreline, so it is on the road.)
 
     **Motion.**  The vehicle is placed along the path every tick at *speed*
     (:class:`~._trajectory_run.TrajectoryRun`'s ``POSITION`` mode, as a
@@ -852,18 +942,28 @@ class UTurnAction(TrajectoryRun):
             across=opposite.lateral,
         )
         reach = max(math.hypot(px - x, py - y) for px, py, _yaw in turn.points)
-        worst, index = off_road(
+        worst, (px, py) = off_road(
             turn.points,
             drivable_lanelets(manager.features, lanelet, x, y, reach + 1.0),
         )
         if worst > OFF_ROAD_TOLERANCE_M:
-            px, py, _yaw = turn.points[index]
             ahead = (px - x) * math.cos(heading) + (py - y) * math.sin(heading)
             raise ValueError(
                 f"{self.label}: the turn would leave the road ({worst:.3f} m "
                 f"off at {ahead:.3f} m ahead of '{self._entity_name}'): the "
                 "road ends, narrows or parts within the turn; turn round "
                 "elsewhere"
+            )
+        crossed = barrier_on(manager.features, turn.points, _ground_at(lanelet, x, y))
+        if crossed is not None:
+            ahead = (crossed[0] - x) * math.cos(heading) + (crossed[1] - y) * math.sin(
+                heading
+            )
+            raise ValueError(
+                f"{self.label}: the turn would cross a barrier at "
+                f"({crossed[0]:.2f}, {crossed[1]:.2f}), {ahead:.3f} m ahead of "
+                f"'{self._entity_name}' (a kerb, a road border, a fence, a "
+                "guard rail or a wall); turn round elsewhere"
             )
         self._path = turn
         self._opposite = opposite

@@ -1035,8 +1035,8 @@ The path is laid when the card fires:
   snapped onto the end point). With `radius_m` left out the radius is the
   largest that fits: on a straight road, a half circle whose diameter is
   the distance from the vehicle to the opposite lane's centreline (1.75 m
-  from the middle of one 3.5 m lane to the other's). That default is kinematic: a real car turns no tighter than
-  about 5 m, so it could not make a 1.75 m turn round -- it would need a
+  from the middle of one 3.5 m lane to the other's). That default is
+  kinematic: a real car turns no tighter than about 5 m, so it could not make a 1.75 m turn round -- it would need a
   three-point turn, which this card does not make. A smaller `radius_m`
   adds the straight leg; a larger one does not fit, since turning round at
   a radius takes twice it across, and is an error when the card fires,
@@ -1059,8 +1059,9 @@ When the card fires it is an error, saying why, for a vehicle
 - on a one-way road: no lane runs the other way beside it;
 - whose road's two directions are parted by a barrier (a `curbstone`,
   `road_border`, `fence`, `guard_rail` or `wall` linestring, as the bound
-  they share or across the gap between them) or by a median wider than
-  0.5 m (`MAX_OPPOSITE_GAP_M`) that no lanelet crosses;
+  they share or across the gap between them) or by a median: a gap
+  between the two lanes' facing bounds wider than 0.5 m
+  (`MAX_OPPOSITE_GAP_M`);
 - whose opposite lanelet overlaps its own -- a two-way car-park aisle or
   driveway mapped as two lanelets over one another, one each way, as the
   fixture map has them: the opposite lane's centreline, abreast of the
@@ -1070,12 +1071,16 @@ When the card fires it is an error, saying why, for a vehicle
   `DEFAULT_VEHICLE_WIDTH_M`) or twice `MIN_RADIUS_M` from the vehicle;
 - whose turn would leave the road: the road ends, narrows, or its median
   opens, within the turn. The lane, gap and barrier checks above are made
-  abreast of the vehicle only; the path is checked for the rest. Every
-  vertex of the turn (its arcs and its straight leg) is to lie within
-  0.3 m (`OFF_ROAD_TOLERANCE_M`) of a lanelet of the road: the lanes across
-  it abreast of the vehicle, both ways, and the lanelets before and after
-  them as far as the turn reaches. The message says how far off, and how
-  far ahead;
+  abreast of the vehicle only; the path is checked for the rest. The turn
+  -- its arcs and its straight leg, looked at every 0.1 m
+  (`OFF_ROAD_STEP_M`) -- is to keep within 0.3 m (`OFF_ROAD_TOLERANCE_M`)
+  of a lanelet of the road: the lanes across it abreast of the vehicle,
+  both ways, and the lanelets joined to them (before and after them, and
+  the ones forking from or merging with those) as far as the turn
+  reaches. The message says how far off, and how far ahead;
+- whose turn would cross a barrier (the same linestring types) anywhere
+  along it, unless the barrier is more than 2 m (`BARRIER_HEIGHT_M`) above
+  or below the road there: one on a road over or under it;
 - already facing about the way the opposite lane goes (within 90 degrees);
 - whose `radius_m` does not fit, or whose opposite lane ends before
   `distance_after_m`.
@@ -1089,8 +1094,8 @@ the vehicle's blinker bits as a **Turn Indicator** card does, so such a
 card firing on the same vehicle while it turns conflicts with it unless it
 overrides -- and one that overrides ends the whole turn: the vehicle is
 stopped where it is, and handed back to its traffic backend, as any
-override stops the card. At the end the vehicle stands there with its velocity zeroed, on
-the brake, as a **Reverse** card's does. An `until` condition (Python) or
+override stops the card. At the end the vehicle stands there with its
+velocity zeroed, on the brake, as a **Reverse** card's does. An `until` condition (Python) or
 another card overriding it ends the run sooner, and the vehicle is stopped
 and handed back to its traffic backend, as a route's is. It is for another
 vehicle: the ego and a pedestrian are document errors (at run time the ego

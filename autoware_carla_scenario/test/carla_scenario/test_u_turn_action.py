@@ -20,7 +20,11 @@ x axis (CARLA's, y flipped), each three 20 m lanelets long:
   westbound lane runs 4 m further north from x = 32 on (y = -400);
 * a road whose two directions touch, each with its own bound there, the
   westbound one a **kerb** (y = -450);
-* a **crosswalk** (y = -500).
+* a **crosswalk** (y = -500);
+* a two-way road whose lanes both **narrow** 0.55 m for 0.6 m at x = 30.5,
+  leaving a hole in the middle (y = -550);
+* two two-way roads with a short **fence** on the middle line at
+  x = 30.2-30.8, one on the road (y = -600), one 5 m above it (y = -650).
 
 A lanelet's left bound is on its left as it goes: the westbound lane's is
 the middle line.
@@ -59,6 +63,7 @@ from autoware_carla_scenario.authoring.compiler import BuildContext, compile_doc
 from autoware_carla_scenario.authoring.models import ScenarioDocument, read_document
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.conditions import ElapsedTimeCondition
+from autoware_carla_scenario.actions.base import reset_control_slots
 from autoware_carla_scenario.control_domain import ControlDomain
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.coordinate.stacked import height_at
@@ -87,6 +92,8 @@ JUNCTION, FENCE_E, FENCE_W, AISLE_E, AISLE_W = 601, 701, 702, 801, 802
 AISLE2_E, AISLE2_W = 803, 804
 TAPER_E, TAPER_W1, TAPER_W2, TAPER_W3 = 901, 902, 903, 904
 KERB2_E, KERB2_W, CROSSWALK = 951, 952, 991
+HOLE_E, HOLE_W = (1101, 1102, 1103), (1111, 1112, 1113)
+FENCED_E, FENCED_W, HIGH_FENCE_E, HIGH_FENCE_W = 1201, 1202, 1251, 1252
 
 _LANE = {"type": "lanelet", "subtype": "road", "location": "urban", "one_way": "yes"}
 _LEFT = int(carla.VehicleLightState.LeftBlinker)
@@ -229,6 +236,54 @@ def _map(mirror: bool) -> Any:
             line(-444.75, whole[::-1], "road_border"),
         )
     )
+    # A hole in the middle: both lanes narrow 0.55 m at x = 30.2-30.8.
+    m, s_, n = -550.0 + 1.75, -550.0 - 1.75, -550.0 + 5.25
+    mid = {x: point(x, m) for x in (0.0, 30.0, 31.0, 60.0)}
+    south_at = {x: point(x, s_) for x in (0.0, 30.0, 31.0, 60.0)}
+    north_at = {x: point(x, n) for x in (0.0, 30.0, 31.0, 60.0)}
+    spans = ((0.0, 30.0), (30.0, 31.0), (31.0, 60.0))
+    for index, (a, b) in enumerate(spans):
+        notch = index == 1
+        east_left = [mid[a]]
+        west_right = [mid[b]]
+        if notch:
+            east_left += [point(30.2, m - 0.55), point(30.8, m - 0.55)]
+            west_right += [point(30.8, m + 0.55), point(30.2, m + 0.55)]
+        east_left.append(mid[b])
+        west_right.append(mid[a])
+        lanelet_map.add(
+            lane(
+                HOLE_E[index],
+                through(east_left),
+                through([south_at[a], south_at[b]], "road_border"),
+            )
+        )
+        lanelet_map.add(
+            lane(
+                HOLE_W[2 - index],
+                through([north_at[b], north_at[a]], "road_border"),
+                through(west_right),
+            )
+        )
+    # A short fence on the middle line, on the road and 5 m above it.
+    for east, west, y, z in (
+        (FENCED_E, FENCED_W, -600.0, 0.0),
+        (HIGH_FENCE_E, HIGH_FENCE_W, -650.0, 5.0),
+    ):
+        shared = line(y + 1.75, whole)
+        lanelet_map.add(lane(east, shared, line(y - 1.75, whole, "road_border")))
+        lanelet_map.add(
+            lane(west, line(y + 5.25, whole, "road_border").invert(), shared.invert())
+        )
+        lanelet_map.add(
+            through(
+                [
+                    Point3d(next(next_id), 30.2, flip * (y + 1.75), z),
+                    Point3d(next(next_id), 30.8, flip * (y + 1.75), z),
+                ],
+                "fence",
+            )
+        )
     # A crosswalk.
     lanelet_map.add(
         lane(
@@ -321,11 +376,14 @@ class TestPath:
             math.hypot(x1 - x0, y1 - y0)
             for (x0, y0, _a), (x1, y1, _b) in zip(path.points, path.points[1:])
         ]
-        # The straight leg is one segment; along the arcs a vertex every
-        # ARC_STEP_M at most.
+        # A vertex every ARC_STEP_M at most, along the arcs and the straight
+        # leg alike (what the road is checked at).
         assert path.straight == pytest.approx(3.0)
-        assert sorted(gaps)[-2] <= ARC_STEP_M + 1e-9
-        assert max(gaps) == pytest.approx(3.0)
+        assert max(gaps) <= ARC_STEP_M + 1e-6
+        straight = [
+            (x, y) for x, y, yaw in path.points if yaw == pytest.approx(math.pi / 2)
+        ]
+        assert len(straight) >= 3.0 / ARC_STEP_M
         # Measured along chords, a hair under the arcs' radius.
         assert _radius_of(path.points) >= 2.0 * 0.99
         # The heading only ever turns left, a half turn in all.
@@ -630,7 +688,10 @@ class TestRefusals:
         "map_y, match",
         [
             (-50.0, r"no lane running the other way.*one-way"),
-            (-100.0, r"median 2\.00 m wide that no lanelet crosses"),
+            (
+                -100.0,
+                r"by a median: a gap of 2\.00 m between their bounds, more than 0\.5 m",
+            ),
             (-150.0, r"a barrier .* parts lanelet 501"),
             (-250.0, r"a barrier .* parts lanelet 701"),
             (-200.0, r"lanelet 601 .* is in a junction.*mid-block"),
@@ -677,6 +738,37 @@ class TestRefusals:
             with pytest.raises(ValueError, match=match):
                 _run(action, entity.actor, 0.05)
             assert entity.actor.teleports == 0
+
+    @pytest.mark.parametrize(
+        "map_y, match",
+        [
+            # The straight leg alone, 1 m ahead, runs through the hole: the
+            # arcs keep to the road.
+            (-550.0, r"would leave the road \(0\.\d+ m off at 1\.000 m ahead"),
+            (-600.0, r"would cross a barrier at \(30\.50, -598\.25\), 1\.000 m ahead"),
+        ],
+    )
+    def test_a_straight_leg_off_the_road_is_refused(
+        self, loaded: None, map_y: float, match: str
+    ) -> None:
+        for entity in _vehicle(29.5, map_y):
+            tight = UTurnAction("npc1", 2.0, radius=1.0, distance_after=0.0)
+            with pytest.raises(ValueError, match=match):
+                _run(tight, entity.actor, 0.05)
+        # The default half circle crosses the middle line 1.75 m ahead, clear
+        # of both.  (A refused run ends the scenario: its slot is not given
+        # back, so the test clears them.)
+        reset_control_slots()
+        for entity in _vehicle(29.5, map_y):
+            wide = UTurnAction("npc1", 2.0, distance_after=0.0)
+            _run(wide, entity.actor, 4.0)
+            assert wide.state is ActionState.COMPLETE
+
+    def test_a_barrier_on_a_road_above_is_not_in_the_way(self, loaded: None) -> None:
+        for entity in _vehicle(29.5, -650.0):
+            action = UTurnAction("npc1", 2.0, radius=1.0, distance_after=0.0)
+            _run(action, entity.actor, 4.0)
+            assert action.state is ActionState.COMPLETE
 
     def test_before_the_taper_it_turns_round(self, loaded: None) -> None:
         for entity in _vehicle(20.0, -400.0):
@@ -946,3 +1038,24 @@ class TestOnTheFixtureMap:
         action = UTurnAction("npc1", 2.0, distance_after=0.0)
         with pytest.raises(ValueError, match="would leave the road"):
             action._run_trajectory(_in_the_middle_of(nishishinjuku, 47, 0.95))
+
+    @pytest.mark.parametrize("fraction", [0.65, 0.75, 0.95])
+    def test_a_tight_turn_whose_straight_leg_leaves_the_road_is_refused(
+        self, nishishinjuku: MapManager, fraction: float
+    ) -> None:
+        # Lanelet 209's road narrows ahead: at radius 1 the arcs keep to it,
+        # the 7.5 m straight leg between them does not.
+        MapManager._instance = nishishinjuku
+        action = UTurnAction("npc1", 2.0, distance_after=0.0, radius=1.0)
+        with pytest.raises(ValueError, match="would leave the road"):
+            action._run_trajectory(_in_the_middle_of(nishishinjuku, 209, fraction))
+
+    @pytest.mark.parametrize("lanelet_id", [83, 84])
+    def test_a_lane_forking_beside_the_road_counts_as_road(
+        self, nishishinjuku: MapManager, lanelet_id: int
+    ) -> None:
+        # The turn crosses lanelet 85, which forks from 82 before them.
+        MapManager._instance = nishishinjuku
+        action = UTurnAction("npc1", 2.0, distance_after=0.0)
+        action._run_trajectory(_in_the_middle_of(nishishinjuku, lanelet_id, 0.15))
+        assert action.path is not None

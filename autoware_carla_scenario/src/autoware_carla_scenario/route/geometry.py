@@ -99,6 +99,7 @@ if TYPE_CHECKING:
 __all__ = [
     "APPROACH_OPPOSITE_MIN_DEG",
     "APPROACH_SAME_MAX_DEG",
+    "BARRIER_HEIGHT_M",
     "BESIDE_MAX_TURN_DEG",
     "CROSSWALK_WINDOW_M",
     "Crosswalk",
@@ -167,6 +168,9 @@ _PROBE_M = 1.0
 #: The linestring types that part a road from what is beyond: a lane found
 #: beside another by where it is is not one across one of these.
 _BARRIER_TYPES = {"road_border", "curbstone", "fence", "guard_rail", "wall"}
+#: How far (m) above or below a height a barrier may be and still part a
+#: road there (:meth:`MapFeatures.barrier_across`).
+BARRIER_HEIGHT_M = 2.0
 #: How many more of a map's two-way lanelets must have their opposite lane on
 #: one side than on the other for that side to be the map's
 #: (:meth:`MapFeatures.traffic_side`), before every lanelet is asked.
@@ -664,7 +668,7 @@ class MapFeatures:
     _merges: dict[tuple[int, str], bool]
     _routable: set[int]
     _routable_known: bool
-    _barriers: list[tuple[float, float, float, float, list[tuple[float, float]]]]
+    _barriers: list[tuple[float, float, float, float, list[tuple[float, float, float]]]]
     _barriers_known: bool
     background: Optional[Background]
     _traffic_side: Optional[str]
@@ -1038,15 +1042,31 @@ class MapFeatures:
     def _parted(self, a: tuple[float, float], b: tuple[float, float]) -> bool:
         """Whether a linestring of :data:`_BARRIER_TYPES` crosses the
         segment from *a* to *b* (never, when they are one point)."""
+        return self.barrier_across(a, b) is not None
+
+    def barrier_across(
+        self,
+        a: tuple[float, float],
+        b: tuple[float, float],
+        *,
+        z: Optional[float] = None,
+        within: float = BARRIER_HEIGHT_M,
+    ) -> Optional[tuple[float, float]]:
+        """Where a linestring of :data:`_BARRIER_TYPES` crosses the segment
+        from *a* to *b*, or ``None`` (always, when they are one point).
+
+        With *z* (m, the map frame), only a barrier segment with an end
+        within *within* of it counts: one on a road above or below, at a
+        grade separation, does not part this one."""
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6:
-            return False
+            return None
         if not self._barriers_known:
             for line in self.map.lineStringLayer:
                 if "type" not in line.attributes:
                     continue
                 if str(line.attributes["type"]) not in _BARRIER_TYPES:
                     continue
-                points = [(float(p.x), float(p.y)) for p in line]
+                points = [(float(p.x), float(p.y), float(p.z)) for p in line]
                 if len(points) < 2:
                     continue
                 xs = [p[0] for p in points]
@@ -1059,9 +1079,16 @@ class MapFeatures:
             if x1 < lo_x or x0 > hi_x or y1 < lo_y or y0 > hi_y:
                 continue
             for q0, q1 in zip(points, points[1:]):
-                if _segment_intersection(a, b, q0, q1) is not None:
-                    return True
-        return False
+                if z is not None and min(abs(q0[2] - z), abs(q1[2] - z)) > within:
+                    continue
+                crossing = _segment_intersection(a, b, q0[:2], q1[:2])
+                if crossing is not None:
+                    fraction = crossing[0]
+                    return (
+                        a[0] + fraction * (b[0] - a[0]),
+                        a[1] + fraction * (b[1] - a[1]),
+                    )
+        return None
 
     def lanes_beside(self, lanelet: ConstLanelet, side: str) -> int:
         """How many same-direction lanes lie on its *side*, abreast of its
