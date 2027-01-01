@@ -2790,7 +2790,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 </tr>
 <tr>
 <td><code>AddEntityAction</code>, <code>DeleteEntityAction</code></td>
-<td><code>spawn</code>, <code>despawn</code></td>
+<td><code>spawn</code>, <code>despawn</code>; a <code>RelativeObjectPosition</code> or <code>RelativeLanePosition</code> as its <code>relative_to</code></td>
 </tr>
 <tr>
 <td>traffic signal state and controller actions</td>
@@ -2810,7 +2810,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
 </tr>
 <tr>
 <td><code>TeleportAction</code> during the run</td>
-<td><code>teleport</code> (a vehicle, pedestrian or prop; not the ego)</td>
+<td><code>teleport</code> (a vehicle, pedestrian or prop; not the ego); a <code>RelativeObjectPosition</code> or <code>RelativeLanePosition</code> as its <code>relative_to</code></td>
 </tr>
 <tr>
 <td><code>ManeuverGroup</code> <code>CatalogReference</code></td>
@@ -3033,6 +3033,25 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
   and an added entity are placed with the box centre where ssv2 has it: the
   <code>Center</code>'s <code>x</code> along the entity's heading and <code>y</code> across it. Placed at
   ssv2's place, a vehicle whose <code>Center</code> is 1.4 m ahead sat 1.4 m behind.</li>
+<li>ssv2 resolves a relative position when the action runs. In the init phase
+  that is where the reference entity spawns, and the spawn is placed from
+  there. A teleport during the run and an added entity are placed against
+  where the reference is as the action fires, with the card's <code>relative_to</code>
+  (<a href="../logical_scenarios/#placed-against-another-entity-relative_to">Placed against another entity</a>):
+  a <code>RelativeObjectPosition</code> as <code>dx</code>, <code>dy</code> in its frame, a
+  <code>RelativeLanePosition</code> as <code>d_lane</code>, <code>ds</code>, <code>offset</code> along its lane, a
+  relative <code>Orientation</code> as <code>dyaw</code>. <code>dx</code> and <code>ds</code> are measured between the
+  reference points, with the reference's origin taken as its box centre.
+  Past a fork, the run goes on along the lane that turns least (then the
+  lowest id), as any relative lane place does, where the importer's own
+  placement from the spawn goes straight on: the two can differ there.
+  An added entity is declared where its place is from the reference's spawn,
+  which the run uses while the reference is not in the scene. A
+  <code>RelativeWorldPosition</code>, an absolute <code>Orientation</code> and a <code>dsLane</code> have no
+  <code>relative_to</code> form: the first two are placed from where the reference
+  spawns, as in the init phase, and a <code>dsLane</code> is left out (an
+  error). So a <code>RelativeWorldPosition</code> during the run still lands where the
+  reference started, not where it is as the action fires.</li>
 </ul>
 <p>Beyond what ssv2 runs, the importer accepts a <code>RelativeLanePosition</code>:
 scenario_simulator_v2 does not implement it (its interpreter throws
@@ -3156,7 +3175,7 @@ lane. From there it drives the lanes it drives in ssv2.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:07:01 UTC"><span class="timeago" datetime="2027-01-01T16:07:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:07:01 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:24:06 UTC"><span class="timeago" datetime="2027-01-01T16:24:06+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:24:06 UTC">2027-01-01</span>
   </span>
 
     
