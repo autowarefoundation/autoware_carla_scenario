@@ -185,8 +185,8 @@ APPROACHES: tuple[str, ...] = ("left", "right", "opposite")
 #: :data:`TRAFFIC_NAMES`.
 PATH_APPROACHES: tuple[str, ...] = ("same", *APPROACHES, *TRAFFIC_NAMES)
 #: A path through a junction that turns round: its heading changes by at
-#: least ``U_TURN_MIN_DEG`` along it, whichever road it leads onto
-#: (:meth:`~.geometry.MapFeatures.u_turn_exit`).  Only
+#: least ``U_TURN_MIN_DEG`` along it, summed and net (a loop does not),
+#: whichever road it leads onto (:meth:`~.geometry.MapFeatures.u_turn_exit`).  Only
 #: another vehicle's path takes it, never the ego's way (:data:`TURNS`).
 U_TURN = "u_turn"
 #: The ways a path through a junction turns (and :data:`TRAFFIC_NAMES`).
@@ -575,10 +575,11 @@ class JunctionPathSpec:
             named by the traffic, :data:`TRAFFIC_NAMES`).
         turn: One of :data:`PATH_TURNS`.  ``u_turn`` is a path the map
             has that turns round: its heading changes by at least
-            ``U_TURN_MIN_DEG`` along it, whichever road it leads onto
-            (:meth:`~.geometry.MapFeatures.u_turn_exit`), whatever its
-            ``turn_direction`` tags say: such a path is not ``left`` or
-            ``right``.
+            ``U_TURN_MIN_DEG`` along it, summed and net, whichever road it
+            leads onto (:meth:`~.geometry.MapFeatures.u_turn_exit`), whatever
+            its ``turn_direction`` tags say: such a path is not ``left`` or
+            ``right``.  A loop (a 270 or 360 degree one, whose net change is
+            under 150) is no ``u_turn``: it is classed by its tags.
         before: Metres of road before the path enters the junction, back to
             the junction before it or a dead end (straightest predecessors).
         after: Metres of road after it leaves the junction, on to the next

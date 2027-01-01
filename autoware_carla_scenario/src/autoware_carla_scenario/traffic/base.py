@@ -185,8 +185,10 @@ class TurnDirection(enum.Enum):
     #: Straight on through the junction: what a vehicle left to choose for
     #: itself (the TrafficManager's autopilot) may not do.
     STRAIGHT = "straight"
-    #: Turn round in the junction, back onto the approach road the other way
-    #: (#3608).  Not a backend's: :class:`~..actions.turn.TurnAction` lays the
+    #: Turn round in the junction (#3608): through a path whose heading turns
+    #: by at least ``U_TURN_MIN_DEG`` (165 degrees) along it, summed and net
+    #: (a loop does not), whichever road it leads onto -- the map's, else one
+    #: laid onto the lane running back beside the approach lane.  Not a backend's: :class:`~..actions.turn.TurnAction` lays the
     #: path itself (:class:`~..actions.junction_u_turn.JunctionUTurnAction`),
     #: so no backend's ``turn_at_junction`` is asked for it.
     U_TURN = "u_turn"

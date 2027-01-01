@@ -2012,8 +2012,9 @@ class JunctionPath(_Node):
     """
 
     approach: Literal["same", "left", "right", "opposite", "kerb", "offside"]
-    #: ``u_turn``: a path the map has that turns round onto the approach
-    #: road, the other way (#3608).
+    #: ``u_turn``: a path the map has that turns round (#3608): its heading
+    #: turns by at least 165 degrees along it, summed and net (a loop does
+    #: not), whichever road it leads onto.
     turn: Literal["left", "right", "straight", "kerb", "offside", "u_turn"]
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)

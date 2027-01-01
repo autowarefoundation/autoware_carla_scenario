@@ -8,9 +8,11 @@ vehicle's lane to the end of its approach lane (where the U-turn starts), then
 turns round in the junction:
 
 * through a **U-turn lanelet the map has** there: a run of junction lanelets
-  from the approach lane whose heading turns round along it, whichever road
-  it leads onto
-  (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.u_turn_paths`);
+  from the approach lane whose heading turns round along it (summed and
+  net: a loop does not), whichever road it leads onto
+  (:meth:`~autoware_carla_scenario.route.geometry.MapFeatures.u_turn_paths`),
+  one onto a lane running back beside the approach lane -- the road's own
+  other way -- before any other;
 * else along a **turn of bounded curvature** laid there
   (:func:`~.u_turn.u_turn_path`, Dubins' LSL or RSR path) from the end of the
   approach lane to the lane running the other way abreast of it -- which must
@@ -33,8 +35,8 @@ from typing import TYPE_CHECKING, Optional, Union
 from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain
 from ..entity_role import EntityRole
-from ..kinematics.angle import normalize_angle_rad
 from ..route.geometry import (
+    _U_TURN_PROBES_M,
     U_TURN_ACROSS_MAX_M,
     U_TURN_FAR_M,
     U_TURN_MIN_DEG,
@@ -80,15 +82,6 @@ __all__ = [
     "junction_u_turn_plan",
 ]
 
-#: How far back (m) from the end of the approach lane the lane running the
-#: other way beside it is looked for: at the very end the road's lanelets
-#: meet the junction's.
-_OPPOSITE_PROBE_M = 1.0
-
-#: The least heading difference (deg) from the approach lane's end to the
-#: lane a turn round ends on.
-_LEAST_TURN_DEG = 90.0
-
 
 @dataclass(frozen=True)
 class JunctionUTurnPlan:
@@ -102,8 +95,11 @@ class JunctionUTurnPlan:
         mapped: Whether the turn is the map's U-turn lanelets (else a laid
             turn).
         junction_ids: Those lanelets, in order (none for a laid turn).
-        exit_id: The lanelet the turn ends on: the approach road's, the
-            other way.
+        exit_id: The lanelet the turn ends on: for the map's lanelets, the
+            road lanelet they lead onto, whichever road that is (one running
+            back beside the approach lane, the road's own other way, when
+            one of them does); for a laid turn, the lane running the other
+            way abreast of the approach lane's end.
         exit_s: How far along it (m) the turn ends.
         side: Which side of the approach lane the exit is on (``left`` in
             right-hand traffic).
@@ -203,9 +199,29 @@ def _mapped(
     features: "MapFeatures",
     approach: "ConstLanelet",
 ) -> Optional[tuple[list["ConstLanelet"], "ConstLanelet"]]:
-    """The map's U-turn from the end of *approach* (the shortest), or ``None``."""
+    """The map's U-turn from the end of *approach*, or ``None``.
+
+    Of the paths that turn round there
+    (:meth:`~..route.geometry.MapFeatures.u_turn_paths`, shortest first), one
+    onto the road's own other way before a side road forking back as
+    sharply: onto a lane running back beside the approach lane
+    (:meth:`~..route.geometry.MapFeatures.across_back_beside`), on the side
+    its opposite traffic keeps to when the map tells it
+    (:meth:`~..route.geometry.MapFeatures.traffic_side`), the nearest across,
+    then the shortest; only when none is, the shortest of them all."""
     found = features.u_turn_paths(approach)
-    return found[0] if found else None
+    if not found:
+        return None
+    offside = features.traffic_side()
+    beside: list[tuple[float, int]] = []
+    for index, (_path, leaving) in enumerate(found):
+        across = features.across_back_beside(approach, leaving)
+        if across is None:
+            continue
+        if offside is not None and ("left" if across > 0.0 else "right") != offside:
+            continue
+        beside.append((abs(across), index))
+    return found[min(beside)[1] if beside else 0]
 
 
 def _laid(
@@ -236,15 +252,15 @@ def _laid(
     length = features.length(approach)
     x, y = points[-1]
     heading = _end_heading(approach)
-    where = f"the end of the approach lane, lanelet {int(approach.id)}"
-    px, py = _point_at(points, max(0.0, length - _OPPOSITE_PROBE_M))
+    where = f"the end of the approach lane (lanelet {int(approach.id)})"
+    px, py = _point_at(points, max(0.0, length - _U_TURN_PROBES_M[0]))
     found = features.opposite_abreast(approach, px, py)
     if found is None:
         beyond = features.lane_back_beside(approach)
         if beyond is not None:
             far, across = beyond
             raise ValueError(
-                f"u_turn: {where}, has no lane running the other way next to "
+                f"u_turn: {where} has no lane running the other way next to "
                 f"it: the nearest, lanelet {int(far.id)}, is {across:.1f} m "
                 "across, beyond a median: a turn is laid only onto the lane "
                 "next to the road, and no U-turn lanelet of the map crosses "
@@ -254,7 +270,7 @@ def _laid(
         if further is not None:
             far, across = further
             raise ValueError(
-                f"u_turn: {where}, has no lane running back beside it within "
+                f"u_turn: {where} has no lane running back beside it within "
                 f"{U_TURN_ACROSS_MAX_M:g} m: the nearest running the other way, "
                 f"lanelet {int(far.id)}, is {across:.1f} m across, further than "
                 "a U-turn is recognised"
@@ -263,11 +279,11 @@ def _laid(
         if other_way is not None:
             odd, why = other_way
             raise ValueError(
-                f"u_turn: {where}, has no lane running back beside it: the "
+                f"u_turn: {where} has no lane running back beside it: the "
                 f"nearest running the other way, lanelet {int(odd.id)}, {why}"
             )
         raise ValueError(
-            f"u_turn: {where}, has no lane running the other way within "
+            f"u_turn: {where} has no lane running the other way within "
             f"{U_TURN_FAR_M:g} m of it (a one-way road): nothing to turn round "
             "into"
         )
@@ -278,20 +294,13 @@ def _laid(
         # A sanity check on the lane to lay the turn onto: it refuses, which
         # is safe, and says which part failed.
         raise ValueError(
-            f"u_turn: the lane beside {where}, lanelet {int(other.id)}, "
+            f"u_turn: lanelet {int(other.id)}, the lane beside {where}, "
             f"{problem}: no turn is laid onto it"
         )
     other_points = _centreline(other)
     s, _t = _arc(other, x, y)
     ex, ey = _point_at(other_points, s)
     eyaw = _heading_at(other_points, s)
-    facing = abs(math.degrees(normalize_angle_rad(eyaw - heading)))
-    if facing < _LEAST_TURN_DEG:
-        raise ValueError(
-            f"u_turn: the lane beside {where}, lanelet {int(other.id)}, runs "
-            f"about the same way ({facing:.0f} degrees off it): nothing to "
-            "turn round into"
-        )
     sign = 1.0 if side == "left" else -1.0
     lateral = (ex - x) * -sign * math.sin(heading) + (ey - y) * sign * math.cos(heading)
     needs = max(width, 2.0 * MIN_RADIUS_M)
@@ -405,10 +414,17 @@ def junction_u_turn_plan(
         if turning:
             path, degrees = turning[0]
             ids = ", ".join(str(int(ll.id)) for ll in path)
-            named = (
-                f": its lanelet {ids} turns back by {degrees:.0f} degrees, "
-                f"short of the {U_TURN_MIN_DEG:g} a U-turn turns"
-            )
+            if degrees >= U_TURN_MIN_DEG:
+                # Turned that far without turning round: a loop.
+                named = (
+                    f": its lanelet {ids} turns by {degrees:.0f} degrees, a "
+                    "loop that does not end facing back"
+                )
+            else:
+                named = (
+                    f": its lanelet {ids} turns back by {degrees:.0f} degrees, "
+                    f"short of the {U_TURN_MIN_DEG:g} a U-turn turns"
+                )
         raise ValueError(
             f"{error} (the junction ahead has no U-turn lanelet from lanelet "
             f"{int(approach.id)} either{named})"
@@ -459,8 +475,11 @@ class JunctionUTurnAction(TurnAction, UTurnAction):
     (:func:`junction_u_turn_plan`): along its lane's centreline to the end of
     the approach lane of the next junction within *search_distance* metres
     (straight on at forks; the U-turn starts there), then through the map's
-    U-turn lanelets from it -- a run of junction lanelets back onto the
-    approach road, the other way -- or, where the map has none, along a turn
+    U-turn lanelets from it -- a run of junction lanelets whose heading
+    turns by at least ``U_TURN_MIN_DEG`` along it, summed and net (a loop
+    does not), whichever road it leads onto; one onto the road's own other
+    way, running back beside the approach lane, before a side road forking
+    back -- or, where the map has none, along a turn
     of *radius* (two arcs and a straight leg, at most ``1 / radius``
     curvature; the largest that fits by default, half the distance across to
     the opposite lane's centreline) from the approach lane's end to that
