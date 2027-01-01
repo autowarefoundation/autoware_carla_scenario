@@ -109,7 +109,8 @@ class TimeHeadwayCondition(CompositionCondition):
         label: Human-readable identifier for this condition.
 
     Raises:
-        ValueError: If *tolerance* is negative, or *coordinate_system*
+        ValueError: If *tolerance* is negative, if *coordinate_system* is
+            ROUTE (an entity distance's only), or if *coordinate_system*
             names no member.
     """
 
@@ -135,6 +136,11 @@ class TimeHeadwayCondition(CompositionCondition):
         coordinate_system = enum_setting(
             "coordinate_system", DistanceCoordinateSystem, coordinate_system
         )
+        if coordinate_system is DistanceCoordinateSystem.ROUTE:
+            raise ValueError(
+                "a headway is measured in the entity frame or along the road "
+                "(LANE); the route frame is an entity distance's"
+            )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
         self._target = str(target)

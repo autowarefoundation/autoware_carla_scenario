@@ -517,3 +517,169 @@ def test_a_tick_reads_the_two_entities_and_not_every_actor() -> None:
     # The two entities, a few reads a tick; never the 50 actors before them.
     assert sorted(set(reads)) == [100, 101]
     assert len(reads) <= 3 * 10
+
+
+class _Polyline:
+    """A stand-in for the scenario's :class:`RouteFrame`: the two calls a
+    route-frame distance makes, on a polyline in the map's frame."""
+
+    def __init__(self, points: list[tuple[float, float]]) -> None:
+        self.points = points
+
+    def _pieces(self):  # noqa: ANN202
+        s = 0.0
+        for (x0, y0), (x1, y1) in zip(self.points, self.points[1:]):
+            length = math.hypot(x1 - x0, y1 - y0)
+            yield s, length, x0, y0, x1, y1
+            s += length
+
+    def project(
+        self, x: float, y: float, near: float | None = None
+    ) -> tuple[float, float]:
+        best = (math.inf, 0.0)
+        for s, length, x0, y0, x1, y1 in self._pieces():
+            u = ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / length**2
+            u = min(max(u, 0.0), 1.0)
+            px, py = x0 + u * (x1 - x0), y0 + u * (y1 - y0)
+            best = min(best, (math.hypot(x - px, y - py), s + u * length))
+        return best[1], best[0]
+
+    def reference(self, s: float) -> tuple[float, float, float]:
+        for start, length, x0, y0, x1, y1 in self._pieces():
+            if s <= start + length:
+                f = (s - start) / length
+                return (
+                    x0 + f * (x1 - x0),
+                    y0 + f * (y1 - y0),
+                    math.atan2(y1 - y0, x1 - x0),
+                )
+        raise AssertionError(s)
+
+
+class TestRouteFrame:
+    """``measure: route``: along and across the scenario's route, which
+    follows the route through a turn where the subject's own axes do not.
+
+    The route runs 50 m east and turns left, 50 m on.  In CARLA's left-handed
+    frame (the map's with y flipped) left of east is -y, so after the turn the
+    route runs towards -y."""
+
+    @pytest.fixture(autouse=True)
+    def _route(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from autoware_carla_scenario.conditions import route_progress
+        from autoware_carla_scenario.route import active
+
+        frame = _Polyline([(0.0, 0.0), (50.0, 0.0), (50.0, 50.0)])
+        monkeypatch.setattr(active, "scenario_route_frame", lambda: frame)
+        monkeypatch.setattr(route_progress, "route_map_point", lambda x, y: (x, -y))
+
+    def _gap(self, world: MagicMock, **kwargs: object) -> float:
+        from autoware_carla_scenario import DistanceCoordinateSystem
+
+        condition = EntityDistanceCondition(
+            source="Ego",
+            target="npc1",
+            value=1e9,
+            rule=ComparisonRule.LESS_THAN,
+            label="measure",
+            coordinate_system=DistanceCoordinateSystem.ROUTE,
+            **kwargs,  # type: ignore[arg-type]
+        )
+        result = condition.check(world, 0.0)
+        assert result is not None, "the condition did not fire"
+        assert "on route" in result.message
+        match = re.search(r"\((-?[0-9.]+) m\)", result.message)
+        assert match is not None, result.message
+        return float(match.group(1))
+
+    def test_a_road_user_on_the_road_the_route_turns_into_is_in_its_way(
+        self,
+    ) -> None:
+        # 10 m ahead and 20 m to the left of the ego as it heads east; on the
+        # route 30 m ahead of it, on its line.
+        world = _world(
+            _actor("Ego", (40, 0, 0), heading=(1.0, 0.0)),
+            _actor("npc1", (50, -20, 0), extent=(0.3, 0.3, 0.9)),
+        )
+        along = self._gap(world, distance_type=RelativeDistanceType.LONGITUDINAL)
+        across = self._gap(world, distance_type=RelativeDistanceType.LATERAL)
+        assert math.isclose(along, 30.0, abs_tol=0.01)
+        assert math.isclose(across, 0.0, abs_tol=0.01)
+        entity = _measured(
+            _condition(distance_type=RelativeDistanceType.LATERAL), world
+        )
+        assert math.isclose(entity, 20.0, abs_tol=0.01)
+
+    def test_left_of_the_route_is_positive_after_the_turn(self) -> None:
+        for x, expected in ((47.0, 3.0), (53.0, -3.0)):
+            world = _world(
+                _actor("Ego", (40, 0, 0), heading=(1.0, 0.0)),
+                _actor("npc1", (x, -20, 0), extent=(0.3, 0.3, 0.9)),
+            )
+            gap = self._gap(
+                world, distance_type=RelativeDistanceType.LATERAL, signed=True
+            )
+            assert math.isclose(gap, expected, abs_tol=0.01)
+
+    def test_the_box_gap_comes_off_across_and_along_the_route(self) -> None:
+        world = _world(
+            _actor("Ego", (40, 0, 0), heading=(1.0, 0.0)),
+            _actor("npc1", (47, -20, 0), extent=(0.3, 0.3, 0.9)),
+        )
+        across = self._gap(
+            world,
+            distance_type=RelativeDistanceType.LATERAL,
+            edge_to_edge=True,
+            signed=True,
+        )
+        # 3 m, less the ego's half width (1.0) and the pedestrian's (0.3).
+        assert math.isclose(across, 1.7, abs_tol=0.01)
+        behind = _world(
+            _actor("Ego", (40, 0, 0), heading=(1.0, 0.0)),
+            _actor("npc1", (20, 0, 0), extent=(0.3, 0.3, 0.9)),
+        )
+        along = self._gap(
+            behind,
+            distance_type=RelativeDistanceType.LONGITUDINAL,
+            edge_to_edge=True,
+            signed=True,
+        )
+        # 20 m behind, less the ego's half length (2.5) and the pedestrian's.
+        assert math.isclose(along, -17.2, abs_tol=0.01)
+
+    @pytest.mark.parametrize("vertical", [False, True])
+    def test_a_euclidean_or_vertical_distance_is_refused(self, vertical: bool) -> None:
+        from autoware_carla_scenario import DistanceCoordinateSystem
+
+        with pytest.raises(ValueError, match="route-frame"):
+            EntityDistanceCondition(
+                source="Ego",
+                target="npc1",
+                value=1.0,
+                label="measure",
+                coordinate_system=DistanceCoordinateSystem.ROUTE,
+                distance_type=(
+                    RelativeDistanceType.LONGITUDINAL
+                    if vertical
+                    else RelativeDistanceType.EUCLIDEAN
+                ),
+                vertical=vertical,
+            )
+
+    @pytest.mark.parametrize("kind", ["ttc", "headway"])
+    def test_a_headway_and_a_time_to_collision_refuse_it(self, kind: str) -> None:
+        from autoware_carla_scenario import (
+            DistanceCoordinateSystem,
+            TimeHeadwayCondition,
+            TimeToCollisionCondition,
+        )
+
+        cls = TimeToCollisionCondition if kind == "ttc" else TimeHeadwayCondition
+        with pytest.raises(ValueError, match="route frame"):
+            cls(
+                source="Ego",
+                target="npc1",
+                value=1.0,
+                label="measure",
+                coordinate_system=DistanceCoordinateSystem.ROUTE,
+            )

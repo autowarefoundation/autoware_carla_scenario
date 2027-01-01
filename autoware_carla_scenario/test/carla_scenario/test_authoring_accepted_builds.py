@@ -668,6 +668,18 @@ def test_validator_refuses_an_action_on_lanelet_0(
             },
             "edge_to_edge",
         ),
+        # Along the route there is only along it and across it.
+        (
+            {
+                "type": "entity_distance",
+                "params": {
+                    "source": "car",
+                    "target": "ped",
+                    "measure": "route",
+                },
+            },
+            "distance_type",
+        ),
         # A bool spelled in text is read as the compiler reads it (#1462).
         (
             {
@@ -720,10 +732,11 @@ def test_validator_refuses_what_the_condition_refuses(
         instantiate_condition(compiled.pass_conditions[0], BuildContext(scenario=None))
 
 
+@pytest.mark.parametrize("measure", ["entity", "route"])
 @pytest.mark.parametrize("distance_type", ["LONGITUDINAL", "LATERAL"])
 @pytest.mark.usefixtures("unchecked")
-def test_a_signed_component_in_the_entity_frame_is_accepted_and_builds(
-    distance_type: str,
+def test_a_signed_component_in_the_entity_or_route_frame_is_accepted_and_builds(
+    measure: str, distance_type: str
 ) -> None:
     # Which side of the subject the target is on, with no road needed: what a
     # road user crossing a junction is measured with.
@@ -733,7 +746,7 @@ def test_a_signed_component_in_the_entity_frame_is_accepted_and_builds(
             "params": {
                 "source": "car",
                 "target": "ped",
-                "measure": "entity",
+                "measure": measure,
                 "distance_type": distance_type,
                 "edge_to_edge": True,
                 "signed": True,
