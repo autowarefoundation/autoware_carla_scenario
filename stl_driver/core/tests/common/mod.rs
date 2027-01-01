@@ -100,6 +100,7 @@ impl World {
                 })
                 .into_iter()
                 .collect(),
+            speed_limits: Vec::new(),
             crosswalks: Vec::new(),
             actor_lanes: Vec::new(),
             driving_side: None,
