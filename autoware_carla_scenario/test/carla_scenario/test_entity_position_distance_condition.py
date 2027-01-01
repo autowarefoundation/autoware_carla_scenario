@@ -570,3 +570,77 @@ class TestACrossingPlace:
         assert readings == [pytest.approx(expected, abs=1e-9)] * 3
         # resolve_along_lane gave it a heading: none is looked up.
         assert lookups == []
+
+
+def _car(x: float, y: float) -> MagicMock:
+    """A car at (*x*, *y*) heading along +x, its box 5 m long and 2 m wide
+    centred on its origin."""
+    actor = _actor("Car", (x, y, 0.0))
+    actor.get_transform.return_value = carla.Transform(
+        carla.Location(x, y, 0.0), carla.Rotation(yaw=0.0)
+    )
+    actor.bounding_box = carla.BoundingBox(
+        carla.Location(0.0, 0.0, 0.75), carla.Vector3D(2.5, 1.0, 0.75)
+    )
+    return actor
+
+
+class TestEdgeToEdge:
+    """OpenSCENARIO's freespace: measured from the entity's bounding box."""
+
+    @staticmethod
+    def _reading(
+        place: CarlaWorldPose,
+        car: MagicMock,
+        distance_type: RelativeDistanceType = RelativeDistanceType.EUCLIDEAN,
+        signed: bool = False,
+        edge_to_edge: bool = True,
+    ) -> str:
+        condition = EntityPositionDistanceCondition(
+            entity_name="Car",
+            position=place,
+            value=1000.0,
+            rule=ComparisonRule.LESS_THAN,
+            distance_type=distance_type,
+            signed=signed,
+            edge_to_edge=edge_to_edge,
+            label="free",
+        )
+        result = condition.check(_world(car), 0.0)
+        assert result is not None
+        return result.message
+
+    def test_the_straight_line_runs_from_the_box(self) -> None:
+        place = CarlaWorldPose(x=100.0, y=0.0, z=0.0)
+        assert "10.00 m" in self._reading(place, _car(90.0, 0.0), edge_to_edge=False)
+        assert "7.50 m" in self._reading(place, _car(90.0, 0.0))
+        # Off a corner: from (92.5, 1.0) to (95.5, 5.0).
+        corner = CarlaWorldPose(x=95.5, y=5.0, z=0.0)
+        assert "5.00 m" in self._reading(corner, _car(90.0, 0.0))
+
+    def test_a_place_inside_the_box_is_no_distance_away(self) -> None:
+        place = CarlaWorldPose(x=91.0, y=0.5, z=0.0)
+        assert "0.00 m" in self._reading(place, _car(90.0, 0.0))
+
+    def test_along_the_lane_the_front_reaches_a_place_ahead(self) -> None:
+        place = CarlaWorldPose(x=100.0, y=3.0, z=0.0, yaw=0.0)
+        ahead = self._reading(
+            place, _car(90.0, 0.0), RelativeDistanceType.LONGITUDINAL, signed=True
+        )
+        assert "7.50 m" in ahead
+        past = self._reading(
+            place, _car(110.0, 0.0), RelativeDistanceType.LONGITUDINAL, signed=True
+        )
+        assert "-7.50 m" in past
+        # The front past the place, the origin not yet: negative, as ssv2
+        # reads it, not 0 until the rear has gone by.
+        passing = self._reading(
+            place, _car(99.0, 0.0), RelativeDistanceType.LONGITUDINAL, signed=True
+        )
+        assert "-1.50 m" in passing
+
+    def test_across_the_lane_the_side_reaches_it(self) -> None:
+        place = CarlaWorldPose(x=100.0, y=3.0, z=0.0, yaw=0.0)
+        assert "2.00 m" in self._reading(
+            place, _car(90.0, 0.0), RelativeDistanceType.LATERAL
+        )

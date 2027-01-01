@@ -192,8 +192,16 @@ Where the frameworks differ, the document does what ssv2 does:
   Along it, it is signed, as ssv2 reads the position's lane position relative
   to the entity's: positive while the position is ahead, negative once the
   entity is past it (`signed`). A `greaterThan 0` is "not there yet", which
-  measured unsigned held after the entity had passed the place. Its
-  `freespace` is not carried over: it is measured from the entity's centre.
+  measured unsigned held after the entity had passed the place. With
+  `freespace` (in any coordinate system) it is measured from the entity's
+  bounding box (`edge_to_edge`): the straight line to the nearest point of the
+  box (0 with the place inside it, where ssv2 measures nothing), across the
+  lane what is left beyond the box's reach, and along it, as ssv2 measures it,
+  from the front to a place ahead of the entity's origin and from the rear to
+  one behind, negative once the front is past it. In the entity's own frame a
+  free-space longitudinal or lateral distance is measured as the straight line
+  from its box (warned of). A position off its lane's centre (`offset`) is
+  measured to that point (`t`).
 * A `RelativeClearanceCondition` is measured along the roads, in every lane of
   them, as ssv2 does without a `RelativeLaneRange`; one with a range is left
   out. Its `oppositeLanes`, which ssv2 reads and does not use, is not

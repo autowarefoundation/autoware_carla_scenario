@@ -826,6 +826,7 @@ def build_distance_condition(
         distance_type=RelativeDistanceType[str(params["distance_type"])],
         label=compiled.label,
         signed=params["signed"],
+        edge_to_edge=params["edge_to_edge"],
     )
 
 

@@ -11522,7 +11522,8 @@
         "unit": "m",
         "details": [
           "s",
-          "t"
+          "t",
+          "edge_to_edge"
         ]
       },
       "fields": [
@@ -11688,6 +11689,21 @@
           "options": [],
           "unit": "",
           "help": "Along the place's lane only: how far the place is ahead of the subject, negative once the subject is past it -- so more than 0 reads not yet there.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "edge_to_edge",
+          "label": "From its bounding box",
+          "kind": "bool",
+          "default": false,
+          "options": [],
+          "unit": "",
+          "help": "Measure from the subject's bounding box rather than its centre: 0 with the place inside it; along or across the lane, beyond the box's reach that way.  OpenSCENARIO's freespace.",
           "required": false,
           "place": "watched",
           "item_fields": [],
