@@ -516,6 +516,7 @@ def test_a_map_only_the_given_files_have_is_run_on_the_files(
             "xodr_path": "/m/map.xodr",
             "projector_type": None,
             "overwrite_xodr": False,
+            "generate_xodr": False,
             "no_3d_model_lanelet_ids": [7],
         }
     finally:

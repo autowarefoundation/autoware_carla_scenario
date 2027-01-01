@@ -193,6 +193,9 @@ map:
   # Install xodr_path into the CARLA map's assets before loading it
   # (map=nishishinjuku turns it on; docs/architecture.md).
   overwrite_xodr: false
+  # Convert the Lanelet2 map to OpenDRIVE with roadgen when the map has none and
+  # is no CARLA town's, to run on server=mini_carla (docs/maps.md).
+  generate_xodr: false
   # The CARLA content pack the map is mounted from, e.g.
   #   map.pack=OWNER/REPO/PACK@VERSION      (hf:OWNER/REPO/... on Hugging Face)
   # and the SHA-256 that pins it to one artifact (docs/content_packs.md).

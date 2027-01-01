@@ -9,7 +9,8 @@ An explicitly configured path always wins over the source, which is what keeps
 ``map.xodr_path=/tmp/patched.xodr`` working as an override: the source says
 where the map *lives*, not what a run is forbidden to replace.
 
-Nothing here imports CARLA, Lanelet2 or Hydra.
+Nothing here imports CARLA, Lanelet2 or Hydra -- but ``map.generate_xodr`` has a
+map converted, which does (:mod:`.derived_opendrive`).
 """
 
 from __future__ import annotations
@@ -192,6 +193,11 @@ def resolve_map_paths(
     unless ``xodr_path`` or the map directory names one.  Without
     *allow_fetch* the pack is not fetched, and only the reference is kept.
 
+    ``map.generate_xodr`` has the OpenDRIVE converted from the Lanelet2 map
+    (:func:`~...maps.derived_opendrive.opendrive_from_lanelet2`) where none of
+    these names one.  One taken from a CARLA town is then not used: the switch
+    says the map's roads are not a town's.
+
     Args:
         map_config: The ``map`` config group, in any of the shapes
             :func:`map_setting` reads.
@@ -204,8 +210,12 @@ def resolve_map_paths(
     Raises:
         ValueError: If a setting is a boolean or neither text nor a number
             (:func:`map_setting`), or ``map.overwrite_xodr`` is not a switch
-            (:func:`_flag`), naming the key and the value; or
-            ``map.pack_sha256`` is set without ``map.pack``.
+            (:func:`_flag`), naming the key and the value;
+            ``map.pack_sha256`` is set without ``map.pack``; or
+            ``map.generate_xodr`` is set and there is no Lanelet2 map, or it
+            cannot be converted.
+        FileNotFoundError, ImportError: If ``map.generate_xodr`` is set and the
+            Lanelet2 file does not exist, or roadgen is not installed.
         MapSourceError, MapCacheError, MapResolutionError: If ``map.source``
             or ``map.directory`` is set and cannot be resolved.
         MapPackError: If ``map.pack`` is set and the pack cannot be fetched
@@ -258,8 +268,21 @@ def resolve_map_paths(
         allow_fetch=allow_fetch,
         refresh=refresh,
     )
-    if pack is None:
+    if pack is not None:
+        paths = _with_pack(paths, pack, pack_sha256, pack_repository, pack_xodr)
+    if not _flag(map_config, "generate_xodr"):
         return paths
+    return _with_generated_xodr(paths, fetched=allow_fetch or refresh)
+
+
+def _with_pack(
+    paths: MapPaths,
+    pack: str,
+    pack_sha256: Optional[str],
+    pack_repository: Optional[str],
+    pack_xodr: Optional[Path],
+) -> MapPaths:
+    """*paths* with the content pack the map is mounted from, and its OpenDRIVE."""
     if pack_xodr is not None and (paths.xodr_path is None or paths.xodr_is_derived):
         # The OpenDRIVE the pack's map was cooked from: what CARLA runs, so
         # it is read rather than one read back out of the loaded world.
@@ -267,6 +290,34 @@ def resolve_map_paths(
     return replace(
         paths, pack=pack, pack_sha256=pack_sha256, pack_repository=pack_repository
     )
+
+
+def _with_generated_xodr(paths: MapPaths, fetched: bool) -> MapPaths:
+    """*paths* with the OpenDRIVE ``map.generate_xodr`` asks for.
+
+    One the config names or the map ships is kept.  Unless *fetched*, a map may
+    have no Lanelet2 file only because its source is not here yet.
+    """
+    if paths.xodr_path is not None and not paths.xodr_is_derived:
+        logger.info(
+            "map.generate_xodr: the map has an OpenDRIVE, %s; none is generated",
+            paths.xodr_path,
+        )
+        return paths
+    if paths.lanelet2_path is None:
+        if not fetched:
+            return paths
+        raise ValueError(
+            "map.generate_xodr converts the map's Lanelet2 map to OpenDRIVE, but no "
+            "Lanelet2 map is named: set map.lanelet2_path, map.directory or map.source"
+        )
+    # Imported here: it reads the map with Lanelet2 and roadgen.
+    from .derived_opendrive import opendrive_from_lanelet2  # noqa: PLC0415
+
+    generated = opendrive_from_lanelet2(
+        paths.lanelet2_path, paths.name, paths.projector_type
+    )
+    return replace(paths, xodr_path=generated, xodr_is_derived=False)
 
 
 def _resolve(

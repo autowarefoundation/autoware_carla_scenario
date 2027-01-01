@@ -1608,6 +1608,7 @@ def test_a_spawn_and_a_despawn_are_written_on_their_tick(tmp_path) -> None:
     recorder.record(world, 2.0)
     recorder.record_spawn("npc1_enters", "npc1", 7)
     recorder.record_spawn("npc2_enters", "npc2", -1)
+    recorder.record_spawn("replay", "replay1", 9, "track-1")
     recorder.record_despawn("npc1_leaves", "npc1", 7)
     recorder.close()
 
@@ -1628,6 +1629,15 @@ def test_a_spawn_and_a_despawn_are_written_on_their_tick(tmp_path) -> None:
             "label": "npc2_enters",
             "entity": "npc2",
             "id": None,
+        },
+        {
+            "type": "spawn",
+            "frame": 140,
+            "t": 2.0,
+            "label": "replay",
+            "entity": "replay1",
+            "id": 9,
+            "track": "track-1",
         },
         {
             "type": "despawn",
