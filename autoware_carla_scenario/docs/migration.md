@@ -1,5 +1,34 @@
 # Migrating
 
+## A path through a junction that turns round is a `u_turn`
+
+A junction path's `turn` and a crossing pose's, a `cross:` anchor's and a
+Set Traffic Signal card's `route_turn` take `u_turn`, and the Turn at
+Junction card's `direction` too (#3608): another vehicle turns round in the
+junction, through a U-turn lanelet the map has, else along a turn laid from
+the end of its approach lane
+([Turning round in a junction](trajectory.md#turning-round-in-a-junction-turn-at-junction-u_turn)).
+
+- **A U-turn lanelet is no longer `left` or `right`.** A path through a
+  junction whose end faces at least 135 degrees from its start and that
+  leaves onto the road it came in on, the other way, is classed `u_turn`,
+  whatever its `turn_direction` tag says: `paths: [{turn: left}]`, a
+  crossing pose's `turn: left` and `route_turn: left` no longer pick it
+  (name `u_turn`), and the ego's way through a junction is never one, with
+  any `turn`. A loop that leaves onto another road (a car park's) is
+  unchanged. The fixture map has no U-turn lanelet, so nothing written for
+  it changes.
+- **The ego does not turn round**: `turn: u_turn` on a junction segment, and
+  a Turn at Junction card with `direction: u_turn` on the ego, are refused
+  with a message saying so.
+- **The Turn at Junction card has three more fields**, `speed_ms` (default
+  3), `radius_m` (default empty) and `distance_after_m` (default 10), which
+  only a U-turn reads; `TurnAction` takes `speed`, `radius` and
+  `distance_after`. A card written before is unchanged.
+- **`TurnDirection` has a `U_TURN` member**, which no traffic backend's
+  `turn_at_junction` takes (a `ValueError`): code that maps every member
+  to something of its own has one more to map.
+
 ## A construction zone card's side takes offside
 
 A `construction_zone` or `urban_construction_zone` card's `side`, and the

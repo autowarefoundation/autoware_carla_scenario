@@ -184,6 +184,11 @@ class TurnDirection(enum.Enum):
     #: Straight on through the junction: what a vehicle left to choose for
     #: itself (the TrafficManager's autopilot) may not do.
     STRAIGHT = "straight"
+    #: Turn round in the junction, back onto the approach road the other way
+    #: (#3608).  Not a backend's: :class:`~..actions.turn.TurnAction` lays the
+    #: path itself (:class:`~..actions.junction_u_turn.JunctionUTurnAction`),
+    #: so no backend's ``turn_at_junction`` is asked for it.
+    U_TURN = "u_turn"
 
 
 class SimulationFidelity(enum.Enum):

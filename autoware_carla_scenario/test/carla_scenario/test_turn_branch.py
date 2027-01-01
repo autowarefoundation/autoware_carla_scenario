@@ -30,7 +30,10 @@ _BRANCHES = {
 }
 
 
-@pytest.mark.parametrize("direction", list(TurnDirection))
+# A U-turn is no backend's to pick: TurnAction lays its path itself (#3608).
+@pytest.mark.parametrize(
+    "direction", [d for d in TurnDirection if d is not TurnDirection.U_TURN]
+)
 def test_each_direction_takes_its_own_way_out(direction: TurnDirection) -> None:
     picked = _pick_branch(_wp(0.0), list(_BRANCHES.values()), direction)
     assert picked is _BRANCHES[direction.value]

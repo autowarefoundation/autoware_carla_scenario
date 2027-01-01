@@ -112,6 +112,7 @@ __all__ = [
     "OPPOSITE_MIN_TURN_DEG",
     "OPPOSITE_SEARCH_M",
     "StopLineLanelet",
+    "U_TURN_MIN_DEG",
     "UnsignalledStopLine",
     "approach_of",
     "junction_turn",
@@ -184,6 +185,17 @@ _MAX_ABREAST_HOPS = 20
 _MAX_JUNCTION_HOPS = 4
 #: How far (m) a path's road is walked before and after its junction.
 PATH_REACH_MAX_M = 500.0
+#: The least heading change (deg) of a path through a junction that turns
+#: round (:meth:`MapFeatures.u_turn_exit`): its end faces back about the way
+#: it came in.
+U_TURN_MIN_DEG = 135.0
+#: How far back (m) from the end of a U-turn's approach lane the lanes
+#: running the other way abreast of it are looked for.
+_U_TURN_PROBES_M = (1.0, 5.0, 10.0)
+#: How far on (m) the road a U-turn leaves onto is walked for a lanelet
+#: abreast of its approach lane: the two directions of a road are not always
+#: split into lanelets at the same place.
+_U_TURN_EXIT_REACH_M = 30.0
 #: Lanelet subtypes that are not for vehicles.
 #: Lanelets a pedestrian walks, by subtype.
 _WALKABLE = frozenset({"crosswalk", "walkway", "stairs"})
@@ -238,6 +250,8 @@ class JunctionMember:
         approach: ``same``, ``left``, ``right`` or ``opposite``
             (:func:`approach_of`), by that lanelet's heading.
         turn: The turn of the whole path through the junction:
+            ``u_turn`` for one that turns round onto the road it came from,
+            the other way (:meth:`MapFeatures.u_turn_exit`), else
             ``straight``, or the one non-straight ``turn_direction`` of its
             lanelets (``mixed`` for both ways).
         conflicts: Whether any lanelet of the path conflicts with the ego's
@@ -1674,7 +1688,11 @@ class MapFeatures:
             if int(first.id) in own:
                 continue  # a branch off the ego's own way
             approach = approach_of(entry_heading, _start_heading(first))
-            turn = junction_turn(self, path)
+            turn = (
+                "u_turn"
+                if self.u_turn_exit(path) is not None
+                else junction_turn(self, path)
+            )
             key = (int(first.id), turn)
             conflicts = any(int(ll.id) in direct for ll in path)
             known = paths.get(key)
@@ -1684,6 +1702,94 @@ class MapFeatures:
                 lanelet=first, approach=approach, turn=turn, conflicts=conflicts
             )
         return [paths[key] for key in sorted(paths)]
+
+    def u_turn_exit(
+        self,
+        path: Sequence[ConstLanelet],
+        entry: Optional[ConstLanelet] = None,
+    ) -> Optional[ConstLanelet]:
+        """The lanelet a path through a junction turns round onto, or ``None``
+        for a path that does not turn round.
+
+        *path* is a run of junction lanelets, in order.  It turns round when
+        its end faces at least :data:`U_TURN_MIN_DEG` from where its first
+        lanelet starts, and a lanelet it leaves onto (a successor of its
+        last, outside the junction) is of the road it came in on, the other
+        way: that lanelet, or one straight on from it within
+        :data:`_U_TURN_EXIT_REACH_M`, is a lane running the other way
+        abreast of the approach lane (*entry*, by default the lane leading
+        into *path*, :meth:`straightest_previous`) near its end
+        (:data:`_U_TURN_PROBES_M` back from it, :meth:`lanes_across`).  A
+        loop through a car park back onto another road is no U-turn.
+        """
+        if not path:
+            return None
+        turned = normalize_angle_rad(_end_heading(path[-1]) - _start_heading(path[0]))
+        if abs(math.degrees(turned)) < U_TURN_MIN_DEG:
+            return None
+        if entry is None:
+            entry = self.straightest_previous(path[0])
+        if entry is None or self.is_junction(entry):
+            return None
+        points = _centreline(entry)
+        length = self.length(entry)
+        opposite: set[int] = set()
+        for back in _U_TURN_PROBES_M:
+            x, y = _point_at(points, max(0.0, length - back))
+            opposite |= {
+                int(ll.id) for ll, same in self.lanes_across(entry, x, y) if not same
+            }
+        if not opposite:
+            return None
+        for leaving in self.following(path[-1]):
+            if self.is_junction(leaving):
+                continue
+            current: Optional[ConstLanelet] = leaving
+            walked = 0.0
+            seen: set[int] = set()
+            while current is not None and int(current.id) not in seen:
+                on: ConstLanelet = current
+                if int(on.id) in opposite:
+                    return leaving
+                seen.add(int(on.id))
+                walked += self.length(on)
+                if walked > _U_TURN_EXIT_REACH_M:
+                    break
+                current = self.straightest_following(on)
+        return None
+
+    def u_turn_paths(
+        self, approach: ConstLanelet
+    ) -> list[tuple[list[ConstLanelet], ConstLanelet]]:
+        """The paths through the junction at the end of *approach* that turn
+        round (:meth:`u_turn_exit`), each with the lanelet it leaves onto:
+        every run of junction lanelets from a successor of *approach*, at
+        most :data:`_MAX_JUNCTION_HOPS` long, shortest first (then by ids).
+        """
+        found: list[tuple[list[ConstLanelet], ConstLanelet]] = []
+        stack: list[list[ConstLanelet]] = [
+            [ll] for ll in self.following(approach) if self.is_junction(ll)
+        ]
+        while stack:
+            path = stack.pop()
+            after = [ll for ll in self.following(path[-1]) if self.is_junction(ll)]
+            onward = [
+                ll
+                for ll in after
+                if all(int(ll.id) != int(p.id) for p in path)
+                and len(path) < _MAX_JUNCTION_HOPS
+            ]
+            stack.extend([*path, ll] for ll in onward)
+            leaving = self.u_turn_exit(path, approach)
+            if leaving is not None:
+                found.append((path, leaving))
+        found.sort(
+            key=lambda item: (
+                math.fsum(self.length(ll) for ll in item[0]),
+                [int(ll.id) for ll in item[0]],
+            )
+        )
+        return found
 
     def _member_paths(
         self, way: Sequence[ConstLanelet]

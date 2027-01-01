@@ -1051,8 +1051,8 @@ When the card fires it is an error, saying why, for a vehicle
 
 - on a lanelet that is no road (a crosswalk, a walkway, a bicycle lane, a
   shoulder or a parking space);
-- in a junction: this card turns round mid-block (a junction path's
-  `turn: u_turn` is not supported yet);
+- in a junction: this card turns round mid-block (a **Turn at Junction**
+  card with `direction: u_turn` turns round in one, below);
 - not running along its lane: its heading more than 45 degrees
   (`MAX_LANE_HEADING_DEG`) off its lane's -- one across the road, or the
   wrong way round on it;
@@ -1102,6 +1102,71 @@ vehicle: the ego and a pedestrian are document errors (at run time the ego
 is refused when the action is made, a pedestrian with one warning). Its run
 is paced by its speed, so a **Change Path Speed** or an **Arrive Together**
 card retimes it, as it retimes a Reverse card's.
+
+### Turning round in a junction: Turn at Junction `u_turn`
+
+A vehicle that turns round in the junction in front of the ego -- back onto
+the road it came in on, the other way -- is a **Turn at Junction** card with
+`direction: u_turn` (`TurnAction(entity_name, TurnDirection.U_TURN, ...)`,
+which makes a `JunctionUTurnAction`; #3608). No traffic backend is asked, as
+it is for `left`, `right` and `straight`: the card lays the path itself when
+it fires and places the vehicle along it at `speed_ms` m/s (default 3),
+then on along the lane it turned round onto for `distance_after_m` metres
+(default 10), where it stops and the card ends.
+
+```yaml
+- id: car_turns_round
+  type: turn
+  actor: car
+  params: {direction: u_turn, speed_ms: 4.0, distance_after_m: 15.0}
+  trigger:
+    type: entity_distance
+    params: {source: car, target: ego, rule: less_than, distance: 40.0}
+```
+
+The path (`junction_u_turn_plan`) is, from where the vehicle stands:
+
+- along its lane's centreline, straight on at forks, to the **end of the
+  approach lane** of the next junction within `search_distance` metres
+  (default 200): the U-turn starts there;
+- then **through the map's U-turn lanelets** there, where it has them: a
+  run of junction lanelets from the approach lane whose end faces at least
+  135 degrees from where it starts and which leaves onto the approach road,
+  the other way (`MapFeatures.u_turn_paths`; the shortest of several). A
+  route search asks for a junction with one with `paths: [{approach: ...,
+  turn: u_turn}]` ([Logical scenarios](logical_scenarios.md));
+- **else along a laid turn**: from the approach lane's end, facing the way
+  it goes, to the lane running the other way abreast of it (what a route
+  search calls the opposite lane; on the left in right-hand traffic),
+  facing the way that lane goes -- two arcs of `radius_m` and a straight
+  leg, the U-Turn card's path (`u_turn_path`), into the junction ahead. With
+  `radius_m` left out the radius is the largest that fits, half the
+  distance across to the opposite lane's centreline (kinematic: tighter
+  than a real car turns); a `radius_m` the vehicle turns no tighter than,
+  wider than that, is refused (no three-point turn). The turn has to keep
+  within 0.3 m of a lanelet of the road -- the lanes across the approach
+  lane's end, both ways, and the lanelets joined to them as far as the turn
+  reaches, the junction's among them -- and cross no barrier;
+- then on along the lane it turned round onto for `distance_after_m`.
+
+When the card fires it is an error, saying why, for a vehicle on a lanelet
+that is no road, in a junction already, or not running along its lane
+(more than 45 degrees off it); with no junction within `search_distance`
+(or the lane ending first); and -- where the map has no U-turn lanelet from
+that approach lane, which the message says too -- with no lane running the
+other way beside the approach lane (a one-way road), one running about the
+same way, no room for the vehicle (the opposite lane's centreline less than
+its width, or 2 m, across), a `radius_m` that does not fit, or a turn that
+would leave the road or cross a barrier; or an exit lane that ends before
+`distance_after_m`.
+
+The rest is the U-Turn card's: a trajectory run in `position` mode, the
+indicator towards the turn on while it runs, stopped on the brake at the
+end, retimed by a **Change Path Speed** or an **Arrive Together** card. It is
+for another vehicle: the ego is a document error (and refused when the
+action is made), and a route search never gives the ego a way through a
+junction that turns round. `speed_ms`, `radius_m` and `distance_after_m` are
+read by a U-turn only.
 
 ### When a road user leaves: `DespawnAction`
 
