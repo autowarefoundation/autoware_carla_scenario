@@ -486,6 +486,10 @@ class _Search:
         f = self.features
         if seg.turn != "any" and junction_turn(f, way) != seg.turn:
             return False
+        # The ego does not turn round (#3608): a way through that does is
+        # another vehicle's (a path with turn u_turn), whatever its tags say.
+        if f.u_turn_exit(way, entry) is not None:
+            return False
         if seg.length.min is not None or seg.length.max is not None:
             if not seg.length.contains(math.fsum(f.length(ll) for ll in way)):
                 return False

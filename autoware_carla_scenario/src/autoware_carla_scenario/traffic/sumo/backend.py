@@ -140,6 +140,7 @@ from ..base import (
     TurnDirection,
     actor_destroyed,
     check_background_speed,
+    refuse_u_turn,
 )
 from ..config import TrafficManagerBackendConfig
 from ..fidelity import FidelityCandidate, MesoscopicConfig, plan_fidelity
@@ -2648,7 +2649,13 @@ class SumoTrafficBackend(TrafficBackend):
     def turn_at_junction(
         self, entity: Any, world: Any, direction: TurnDirection, **kwargs: Any
     ) -> None:
-        """Route *entity* *direction* at the next junction offering that turn."""
+        """Route *entity* *direction* at the next junction offering that turn.
+
+        Raises:
+            ValueError: For :attr:`TurnDirection.U_TURN`, which no backend
+                makes (:func:`~..base.refuse_u_turn`).
+        """
+        refuse_u_turn(direction, "SumoTrafficBackend")
         if self._held_at_goal(entity, f"a {direction.value} turn"):
             return
         if self._id_of(entity) is None and self._tm_drives_scenario:

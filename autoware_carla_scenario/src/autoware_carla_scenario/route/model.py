@@ -84,6 +84,7 @@ __all__ = [
     "TRAFFIC_SIDES",
     "TRISTATE",
     "TURNS",
+    "U_TURN",
     "anchor_needs_map",
     "anchor_problem",
     "by_traffic",
@@ -183,8 +184,13 @@ APPROACHES: tuple[str, ...] = ("left", "right", "opposite")
 #: ego's own (another lane of it), :data:`APPROACHES`, and
 #: :data:`TRAFFIC_NAMES`.
 PATH_APPROACHES: tuple[str, ...] = ("same", *APPROACHES, *TRAFFIC_NAMES)
+#: A path through a junction that turns round: its heading changes by at
+#: least ``U_TURN_MIN_DEG`` along it, whichever road it leads onto
+#: (:meth:`~.geometry.MapFeatures.u_turn_exit`).  Only
+#: another vehicle's path takes it, never the ego's way (:data:`TURNS`).
+U_TURN = "u_turn"
 #: The ways a path through a junction turns (and :data:`TRAFFIC_NAMES`).
-PATH_TURNS: tuple[str, ...] = ("left", "right", "straight", *TRAFFIC_NAMES)
+PATH_TURNS: tuple[str, ...] = ("left", "right", "straight", *TRAFFIC_NAMES, U_TURN)
 #: The legs of a junction a crosswalk may cross.
 CROSSWALK_LEGS: tuple[str, ...] = ("entry", "exit")
 
@@ -567,7 +573,12 @@ class JunctionPathSpec:
     Attributes:
         approach: One of :data:`PATH_APPROACHES` (``kerb`` and ``offside``
             named by the traffic, :data:`TRAFFIC_NAMES`).
-        turn: One of :data:`PATH_TURNS`.
+        turn: One of :data:`PATH_TURNS`.  ``u_turn`` is a path the map
+            has that turns round: its heading changes by at least
+            ``U_TURN_MIN_DEG`` along it, whichever road it leads onto
+            (:meth:`~.geometry.MapFeatures.u_turn_exit`), whatever its
+            ``turn_direction`` tags say: such a path is not ``left`` or
+            ``right``.
         before: Metres of road before the path enters the junction, back to
             the junction before it or a dead end (straightest predecessors).
         after: Metres of road after it leaves the junction, on to the next
@@ -908,6 +919,12 @@ def _parse_segment(index: int, raw: Any) -> "LaneSegmentSpec | JunctionSegmentSp
         unknown = sorted(set(raw) - _JUNCTION_KEYS)
         if unknown:
             raise ValueError(f"{where}: a junction segment does not take {unknown}")
+        if raw.get("turn") == U_TURN:
+            raise ValueError(
+                f"{where}.turn: the ego does not make a U-turn; u_turn is for "
+                "another vehicle's path through the junction (paths: "
+                "[{approach: ..., turn: u_turn}])"
+            )
         turn = _choice(f"{where}.turn", raw.get("turn"), TURNS, "any")
         form = _choice(f"{where}.form", raw.get("form"), FORMS, "any")
         values: dict[str, Any] = {

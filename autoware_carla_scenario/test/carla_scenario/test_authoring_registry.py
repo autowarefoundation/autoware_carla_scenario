@@ -65,8 +65,10 @@ class TestSpecCoverage:
         # Every action the runtime has is authorable.  `HoldPostureAction` is
         # authored as the pedestrian entity's `posture`, not as a card: the
         # run registers one for it (BaseScenario.register_pedestrian, #3577).
+        # `JunctionUTurnAction` is the Turn at Junction card's, with
+        # `direction: u_turn`: `TurnAction(...)` makes one (#3608).
         self._assert_every_class_is_built(
-            actions, BaseAction, {"HoldPostureAction"}, "action"
+            actions, BaseAction, {"HoldPostureAction", "JunctionUTurnAction"}, "action"
         )
 
     def test_reissue_never_reaches_the_authoring_surface(self) -> None:

@@ -497,6 +497,11 @@ def _check_field(
             )
 
 
+#: The Turn at Junction card's fields only a U-turn reads
+#: (``direction: u_turn``): a left, right or straight turn ignores them.
+_U_TURN_ONLY_FIELDS = frozenset({"speed_ms", "radius_m", "distance_after_m"})
+
+
 def _check_bounds(
     out: _Collector,
     path: str,
@@ -1273,6 +1278,20 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
                 f"{' or '.join(spec.actor_kinds)}.",
                 node.id,
             )
+        elif (
+            kind
+            and actor_kind(kind) == "ego"
+            and not left_out
+            and node.type == "turn"
+            and _value(node, "direction") == "u_turn"
+        ):
+            # The action refuses it too, when it is made (#3608).
+            out.error(
+                f"{path}.direction",
+                f"{spec.title} with direction u_turn is for another vehicle: "
+                "the ego does not make a U-turn.",
+                node.id,
+            )
     elif node.actor is not None and spec.scope == "environment":
         # Hand-written or exported YAML: the editor clears it on save.  Said
         # because the field reads as if the card were the entity's own, to be
@@ -1303,7 +1322,18 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
             node.id,
         )
 
+    loose = (
+        _U_TURN_ONLY_FIELDS
+        if node.type == "turn" and _value(node, "direction") != "u_turn"
+        else frozenset()
+    )
     for field_spec in spec.fields:
+        if field_spec.name in loose:
+            # Read by a U-turn alone: on a left, right or straight card it is
+            # ignored, so only its type is checked, not its bounds (#3608).
+            field_spec = replace(
+                field_spec, minimum=None, exclusive_minimum=None, maximum=None
+            )
         _check_field(out, path, field_spec, node.params, refs, node.id)
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
     _check_searches(out, path, spec, node)
@@ -3157,14 +3187,16 @@ def _paces_by_speed(action: ActionNode) -> bool:
 def _speed_paced_actors(document: ScenarioDocument) -> set[str]:
     """The actors a card moves along a path paced by a speed: a *Set Goal*
     card in Follow or Position mode, untimed and ungated, or a *Reverse* or
-    a *U-Turn* card (a Position run at its speed), which a *Change Path
-    Speed* or an *Arrive Together* card can retime."""
+    a *U-Turn* card or a *Turn at Junction* card's U-turn (a Position run
+    at its speed), which a *Change Path Speed* or an *Arrive Together* card
+    can retime."""
     return {
         str(action.actor)
         for action in document.actions
         if action.actor is not None
         and (
             action.type in ("reverse", "u_turn")
+            or (action.type == "turn" and _value(action, "direction") == "u_turn")
             or (action.type == "routing" and _paces_by_speed(action))
         )
     }

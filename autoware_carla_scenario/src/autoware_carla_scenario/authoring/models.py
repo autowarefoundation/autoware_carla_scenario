@@ -282,6 +282,18 @@ def _refuse_bool(value: Any) -> Any:
     return value
 
 
+def _refuse_ego_u_turn(value: Any) -> Any:
+    """Refuse ``u_turn`` for the ego's own way through a junction (#3608):
+    another vehicle's path takes it (:class:`JunctionPath`), as the route
+    search refuses it (``route.model.parse_route_search``)."""
+    if value == "u_turn":
+        raise ValueError(
+            "the ego does not make a U-turn; u_turn is for another vehicle's "
+            "path through the junction (paths: [{approach: ..., turn: u_turn}])"
+        )
+    return value
+
+
 def _refuse_bool_items(value: Any) -> Any:
     """Refuse ``true`` / ``false`` among a list of numbers (ids), as
     :func:`_refuse_bool` does one (#2914)."""
@@ -1995,7 +2007,9 @@ class JunctionPath(_Node):
     """
 
     approach: Literal["same", "left", "right", "opposite", "kerb", "offside"]
-    turn: Literal["left", "right", "straight", "kerb", "offside"]
+    #: ``u_turn``: a path the map has that turns round onto the approach
+    #: road, the other way (#3608).
+    turn: Literal["left", "right", "straight", "kerb", "offside", "u_turn"]
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
@@ -2018,6 +2032,7 @@ class JunctionSegment(_Node):
     """
 
     kind: Literal["junction"] = "junction"
+    #: Never ``u_turn``: the ego does not turn round (#3608).
     turn: Literal["any", "left", "right", "straight", "kerb", "offside"] = "any"
     traffic_light: Tristate = "any"
     traffic_light_arrow: Tristate = "any"
@@ -2063,6 +2078,9 @@ class JunctionSegment(_Node):
         "private",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
+    _no_u_turn = field_validator("turn", mode="before")(
+        classmethod(lambda cls, v: _refuse_ego_u_turn(v))
+    )
 
     def summary(self) -> str:
         """One line for the editor: what this segment asks for."""
