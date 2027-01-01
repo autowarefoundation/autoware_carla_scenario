@@ -1123,6 +1123,74 @@ def test_the_threat_numbers_are_the_required_accelerations_over_the_most(
     assert values["crime_stn"] == pytest.approx(abs(values["crime_a_lat_req_mps2"]) / 8.0, abs=1e-3)
 
 
+def _stopped_lead(right: float, drift_right: float = 0.0) -> Actor:
+    """A car stopped 30 m ahead of the ego of :func:`_a_lat_req`, *right*
+    metres right of the ego's line, moving *drift_right* m/s to the right."""
+    lead = on_road(80, 1.75 + right, 0.0, 2)
+    return replace(lead, vx=drift_right * SIN, vy=-drift_right * COS)
+
+
+def _a_lat_req(evaluator: Evaluator, lead: Actor) -> dict[str, float]:
+    ego = on_road(50, 1.75, 10.0, 1)
+    values, errors = evaluator.evaluate(
+        ego, [lead], ["crime_ttc_s", "crime_a_lat_req_mps2", "crime_stn"]
+    )
+    assert errors == {}
+    assert values["crime_ttc_s"] == pytest.approx(2.55, abs=0.01)
+    assert values["crime_stn"] == pytest.approx(values["crime_a_lat_req_mps2"] / 8.0, abs=1e-3)
+    return values
+
+
+# Jansson's required lateral acceleration (2005, Sec. 5.3.8): the ego at
+# 10 m/s, a car stopped 30 m ahead (TTC 2.55 s), the two half widths 1.8 m.
+_TTC_SQ = 2.55**2
+
+
+def test_a_lat_req_of_a_centred_lead_clears_it_by_the_two_half_widths(
+    evaluator: Evaluator,
+) -> None:
+    values = _a_lat_req(evaluator, _stopped_lead(0.0))
+    assert values["crime_a_lat_req_mps2"] == pytest.approx(2 * 1.8 / _TTC_SQ, abs=0.01)  # 0.55
+
+
+@pytest.mark.parametrize("right", [1.2, -1.2], ids=["right", "left"])
+def test_a_lat_req_of_an_offset_lead_clears_it_on_the_near_side(
+    evaluator: Evaluator, right: float
+) -> None:
+    """The lateral distance is the ego's to the other road user, not the
+    ego's to itself (#3404): a lead 1.2 m off the ego's line is cleared by
+    steering the 0.6 m left to its near side, whichever side it is on."""
+    values = _a_lat_req(evaluator, _stopped_lead(right))
+    assert values["crime_a_lat_req_mps2"] == pytest.approx(2 * (1.8 - 1.2) / _TTC_SQ, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("right", "drift_right", "expected"),
+    [
+        # Centred, drifting right 0.3 m/s: 0.77 m right at TTC, so the ego
+        # clears its left edge by steering 1.8 - 0.77 m left.
+        (0.0, 0.3, 2 * (1.8 - 0.3 * 2.55) / _TTC_SQ),
+        # 1.2 m right, drifting left 0.3 m/s: 0.43 m right at TTC.
+        (1.2, -0.3, 2 * (1.8 - 1.2 + 0.3 * 2.55) / _TTC_SQ),
+        # Drifting out of the ego's path, 5.1 m (2 m/s) or 1.97 m (1.2 m
+        # off, 0.3 m/s) right at TTC, beyond the 1.8 m: the ego needs
+        # none, where Jansson's formula would steer it 3.3 m right, onto
+        # the lead's left edge (1.02 m/s^2), or 0.17 m right.
+        (0.0, 2.0, 0.0),
+        (1.2, 0.3, 0.0),
+    ],
+    ids=["centred-drifting-right", "right-drifting-in", "drifting-away", "right-drifting-away"],
+)
+def test_a_lat_req_reads_the_lead_moving_across_the_lane(
+    evaluator: Evaluator, right: float, drift_right: float, expected: float
+) -> None:
+    """The lateral relative velocity is taken across the lane in the turned
+    frame, not scaled by the sine of the lane's heading, about 0 there
+    (#3404)."""
+    values = _a_lat_req(evaluator, _stopped_lead(right, drift_right))
+    assert values["crime_a_lat_req_mps2"] == pytest.approx(expected, abs=0.01)
+
+
 OVERLAP_MEASURES = [
     "crime_hw_m",
     "crime_thw_s",
