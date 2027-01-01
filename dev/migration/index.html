@@ -2557,6 +2557,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-stl-driver-holds-a-low-velocity-limit-from-above" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The STL driver holds a low velocity limit from above
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3069,6 +3080,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-stl-driver-holds-a-low-velocity-limit-from-above" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The STL driver holds a low velocity limit from above
       
     </span>
   </a>
@@ -3633,6 +3655,23 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   metrics, the SLURM panel's helpers, <code>slurm.queue.availability</code> and
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
+</ul>
+<h2 id="the-stl-driver-holds-a-low-velocity-limit-from-above">The STL driver holds a low velocity limit from above<a class="headerlink" href="#the-stl-driver-holds-a-low-velocity-limit-from-above" title="Permanent link">&para;</a></h2>
+<p><code>stl_driver</code>'s <code>makes_progress</code> no longer pays for distance past what the
+target speed allows: holding it over the horizon, or, above it, slowing down
+to it as <code>speed_limit</code>'s reference does (<code>stl_driver/docs/RULES.md</code>,
+<code>makes_progress</code>; #3631). Under a low velocity limit -- a <code>set_speed</code> card's
+<code>velocity_limit_mps</code> -- the ego used to settle about 1 m/s over it, from
+either side: at 2 m/s, about 3 m/s from 12 m/s and 3.1
+from rest (in the core's closed loop). It now settles within the 0.5 m/s
+tolerance from either side.</p>
+<ul>
+<li><strong>A run with a <code>set_speed</code> card</strong> drives nearer the speed set, and, at a
+  low one, reaches a given point later; a criterion timed on the old, faster ego
+  may need its time loosened.</li>
+<li><strong>Cruising with no velocity limit</strong> is unchanged: the distance asked for
+  there leaves the surplus saturated well within what the target allows.
+  No setting changed.</li>
 </ul>
 <h2 id="the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more">The road ahead along the ego's lane ends at the horizon, one point more<a class="headerlink" href="#the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more" title="Permanent link">&para;</a></h2>
 <p>The route sent to the policy runs from level with the rig out to and
@@ -4334,7 +4373,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:19:17 UTC"><span class="timeago" datetime="2027-01-01T14:19:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:19:17 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:50:36 UTC"><span class="timeago" datetime="2027-01-01T14:50:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:50:36 UTC">2027-01-01</span>
   </span>
 
     
