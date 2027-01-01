@@ -26,7 +26,7 @@ use crate::passing::{
     choose_pass, find_stopped_obstacle, find_stopped_obstacle_in, is_parked, least_clearing_widen,
     on_any_box, pass_back_m, pass_offsets, pass_shift, room_shift, share_a_box,
     way_across_is_clear, way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep,
-    PassingHistory, SetOut, ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
+    PassingHistory, SetOut, ShiftRoom, Sight, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors, goes_on_green_arrow, pad_actors,
@@ -153,9 +153,24 @@ pub struct StepInput {
     /// over it ([`StlDriverConfig::across_side`]).
     #[serde(default)]
     pub driving_side: Option<String>,
+    /// How far from the ego the runtime reports road users, m, when it says
+    /// (the runtime's `actor_horizon_m`, or its forward sensors' range when
+    /// that is shorter): road beyond it is unseen, not empty. `None` -- or
+    /// infinite -- for unknown, and then road no reported actor covers
+    /// counts as empty, as it did before the runtime said (#3721).
+    #[serde(default, with = "crate::jsonf::opt")]
+    pub actor_range_m: Option<f64>,
 }
 
 impl StepInput {
+    /// The range road users are reported within, m, when the runtime gives
+    /// a finite one (`actor_range_m`); a negative one reads as 0.
+    pub fn actor_range(&self) -> Option<f64> {
+        self.actor_range_m
+            .filter(|m| m.is_finite())
+            .map(|m| m.max(0.0))
+    }
+
     /// The junction ahead, when the map says where it starts and ends.
     pub fn junction(&self) -> Option<JunctionSpan> {
         let entry_m = self
@@ -1193,6 +1208,13 @@ impl StlDriver {
             let back = pass_back_m(&self.config, geometry, *station0, o);
             PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
         });
+        // How far the runtime reports road users, when it says: the road
+        // beyond is unseen, and may hold one coming the other way at the
+        // limit (#3721).
+        let sight = input.actor_range().map(|range_m| Sight {
+            range_m,
+            unseen_speed_mps: self.config.unseen_traffic_speed_mps(input.speed_limit_mps),
+        });
         let clear = |o: &Obstacle, sweep: &PassSweep| {
             let to_rig = anchor.inverse();
             let velocities: Vec<P2> = input
@@ -1213,6 +1235,7 @@ impl StlDriver {
                 sweep,
                 geometry,
                 passing,
+                sight.as_ref(),
             )
         };
         // From its lane, a pass sets out at speed only with room left
@@ -1296,6 +1319,15 @@ impl StlDriver {
             if let Some(sweep) = &sweep {
                 scalars.set("pass_horizon_s", sweep.horizon_s);
                 scalars.set("pass_back_m", sweep.back_m - station0);
+                if let Some(sight) = &sight {
+                    // How far ahead the way round has to be seen, and how
+                    // far road users are reported.
+                    scalars.set(
+                        "pass_sight_needed_m",
+                        sweep.sight_needed_m(geometry, sight.unseen_speed_mps),
+                    );
+                    scalars.set("pass_sight_range_m", sight.range_m);
+                }
             }
         }
         if let Some(o) = &obstacle {

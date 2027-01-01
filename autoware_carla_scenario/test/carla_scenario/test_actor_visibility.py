@@ -19,6 +19,7 @@ from autoware_carla_scenario.driver.actor_visibility import (
     SensorView,
     StaticBackground,
     _Occluder,
+    reported_range_m,
     visible_actors,
 )
 from autoware_carla_scenario.driver.base import DriverClientConfig
@@ -54,6 +55,54 @@ def _front(fov: float = 90.0, range_m: float = 100.0) -> SensorView:
     return ActorSensorConfig(horizontal_fov_deg=fov, range_m=range_m).view(
         Pose.identity()
     )
+
+
+# ---------------------------------------------------------------------------
+# The one range a policy is told (#3721)
+# ---------------------------------------------------------------------------
+
+
+def test_a_sensor_sees_forward_when_its_view_takes_in_straight_ahead() -> None:
+    assert ActorSensorConfig().sees_forward
+    assert ActorSensorConfig(horizontal_fov_deg=120.0).sees_forward
+    assert ActorSensorConfig(yaw=-50.0, horizontal_fov_deg=120.0).sees_forward
+    assert not ActorSensorConfig(yaw=70.0, horizontal_fov_deg=120.0).sees_forward
+    assert not ActorSensorConfig(yaw=180.0, horizontal_fov_deg=90.0).sees_forward
+    assert ActorSensorConfig(yaw=540.0, horizontal_fov_deg=360.0).sees_forward
+    assert ActorSensorConfig(yaw=-360.0, horizontal_fov_deg=10.0).sees_forward
+
+
+def test_the_reported_range_is_the_longest_forward_sensors_capped_by_the_horizon() -> (
+    None
+):
+    """Without sensors, the horizon; with them, the longest range of one
+    that sees forward, no farther than the horizon; 0 when none does."""
+    front = ActorSensorConfig(
+        logical_id="front", horizontal_fov_deg=120.0, range_m=120.0
+    )
+    long_rear = ActorSensorConfig(
+        logical_id="rear", yaw=180.0, horizontal_fov_deg=90.0, range_m=300.0
+    )
+    roof = ActorSensorConfig(logical_id="roof", range_m=200.0)
+    assert reported_range_m(250.0) == 250.0
+    assert reported_range_m(math.inf) == math.inf
+    assert reported_range_m(250.0, (front, long_rear)) == 120.0
+    assert reported_range_m(250.0, (front, roof)) == 200.0
+    assert reported_range_m(150.0, (front, roof)) == 150.0
+    assert reported_range_m(250.0, (long_rear,)) == 0.0
+    unbounded = ActorSensorConfig(logical_id="far", range_m=math.inf)
+    assert reported_range_m(250.0, (unbounded,)) == 250.0
+
+
+def test_the_configs_actor_range_follows_what_the_policy_is_sent() -> None:
+    """``DriverClientConfig.actor_range_m``: the reduction above, 0 without
+    the road users in the report, and none without a report."""
+    assert DriverClientConfig().actor_horizon_m == 300.0
+    assert DriverClientConfig().actor_range_m == 300.0
+    sensors = (ActorSensorConfig(horizontal_fov_deg=120.0, range_m=120.0),)
+    assert DriverClientConfig(actor_sensors=sensors).actor_range_m == 120.0
+    assert DriverClientConfig(send_actor_ground_truth=False).actor_range_m == 0.0
+    assert DriverClientConfig(send_renderer_data=False).actor_range_m is None
 
 
 # ---------------------------------------------------------------------------

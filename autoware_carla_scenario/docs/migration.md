@@ -109,6 +109,32 @@ line, and past its end, it mostly already did (but see below); the plain walk al
   80 m, 2 m steps: 42 points, the last at 81 m); the points now keep the
   grid from the rig, 41 to 80 m.
 
+## `driver.actor_horizon_m` defaults to 300 m
+
+The road users a policy is told of (`renderer_data.actors`) are now those
+within 300 m of the ego by default, not 150 m
+([Reporting only what the sensors see](driver_interface.md#reporting-only-what-the-sensors-see)),
+and a policy the run serves itself (`driver.policy`) is lent the range
+(`lend_actor_range`). The STL driver no longer takes road beyond it for
+empty: it holds a pass while the way round needs to see farther
+(`stl_driver/docs/RULES.md`, passing; #3721). On a 50 km/h road that is
+about 228 m from just behind a parked car, and about 268 m from where the
+ego stops to wait for the pass: 150 m never covered either.
+
+- **A run on the defaults** reports road users out to 300 m. Only the actor
+  filter reads the horizon: the payload can hold more of them, and a policy
+  sees traffic, and oncoming cars in particular, sooner. The scenario hash
+  leaves `driver` out, so hashes are unchanged.
+- **To keep the old reach**, set `driver.actor_horizon_m: 150.0`. The STL
+  driver then holds most passes on roads faster than about 27 km/h, where
+  it used to set out blind to a car beyond 150 m.
+- **With `driver.actor_sensors`**, the range lent is the longest range of a
+  sensor whose view takes in straight ahead, capped by `actor_horizon_m`,
+  and 0 when none does (the STL driver then never passes). The horizon
+  still caps what the sensors report.
+- **A policy served in a process of its own** is lent nothing, as before:
+  the egodriver contract carries no range.
+
 ## `crime_a_lat_req_mps2` and `crime_stn` read the road user's lateral offset and motion
 
 `crime_a_lat_req_mps2` (CriMe's ALatReq), and `crime_stn` derived from it,

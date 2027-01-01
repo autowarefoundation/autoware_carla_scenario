@@ -75,9 +75,10 @@ change end-to-end:
 2. `uv run pytest` selects every test, as the nightly CI run does. A pull
    request's CI runs only the tests its change can break, by the nightly run's
    testmon record (`autoware_carla_scenario/test/select_tests.py`; the job's
-   summary says how many), and every test when a data or configuration file,
-   the lock or a `conftest.py` changes. Run the whole suite on a branch with
-   the CI workflow's "Run workflow".
+   summary says how many), and every test when a map or another data file
+   (the run configuration in `examples/conf/` aside), a `pyproject.toml`, the
+   lock or a `conftest.py` changes. Run the whole suite on a branch with the
+   CI workflow's "Run workflow".
    Before opening a PR, run what CI runs: `uv run pytest -n auto -o addopts= -m "not slow"`.
 3. Prefer a targeted `uv run pytest <file>` while iterating — the `slow`
    tests that build a wheelhouse take minutes.

@@ -1238,6 +1238,9 @@ class EgoPolicy(BaseDriver):
         # The session's timing by session uuid, ``(replan_period_s, tick_s)``
         # (`lend_session_timing`); guarded by `_rollouts_lock`.
         self._lent_timing: dict[str, tuple[float, float]] = {}
+        # How far the runtime reports road users, m, by session uuid
+        # (`lend_actor_range`); guarded by `_rollouts_lock`.
+        self._lent_actor_range: dict[str, float] = {}
 
     def _new_driver(self, config: STLDriverConfig | None = None) -> _core.Driver:
         """A core driver for one session, with this policy's rules and its
@@ -1301,6 +1304,34 @@ class EgoPolicy(BaseDriver):
             raise ValueError(f"the session's timing must be positive, got {timing!r}")
         with self._rollouts_lock:
             self._lent_timing[session_uuid] = timing
+
+    def lend_actor_range(self, session_uuid: str, range_m: float) -> None:
+        """Take how far from the ego the runtime reports road users for
+        session *session_uuid*, m, which it is about to start, as
+        `lend_session_timing` takes its timing (``autoware_carla_scenario``'s
+        ``driver.actor_horizon_m``, or its forward ``actor_sensors``' range
+        when that is shorter). The egodriver contract carries none. Each step
+        gives it to the core as ``actor_range_m``: road beyond it is unseen,
+        not empty, and a pass waits while the way round needs to see farther
+        (``docs/RULES.md``, passing; #3721). An infinite range reports every
+        road user, as no range does: nothing is given. A session lent none
+        counts road no reported road user covers as empty.
+
+        Raises:
+            ValueError: If *range_m* is NaN or negative.
+        """
+        reach = float(range_m)
+        if math.isnan(reach) or reach < 0.0:
+            raise ValueError(f"the actor range must not be negative, got {range_m!r}")
+        with self._rollouts_lock:
+            self._lent_actor_range[session_uuid] = reach
+
+    def lent_actor_range(self, session_uuid: str) -> float | None:
+        """The finite range lent for session *session_uuid*
+        (`lend_actor_range`), m; ``None`` for none, or an infinite one."""
+        with self._rollouts_lock:
+            reach = self._lent_actor_range.get(session_uuid)
+        return reach if reach is not None and math.isfinite(reach) else None
 
     def session_config(self, session: SessionState) -> STLDriverConfig:
         """This policy's config, with the ego's body as the session declares it,
@@ -1392,6 +1423,7 @@ class EgoPolicy(BaseDriver):
             self._lent_steering.pop(session.uuid, None)
             self._lent_vehicle_type.pop(session.uuid, None)
             self._lent_timing.pop(session.uuid, None)
+            self._lent_actor_range.pop(session.uuid, None)
 
     def _memory(self, uuid: str, session: SessionState | None = None) -> _core.Driver:
         """The core driver -- the step-to-step memory -- of session ``uuid``,
@@ -1484,6 +1516,11 @@ class EgoPolicy(BaseDriver):
 
         notes: list[str] = []
         step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, notes)
+        actor_range_m = self.lent_actor_range(session.uuid)
+        if actor_range_m is not None and "actors" in step_input:
+            # The range the reported road users were filtered by: only with
+            # a report of them (#3721).
+            step_input["actor_range_m"] = actor_range_m
         # RSS keeps the ego safe from what each road user may do within the
         # scenario's bounds, which the driver has none of its own of: a road
         # user of a kind the settings give none for refuses the step.
