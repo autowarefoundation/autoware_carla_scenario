@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import Any
 
@@ -89,3 +90,37 @@ def test_an_ego_on_a_road_or_on_a_shoulder_off_any_road_keeps_its_start() -> Non
     assert _on_a_road(on_road, mm) is on_road
     far = Lanelet2Pose(lanelet_id=ids["far"], s=5.0)
     assert _on_a_road(far, mm) is far
+
+
+def test_an_ego_on_a_median_shoulder_is_routed_from_its_own_way_s_lane() -> None:
+    """A shoulder between the two ways shares a bound with each; the route
+    starts on the lane running the ego's way, whichever lanelet id is lower
+    (the oncoming one is made first here)."""
+    import lanelet2
+    from lanelet2.core import Lanelet, LineString3d, Point3d, getId
+
+    def bound(y: float, x0: float, x1: float) -> LineString3d:
+        return LineString3d(
+            getId(), [Point3d(getId(), x0, y, 0.0), Point3d(getId(), x1, y, 0.0)]
+        )
+
+    median_left, median_right = bound(4.0, 0.0, 30.0), bound(1.5, 0.0, 30.0)
+    # Oncoming (-x), y 4-7: its right bound is the median's left, reversed.
+    oncoming = Lanelet(getId(), bound(7.0, 30.0, 0.0), median_left.invert())
+    forward = Lanelet(getId(), median_right, bound(-1.5, 0.0, 30.0))
+    median = Lanelet(getId(), median_left, median_right)
+    for lanelet, subtype in (
+        (oncoming, "road"),
+        (forward, "road"),
+        (median, "road_shoulder"),
+    ):
+        lanelet.attributes["subtype"] = subtype
+        lanelet.attributes["one_way"] = "yes"
+        lanelet.attributes["location"] = "urban"
+    lanelet_map = lanelet2.core.createMapFromLanelets([oncoming, forward, median])
+    road = _on_a_road(Lanelet2Pose(lanelet_id=int(median.id), s=5.0), _mm(lanelet_map))
+    assert road.lanelet_id == int(forward.id)
+    assert road.s == pytest.approx(5.0)
+    # Facing the other way on it (heading pi off the lane), the oncoming one.
+    back = Lanelet2Pose(lanelet_id=int(median.id), s=5.0, heading=math.pi)
+    assert _on_a_road(back, _mm(lanelet_map)).lanelet_id == int(oncoming.id)

@@ -1820,7 +1820,9 @@ def _route_lanelets(
     """The lanelets of the lane route from *start* through *stops*, in order.
 
     They are :func:`~autoware_carla_scenario.odd.route_plan.route_lanelets`'s,
-    the route the ODD plans for the scenario.  ``None``, said once, when a stop
+    the route the ODD plans for the scenario -- from the road beside the
+    ego where it starts on a shoulder (:func:`_on_a_road`), which the ODD's
+    has no route from.  ``None``, said once, when a stop
     is on no lane route from the one before or the map cannot answer.
     """
     from ..coordinate import to_lanelet2  # noqa: PLC0415
@@ -1901,7 +1903,9 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
     as a mission planner plans it, and the policy signals and pulls out
     onto it (:func:`_from_the_route_lane`). The lanelet beside is the one
     sharing the shoulder's left or right bound, else the nearest within
-    :data:`_ONTO_THE_ROAD_M`; *origin* itself when there is none.
+    :data:`_ONTO_THE_ROAD_M`, of those running the ego's way there (not
+    the oncoming lane across a median shoulder); *origin* itself when there
+    is none.
     """
     import lanelet2  # noqa: PLC0415
 
@@ -1916,17 +1920,29 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
     point = geometry.interpolatedPointAtDistance(
         geometry.to2D(here.centerline), float(origin.s)
     )
+    heading = _tangent(geometry.to2D(here.centerline), float(origin.s)) + float(
+        getattr(origin, "heading", 0.0) or 0.0
+    )
+
+    def along(lanelet: Any) -> bool:
+        """Whether *lanelet* runs the ego's way where it is abreast of it."""
+        line = geometry.to2D(lanelet.centerline)
+        at = geometry.toArcCoordinates(line, point).length
+        turn = _tangent(line, at) - heading
+        return math.cos(turn) > 0.0
+
     bounds = {abs(int(here.leftBound.id)), abs(int(here.rightBound.id))}
     beside = [
         lanelet
         for lanelet in passable
         if bounds & {abs(int(lanelet.leftBound.id)), abs(int(lanelet.rightBound.id))}
+        and along(lanelet)
     ]
     if not beside:
         beside = [
             lanelet
-            for distance, lanelet in geometry.findNearest(passable, point, 1)
-            if distance <= _ONTO_THE_ROAD_M
+            for distance, lanelet in geometry.findNearest(passable, point, 8)
+            if distance <= _ONTO_THE_ROAD_M and along(lanelet)
         ]
     if not beside:
         return origin
@@ -1938,6 +1954,17 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
         max(geometry.toArcCoordinates(line, point).length, 0.0), geometry.length(line)
     )
     return Lanelet2Pose(lanelet_id=int(road.id), s=s)
+
+
+def _tangent(line: Any, s: float) -> float:
+    """The heading (radians) of the 2D *line* at *s* metres along it."""
+    import lanelet2  # noqa: PLC0415
+
+    geometry = lanelet2.geometry
+    length = geometry.length(line)
+    a = geometry.interpolatedPointAtDistance(line, min(max(s - 0.5, 0.0), length))
+    b = geometry.interpolatedPointAtDistance(line, min(max(s + 0.5, 0.0), length))
+    return math.atan2(b.y - a.y, b.x - a.x)
 
 
 #: How far (metres) off a shoulder the road lanelet its route starts from
