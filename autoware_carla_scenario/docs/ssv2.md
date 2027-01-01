@@ -66,7 +66,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
-| `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every other entity, props too, kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
+| `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
 
 Where the frameworks differ, the document does what ssv2 does:

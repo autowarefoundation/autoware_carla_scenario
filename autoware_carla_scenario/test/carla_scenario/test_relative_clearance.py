@@ -15,15 +15,17 @@ from autoware_carla_scenario import RelativeClearanceCondition
 class _Actor:
     """An actor on a straight road along x, facing +x."""
 
-    def __init__(self, x: float, half_length: float = 2.0) -> None:
-        self.x = x
-        self.bounding_box = SimpleNamespace(extent=SimpleNamespace(x=half_length))
+    def __init__(self, x: float, half_length: float = 2.0, yaw: float = 0.0) -> None:
+        self.x, self.yaw = x, yaw
+        self.bounding_box = SimpleNamespace(
+            extent=SimpleNamespace(x=half_length, y=1.0)
+        )
 
     def get_location(self) -> Any:
         return SimpleNamespace(x=self.x, y=0.0, z=0.0)
 
     def get_transform(self) -> Any:
-        return SimpleNamespace(rotation=SimpleNamespace(yaw=0.0))
+        return SimpleNamespace(rotation=SimpleNamespace(yaw=self.yaw))
 
 
 @pytest.fixture
@@ -74,6 +76,21 @@ def test_between_the_boxes_the_lengths_come_off(
         "ego", ["npc"], forward=3.0, free_space=True, label="b"
     )
     assert _clear(centres) and not _clear(boxes)
+    # Square across the road, its half width comes off, not its half length:
+    # 6 - 2 - 1 = 3 m between them.
+    world["npc"] = _Actor(6.0, yaw=90.0)
+    assert _clear(
+        RelativeClearanceCondition(
+            "ego", ["npc"], forward=2.9, free_space=True, label="x"
+        )
+    )
+
+
+def test_the_entity_itself_is_passed_over(world: dict[str, Optional[_Actor]]) -> None:
+    # As OpenSCENARIO leaves the triggering entities out.
+    assert _clear(RelativeClearanceCondition("ego", ["ego"], label="alone"))
+    world["npc"] = _Actor(1.0)
+    assert not _clear(RelativeClearanceCondition("ego", ["ego", "npc"], label="both"))
 
 
 def test_a_target_absent_or_out_of_reach_is_clear(
@@ -103,7 +120,6 @@ def test_without_the_entity_in_the_scene_it_does_not_hold(
     "kwargs",
     [
         {"targets": []},
-        {"targets": ["ego"]},
         {"targets": ["npc"], "forward": -1.0},
         {"targets": ["npc"], "backward": float("nan")},
     ],

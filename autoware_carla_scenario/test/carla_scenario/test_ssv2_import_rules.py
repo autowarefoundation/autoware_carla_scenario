@@ -1185,6 +1185,30 @@ def test_a_relative_clearance_keeps_every_other_entity_clear() -> None:
     assert node.params["free_space"] is True
 
 
+def test_a_relative_clearance_leaves_out_every_triggering_entity() -> None:
+    condition = _entity_condition("ego", _clearance())
+    condition["ByEntityCondition"]["TriggeringEntities"]["EntityRef"].append(
+        {"entityRef": "npc"}
+    )
+    c = _convert(_with_failure(condition))
+    assert _errors(c) == []
+    # The two are all there is, and neither keeps clear of the other: as
+    # ssv2's check of every one of none, it holds.
+    assert _by_type(_fail_nodes(c), "relative_clearance") == []
+    assert _by_type(_fail_nodes(c), "always_true")
+
+
+def test_an_infinite_clearance_given_by_a_parameter_is_all_the_way() -> None:
+    tree = _with_failure(_entity_condition("ego", _clearance(distanceForward="$far")))
+    tree["OpenSCENARIO"].setdefault("ParameterDeclarations", {}).setdefault(
+        "ParameterDeclaration", []
+    ).append({"name": "far", "parameterType": "double", "value": "INF"})
+    c = _convert(tree)
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "relative_clearance")
+    assert node.params["forward"] is None
+
+
 def test_a_relative_clearance_with_a_lane_range_is_left_out() -> None:
     condition = _clearance(
         RelativeLaneRange=[{"from": -1, "to": 1}], EntityRef=[{"entityRef": "npc"}]

@@ -2974,7 +2974,10 @@ class _Translation:
                 v.text(attr(e, "entityRef")) for e in children(triggering, "EntityRef")
             ]
             kind, body = choice(child(by_entity, "EntityCondition"))
-            nodes = [self._entity_condition(kind, body, e, path) for e in entities]
+            nodes = [
+                self._entity_condition(kind, body, e, path, triggering=entities)
+                for e in entities
+            ]
             if not nodes:
                 raise Unsupported("an entity condition with no entity")
             rule = self._safe_text(attr(triggering, "triggeringEntitiesRule")) or "any"
@@ -3285,7 +3288,13 @@ class _Translation:
         return "lane" if system in ("lane", "road", "trajectory") else "entity"
 
     def _entity_condition(
-        self, kind: str, body: Node, entity: str, path: str
+        self,
+        kind: str,
+        body: Node,
+        entity: str,
+        path: str,
+        *,
+        triggering: Sequence[str] = (),
     ) -> "ConditionNode":
         v = self.values
         subject = self._entity_id(entity)
@@ -3401,7 +3410,9 @@ class _Translation:
                 ),
             )
         if kind == "RelativeClearanceCondition":
-            return self._relative_clearance(body, subject)
+            return self._relative_clearance(
+                body, subject, {self._entity_id(e) for e in triggering} | {subject}
+            )
         if kind == "StandStillCondition":
             return _node(
                 "standstill",
@@ -3467,26 +3478,34 @@ class _Translation:
             )
         raise Unsupported(f"a {kind or 'missing'} condition")
 
-    def _relative_clearance(self, body: Node, subject: str) -> "ConditionNode":
+    def _relative_clearance(
+        self, body: Node, subject: str, triggering: set[str]
+    ) -> "ConditionNode":
         # ssv2 measures along the lanes, each entity from its reference point
         # or (freeSpace) between the boxes, signed the way the subject faces;
         # an entity no route reaches is clear.  Its oppositeLanes is read and
         # not used.  Without EntityRefs every entity but the triggering ones
-        # must keep clear.
+        # (all of them, not only this one) must keep clear.
         if children(body, "RelativeLaneRange"):
             raise Unsupported("a RelativeClearanceCondition with a RelativeLaneRange")
         refs = [attr(r, "entityRef") for r in children(body, "EntityRef")]
         if refs:
             targets = [self._entity_id(r, props=True) for r in refs]
         else:
-            targets = [e.id for e in self.entities.values() if e.id != subject]
+            targets = [e.id for e in self.entities.values() if e.id not in triggering]
         targets = [t for t in targets if t != subject]
         if not targets:
-            raise Unsupported("a RelativeClearanceCondition with no other entity")
+            # Nothing to keep clear of: it holds, as ssv2's check of every one
+            # of none does.
+            return _node("always_true")
 
         def bound(name: str) -> Any:
-            value = self.values.quantity(attr(body, name) or "0")
-            return None if value == math.inf else value
+            # INF, written or a parameter's value, is all the way: no bound,
+            # and no parameter of an infinite value.
+            text = attr(body, name) or "0"
+            if math.isinf(self.values.number(text)):
+                return None
+            return self.values.quantity(text)
 
         return _node(
             "relative_clearance",

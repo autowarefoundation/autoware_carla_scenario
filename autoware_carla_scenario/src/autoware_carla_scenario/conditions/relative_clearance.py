@@ -41,12 +41,16 @@ class RelativeClearanceCondition(BaseCondition):
             ``None``: all the way.
         backward: How far behind it must be clear; ``None``: all the way.
         free_space: Measure between the bounding boxes, along the road,
-            rather than between the actors' origins.
+            rather than between the actors' origins: each box's extent along
+            the way the entity faces comes off.
         label: Human-readable identifier for this condition.
 
+    The entity itself among *targets* is passed over, as OpenSCENARIO leaves
+    the triggering entities out: with nothing else, it always holds.
+
     Raises:
-        ValueError: If *targets* is empty, names the entity, or a distance is
-            negative or not finite.
+        ValueError: If *targets* is empty, or a distance is negative or not
+            finite.
     """
 
     def __init__(
@@ -65,8 +69,7 @@ class RelativeClearanceCondition(BaseCondition):
         names = tuple(str(t) for t in targets)
         if not names:
             raise ValueError("targets must name at least one entity")
-        if str(entity_name) in names:
-            raise ValueError("targets must not name the entity itself")
+        names = tuple(name for name in names if name != str(entity_name))
         for name, value in (("forward", forward), ("backward", backward)):
             if value is not None and (not is_finite(value) or value < 0):
                 raise ValueError(f"{name} must be non-negative and finite, or None")
@@ -104,7 +107,7 @@ class RelativeClearanceCondition(BaseCondition):
         )
         if offset is None or not self._free_space:
             return offset
-        reach = _half_length(source) + _half_length(target)
+        reach = _half_along(source, yaw) + _half_along(target, yaw)
         return math.copysign(max(0.0, abs(offset) - reach), offset)
 
     def _within(self, offset: float) -> bool:
@@ -157,11 +160,17 @@ class RelativeClearanceCondition(BaseCondition):
         )
 
 
-def _half_length(actor: "carla.Actor") -> float:
-    box = getattr(actor, "bounding_box", None)
-    extent = getattr(box, "extent", None)
-    length = getattr(extent, "x", 0.0)
-    return float(length) if is_finite(length) else 0.0
+def _half_along(actor: "carla.Actor", yaw: float) -> float:
+    """How far *actor*'s box reaches from its middle along heading *yaw*
+    (degrees): its half length, for one going the same way or back; its half
+    width, for one square across."""
+    extent = getattr(getattr(actor, "bounding_box", None), "extent", None)
+    half_length = float(getattr(extent, "x", 0.0))
+    half_width = float(getattr(extent, "y", 0.0))
+    if not (is_finite(half_length) and is_finite(half_width)):
+        return 0.0
+    turn = math.radians(float(actor.get_transform().rotation.yaw) - yaw)
+    return abs(half_length * math.cos(turn)) + abs(half_width * math.sin(turn))
 
 
 def _range(value: Optional[float]) -> str:

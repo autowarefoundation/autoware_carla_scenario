@@ -363,11 +363,13 @@ def _atomic(expr: str) -> bool:
 
 
 def _is_number(text: Any) -> bool:
+    """Whether *text* is a finite number: what a document parameter can hold.
+    ``INF`` is read as the value it is, where it is used, and is no
+    parameter of the document (whose values are finite)."""
     try:
-        float(text)
+        return math.isfinite(float(text))
     except (TypeError, ValueError):
         return False
-    return True
 
 
 def _number(value: Any) -> float:

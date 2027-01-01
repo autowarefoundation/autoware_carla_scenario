@@ -175,6 +175,16 @@ describe("browser validation", () => {
         .map((i) => i.message)
         .join(" "),
     ).toContain("ghost");
+    // A selector picks one entity a tick, and is none of a set.
+    doc.selectors = [{ id: "nearest", pick: { type: "nearest_ahead" } } as any];
+    clear.params.targets = ["npc1", "nearest"];
+    expect(
+      at(doc)
+        .map((i) => i.message)
+        .join(" "),
+    ).toContain("nearest");
+    doc.selectors = [];
+    clear.params.targets = ["npc1", "ghost"];
     renameEntity(doc, "npc1", "cutter");
     expect(clear.params.targets).toEqual(["cutter", "ghost"]);
     removeEntity(doc, "cutter");

@@ -154,6 +154,8 @@ const isRef = (v: unknown): boolean => typeof v === "string" && /^\$\{[^}]+\}$/.
 
 export interface FieldContext {
   entityIds: Set<string>;
+  /** The document's entities alone: what a set of them may hold. */
+  plainEntityIds: Set<string>;
   actionIds: Set<string>;
   controllers: Set<string>;
   map: LaneletMap | null;
@@ -224,7 +226,8 @@ export function checkFields(
       case "entity_list":
         if (!Array.isArray(v)) err(f, "should be a list of entities");
         else {
-          const missing = v.filter((x) => !ctx.entityIds.has(String(x)));
+          // A selector picks one entity a tick and is not one of a set.
+          const missing = v.filter((x) => !ctx.plainEntityIds.has(String(x)));
           if (missing.length) err(f, `no entity ${missing.map((x) => `'${x}'`).join(", ")}`);
         }
         break;
@@ -393,7 +396,8 @@ export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null):
   const controllers = new Set<string>(
     (doc.map?.traffic_signal_controllers ?? []).map((c: { name: string }) => c.name),
   );
-  const ctx: FieldContext = { entityIds, actionIds, controllers, map };
+  const plainEntityIds = new Set(doc.entities.map((e) => e.id));
+  const ctx: FieldContext = { entityIds, plainEntityIds, actionIds, controllers, map };
 
   const seen = new Map<string, string>();
   const noteId = (id: string, where: string) => {
