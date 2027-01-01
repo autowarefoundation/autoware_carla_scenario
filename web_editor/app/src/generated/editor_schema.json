@@ -11181,10 +11181,14 @@
             {
               "value": "lane",
               "label": "Along the road"
+            },
+            {
+              "value": "route",
+              "label": "Along the route"
             }
           ],
           "unit": "",
-          "help": "In a straight line between the two, or along the road they share.  They agree on a straight road and differ on a curve, where the straight line reads short.  Along the road needs a loaded map, and has no answer while the two are on different roads.",
+          "help": "In a straight line between the two, or along the road they share.  They agree on a straight road and differ on a curve, where the straight line reads short.  Along the road needs a loaded map, and has no answer while the two are on different roads.  Along the route measures along the scenario's route or across it (Component: longitudinal or lateral), following it through a turn: whether a road user crossing the road the route turns into is in the ego's way, and ahead of it.  It needs the scenario's route.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -11242,7 +11246,7 @@
           "default": false,
           "options": [],
           "unit": "",
-          "help": "Along the road only: how far the target is ahead of the subject, the way the subject faces, negative behind it -- so -30 with at most reads at least 30 m behind.",
+          "help": "Which side of the subject the target is on.  Along the road: how far the target is ahead of the subject, the way the subject faces, negative behind it -- so -30 with at most reads at least 30 m behind.  Along or across the subject, or along or across the route: ahead (or to its left) positive, behind (or to its right) negative; with the extents counted, a target wholly ahead of the subject's front is above 0.",
           "required": false,
           "place": "watched",
           "item_fields": [],

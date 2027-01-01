@@ -943,10 +943,46 @@ children:
              rule: less_than_or_equal, distance: -30.0}
 ```
 
-`signed` (lane frame only) measures how far the target is ahead of the
+`signed` in the lane frame measures how far the target is ahead of the
 subject along the road, the way the subject faces, negative behind it
 (`coordinate.lane_distance.lane_offset`), so it reads the same whether the ego
-is moving or stopped.
+is moving or stopped. In the entity frame it keeps the side of a
+`LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)
+positive, behind it (or to its right) negative; with `edge_to_edge`, the gap
+between the boxes keeps that side and is zero while they overlap along the
+axis, so `greater_than 0` reads "wholly ahead of the subject's front". It
+needs no road, so it also measures a pedestrian crossing a junction, which no
+chain of roads reaches:
+
+```yaml
+- type: entity_distance   # npc1 wholly ahead of the ego's front
+  params: {source: ego, target: npc1, distance_type: LONGITUDINAL,
+           edge_to_edge: true, signed: true, rule: greater_than, distance: 0.0}
+```
+
+`measure: route` measures along the scenario's route (the difference of the
+two route s, where each projects onto its reference line) or across it (of
+their offsets from that line, left positive), the boxes' reach along or
+across the route coming off with `edge_to_edge`. It follows the route through
+a turn, where the ego's own axes still point down the road it is leaving: a
+pedestrian crossing the road the route turns left into is ahead of the ego on
+its route and in its way there, while in the entity frame it is off to the
+ego's left. So "npc1 came into the ego's way ahead of it" is
+
+```yaml
+- type: all
+  children:
+  - type: entity_distance   # within the ego's width across the route
+    params: {source: ego, target: npc1, measure: route, distance_type: LATERAL,
+             edge_to_edge: true, rule: less_than_or_equal, distance: 0.0}
+  - type: entity_distance   # wholly ahead of its front along the route
+    params: {source: ego, target: npc1, measure: route,
+             distance_type: LONGITUDINAL, edge_to_edge: true, signed: true,
+             rule: greater_than, distance: 0.0}
+```
+
+It needs the scenario's route, as `route_progress` does; a headway and a
+time to collision refuse it.
 
 A pedestrian routed in `driver` mode is walked by CARLA's own walker
 controller (`controller.ai.walker`) where the map has a pedestrian navigation

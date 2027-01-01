@@ -2128,11 +2128,25 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
         node.type == "entity_distance"
         and read_bool(_value(node, "signed")) is True
         and str(_value(node, "measure")) != "lane"
+        and str(_value(node, "distance_type")) not in ("LONGITUDINAL", "LATERAL")
     ):
         out.error(
             f"{path}.signed",
-            "A signed distance is ahead or behind along the road: measure it "
-            "in the lane frame (measure: lane), or clear signed.",
+            "A signed distance says which side of the subject the target is "
+            "on: measure it in the lane frame (measure: lane), or along or "
+            "across the subject or the route (distance_type: LONGITUDINAL or "
+            "LATERAL), or clear signed.",
+            node.id,
+        )
+    if (
+        node.type == "entity_distance"
+        and str(_value(node, "measure")) == "route"
+        and str(_value(node, "distance_type")) not in ("LONGITUDINAL", "LATERAL")
+    ):
+        out.error(
+            f"{path}.distance_type",
+            "Along the route a distance is measured along it or across it: "
+            "choose a longitudinal or lateral component.",
             node.id,
         )
     in_lane = str(_value(node, "measure")) == "lane"

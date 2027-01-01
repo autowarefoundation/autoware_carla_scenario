@@ -338,6 +338,7 @@ def separation(
     distance_type: RelativeDistanceType = RelativeDistanceType.EUCLIDEAN,
     edge_to_edge: bool = False,
     vertical: bool = False,
+    signed: bool = False,
 ) -> Optional[float]:
     """Return the distance from *source* to *target*, or ``None`` if unknowable.
 
@@ -353,6 +354,12 @@ def separation(
         vertical: Include the height difference.  Only meaningful for
             :attr:`RelativeDistanceType.EUCLIDEAN`; the directional components
             are ground-plane by construction.
+        signed: For a directional *distance_type*, which side of *source*
+            the target is on: positive ahead of it (or to its left), negative
+            behind it (or to its right).  With *edge_to_edge*, the gap between
+            the boxes keeps that sign and is zero while they overlap along
+            that axis.  Ignored for :attr:`RelativeDistanceType.EUCLIDEAN`,
+            which has no side.
 
     Returns:
         The distance in metres, or ``None`` when a directional component was
@@ -385,10 +392,12 @@ def separation(
     forward, left = axes
     axis = forward if distance_type is RelativeDistanceType.LONGITUDINAL else left
 
-    distance = abs(delta.dot(axis))
+    along = delta.dot(axis)
+    side = -1.0 if signed and along < 0.0 else 1.0
+    distance = abs(along)
     if not edge_to_edge:
-        return distance
-    return max(
+        return side * distance
+    return side * max(
         0.0,
         distance - half_extent_along(source, axis) - half_extent_along(target, axis),
     )

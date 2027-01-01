@@ -157,6 +157,11 @@ class TimeToCollisionCondition(CompositionCondition):
         coordinate_system = enum_setting(
             "coordinate_system", DistanceCoordinateSystem, coordinate_system
         )
+        if coordinate_system is DistanceCoordinateSystem.ROUTE:
+            raise ValueError(
+                "a time to collision is measured in the entity frame or along the road "
+                "(LANE); the route frame is an entity distance's"
+            )
         if (target is None) == (position is None):
             raise ValueError(
                 "a time-to-collision condition measures to an entity or to a "
