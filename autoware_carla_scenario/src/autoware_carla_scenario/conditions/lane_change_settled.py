@@ -25,15 +25,17 @@ class LaneChangeSettledCondition(BaseCondition):
     run, and saying it as a condition rather than as a predicate on the action
     is what lets it be read -- and reused -- beside the trigger that started it.
 
-    A manoeuvre that never happens simply never settles, and an action waiting
-    on this stays :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`.
-    That is OpenSCENARIO's behaviour, and it keeps ``completeState`` from being
-    reached by a lane change that did not happen; ending the run on a timer is
-    the scenario timeout's job, not this condition's.  A lane change the
-    entity's backend took up and then dropped (:meth:`dropped`) does not
-    settle either: :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
-    asks that each tick and ends the run waiting on its default *until*
-    (#2898).
+    A manoeuvre that never happens never settles: this condition never holds
+    for it, so nothing that reacts to a settled lane change fires for one that
+    did not happen, and ending a wait on a timer is the scenario timeout's
+    job, not this condition's.  Whether the action waiting on it goes on
+    waiting is the action's to decide:
+    :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+    ends a run on its default *until* whose lane change the vehicle refused,
+    or whose backend took it up and then dropped it (:meth:`dropped`, asked
+    each tick), rather than hold the vehicle's lane for the rest of the run
+    (#2898).  One it was given as its *until* waits, and so does a run on a
+    lane change that neither settles nor is reported dropped.
 
     Args:
         entity_name: ``role_name`` of the vehicle whose manoeuvre is watched.

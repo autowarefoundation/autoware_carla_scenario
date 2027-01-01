@@ -1494,7 +1494,9 @@ class TrafficManagerBackend(TrafficBackend):
                 stretched = True
             else:
                 # An offset would carry it the wrong way: the TrafficManager
-                # takes no lane change the marking forbids, or in a junction.
+                # is taken to make no lane change the marking forbids, or in
+                # a junction (_lane_change_allowed; not checked against a
+                # CARLA here).
                 logger.warning(
                     "%s: a lane change %s is not allowed here",
                     _entity_name(entity),
@@ -3579,9 +3581,12 @@ def _same_direction(waypoint: "carla.Waypoint", other: "carla.Waypoint") -> bool
 def _lane_change_allowed(
     waypoint: "carla.Waypoint", direction: LaneChangeDirection
 ) -> bool:
-    """Whether the TrafficManager would take a lane change at *waypoint*: it
-    links lanes only where the marking lets it cross, and starts none in a
-    junction."""
+    """Whether the TrafficManager would take a lane change at *waypoint*.
+
+    Taken to link lanes only where the marking lets it cross, and to start
+    none in a junction, as CARLA's TrafficManager builds its road graph from
+    the waypoints' ``lane_change``; this repository has no CARLA to check it
+    against, so it is this backend's reading, not a tested fact."""
     if waypoint.is_junction:
         return False
     bit = _LANE_CHANGE_LEFT_BIT

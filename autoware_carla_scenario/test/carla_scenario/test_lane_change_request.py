@@ -1720,3 +1720,94 @@ class TestDroppedLaneChange:
             assert LaneChangeSettledCondition("npc").dropped(run.world) is False
         finally:
             unregister_entity("npc")
+
+    def test_a_sumo_crossing_traci_refuses_past_halfway_never_settles(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Dropped on a TraCI error with the vehicle already on its target
+        lane: it is dropped and never reads as settled, though nothing steers
+        it on across (no state is both)."""
+        from unittest.mock import MagicMock
+
+        import sumolib.geomhelper
+
+        backend = TestSumoAnswers._backend(monkeypatch)
+        backend._config.lateral_resolution_m = 0.2
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        vehicle.getLateralLanePosition.return_value = 0.0
+        vehicle.getMaxSpeedLat.return_value = 1.0
+        vehicle.getParameter.return_value = "4.5"
+        backend._traci.lane.getWidth.return_value = 3.5
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 30.0)
+            is True
+        )
+        assert backend._lane_targets["v0"] == 1
+        # Past halfway, on lane 1, when TraCI refuses to steer it on.
+        vehicle.getIDList.return_value = ["v0"]
+        vehicle.getLaneIndex.return_value = 1
+        vehicle.getDistance.return_value = 20.0
+        vehicle.changeSublane.side_effect = RuntimeError("refused")
+        backend._net = MagicMock()
+        monkeypatch.setattr(
+            sumolib.geomhelper, "distancePointToPolygon", lambda *args: 0.0
+        )
+        backend._carry_out_lane_changes()
+        assert backend.lane_change_dropped(entity, None) is True
+        assert "v0" not in backend._lane_targets
+        assert backend.lane_change_finished(entity, None) is False
+
+    def test_sumo_answers_for_a_vehicle_it_leaves_to_the_traffic_manager(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+        from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
+
+        backend = SumoTrafficBackend(
+            SumoBackendConfig(scenario_vehicles="traffic_manager")
+        )
+        backend._running = True
+        asked: list[Any] = []
+
+        def lane_change_dropped(*args: Any) -> bool:
+            asked.append(args)
+            return True
+
+        monkeypatch.setattr(backend._tm, "lane_change_dropped", lane_change_dropped)
+        entity = SimpleNamespace(actor=None)
+        assert backend.lane_change_dropped(entity, None) is True
+        assert asked == [(entity, None)]
+
+    def test_a_sumo_vehicle_gone_mesoscopic_reads_its_lane_change_dropped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Off SUMO's road mid-request, now held by the queue model: its lane
+        change is dropped, and it is still found to answer for."""
+        backend = TestSumoAnswers._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 10.0, 0.0)
+            is True
+        )
+        del backend._driven["v0"]
+        backend._meso_entities["v0"] = entity
+        vehicle.getIDList.return_value = []
+        vehicle.getTeleportingIDList.return_value = []
+        backend._carry_out_lane_changes()
+        assert backend._lane_change_requests == {}
+        assert backend.lane_change_dropped(entity, None) is True
+
+    def test_closing_sumo_forgets_the_dropped_lane_changes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = TestSumoAnswers._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        backend._lane_changes_dropped.add("v0")
+        assert backend.lane_change_dropped(entity, None) is True
+        backend.close()
+        assert backend._lane_changes_dropped == set()

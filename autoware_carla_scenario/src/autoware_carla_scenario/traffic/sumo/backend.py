@@ -2261,8 +2261,9 @@ class SumoTrafficBackend(TrafficBackend):
             self._lane_targets.pop(sumo_id, None)
             return False
         if not self._lane_change_allowed(sumo_id, step):
-            # SUMO obeys the line (a solid one, as roadgen reads the map),
-            # where CARLA's TrafficManager would cross it.
+            # SUMO obeys the line (a solid one, as roadgen reads the map).
+            # CARLA's TrafficManager is taken to obey it too (its
+            # _lane_change_allowed; not checked against a CARLA here).
             logger.warning(
                 "SUMO: the marking on %s forbids %s a lane change %s; SUMO "
                 "keeps trying for the change's duration and may not cross",
@@ -2383,6 +2384,10 @@ class SumoTrafficBackend(TrafficBackend):
                 # limits and speed back: left in the crossing's, it would keep
                 # SUMO's lane changes off for the rest of the run.
                 self._abandon_lane_change_request(sumo_id)
+                # Dropped, never settled: a crossing already past halfway
+                # would read as finished on its target lane while it is
+                # still crossing, with nothing steering it on (#2898).
+                self._lane_targets.pop(sumo_id, None)
                 self._lane_changes_dropped.add(sumo_id)
 
     def _drop_lane_change_request(self, request: "_LaneChangeRequest") -> None:

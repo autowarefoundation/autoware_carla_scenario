@@ -270,9 +270,15 @@ class LaneChangeAction(BaseAction):
             and self._until is self._awaits
             and self._settled.dropped(world)
         ):
-            # Taken up, then dropped by the backend (warned of there): it
-            # never settles, as a refused one does not (#2898).
-            self._no_lane_change()
+            # Taken up, then dropped by the backend: it never settles, as a
+            # refused one does not (#2898).  The run ends on this tick, as a
+            # destroyed vehicle's does; not _no_lane_change(), which is for
+            # the trigger's tick.
+            logger.warning(
+                "LaneChangeAction: the lane change of '%s' was dropped; it ends",
+                str(self._entity_name),
+            )
+            self._until = None
         super().tick(world, elapsed)
         if (
             self.state is ActionState.END_TRANSITION
