@@ -90,9 +90,9 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
 
 The route sent to the policy runs from level with the rig out to and
 including `driver.route_horizon_m`, a point every
-`driver.route_resolution_m`, however it is made (#3092;
-[the driver interface](driver_interface.md)). Along a route line, and past
-its end, it already did; the plain walk along the ego's lane, used without a
+`driver.route_resolution_m`, however it is made, wherever the road goes
+that far (#3092; [the driver interface](driver_interface.md)). Along a route
+line, and past its end, it mostly already did (but see below); the plain walk along the ego's lane, used without a
 `route_to` the map can draw, stopped a step short: at the defaults (80 m,
 2 m) it sent 40 points, the last at 78 m, and now sends 41, the last at
 80 m, as the other paths do.
@@ -102,7 +102,12 @@ its end, it already did; the plain walk along the ego's lane, used without a
   one step more road. The STL driver reads it as a polyline.
 - **Horizons that are not a whole number of steps**: the road walked on past
   a route line's end could end up to a step past the horizon (at 81 m, 2 m
-  steps: 82 m); no point is now past it, on any path (80 m).
+  steps: 82 m); it now ends at the last whole step within it (80 m), as the
+  lane walk does.
+- **An ego within a step before a route line's end**: the end was sent as a
+  point of its own, off the step grid, and the horizon walked from it (at
+  80 m, 2 m steps: 42 points, the last at 81 m); the points now keep the
+  grid from the rig, 41 to 80 m.
 
 ## `crime_a_lat_req_mps2` and `crime_stn` read the road user's lateral offset and motion
 

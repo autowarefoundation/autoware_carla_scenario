@@ -995,7 +995,7 @@ class RouteLine:
         *to_m*, as far as it runs.  The stations are counted in whole steps
         from *from_m*, not added up, as the lane walks are (#3092)."""
         points: List[Tuple[float, float, float]] = []
-        reach = min(to_m, self.length_m) + 1e-9
+        reach = min(to_m, self.length_m) + _HORIZON_EPS_M
         count = 0
         station = from_m
         while station <= reach:
@@ -1072,9 +1072,11 @@ def route_waypoints_in_rig(
     # Out to and including the horizon, as along a route line (#3092): the
     # distance is counted in whole steps, not added up, so round-off neither
     # drops the last point nor adds one past it.
-    while travelled <= horizon_m + _HORIZON_EPS_M:
+    while True:
         location = current.transform.location
         points.append(to_local_vector(location.x, location.y, location.z))
+        if (walked + 1) * step > horizon_m + _HORIZON_EPS_M:
+            break  # the horizon's point is sent: nothing past it is looked at
         following = list(current.next(step))
         if not following:
             break
@@ -1127,27 +1129,45 @@ def _along_the_route_line(
     # ``route.ego_stops``): at least two points of it are sent, the first
     # behind the rig once the ego is at its end, so the road ahead still has a
     # direction and the policy sees the ego at its end rather than no road.
-    start = (
-        here if end is not None else min(here, max(route_line.length_m - 2 * step, 0.0))
-    )
+    if end is None:
+        start = min(here, max(route_line.length_m - 2 * step, 0.0))
+        points: List[npt.NDArray[np.float64]] = [
+            np.array([x, y, z])
+            for x, y, z in route_line.between(start, here + horizon_m, step)
+        ]
+    else:
+        points = _line_then_walked_on(
+            route_line, here, end, horizon_m, step, route_roads
+        )
+    if not points:
+        return np.zeros((0, 3))
+    return ego_pose.inverse().transform_points(np.stack(points))
+
+
+def _line_then_walked_on(
+    route_line: RouteLine,
+    here: float,
+    end: "carla.Waypoint",
+    horizon_m: float,
+    step: float,
+    route_roads: Optional[set[str]],
+) -> List[npt.NDArray[np.float64]]:
+    """The road ahead from *here* along *route_line*, in the local frame: the
+    line's points every *step* out to and including *horizon_m* past *here*,
+    then, where the line ends sooner, the lane walked on from *end* (a lane
+    point at or near the line's end) out to the same horizon."""
     points: List[npt.NDArray[np.float64]] = [
         np.array([x, y, z])
-        for x, y, z in route_line.between(start, here + horizon_m, step)
+        for x, y, z in route_line.between(here, here + horizon_m, step)
     ]
     # Past a line that ends inside the horizon the lane is walked on from its
     # end, the points spaced from the last one sent rather than from the end,
-    # so the spacing stays *step* across the seam (#3092).
-    # With an end to walk on from, *start* is *here*: what is left is
+    # so the spacing stays *step* across the seam (#3092).  What is left is
     # counted in whole steps, not from stations, whose round-off would leave
     # a hair over a step multiple and take one step too many.
-    last_m = start + step * (len(points) - 1)
+    last_m = here + step * (len(points) - 1)
     left_m = horizon_m - step * (len(points) - 1)
-    if (
-        end is not None
-        and points
-        and route_line.length_m < here + horizon_m
-        and left_m > _SEAM_EPS_M
-    ):
+    if points and route_line.length_m < here + horizon_m and left_m > _SEAM_EPS_M:
         # *end* need not lie at the line's end (the route's is a little before
         # its last lanelet's end): the first point walked is the first
         # station a whole number of steps past the last one sent that is not
@@ -1166,9 +1186,7 @@ def _along_the_route_line(
                 first_at_m=steps * step,
             )
         )
-    if not points:
-        return np.zeros((0, 3))
-    return ego_pose.inverse().transform_points(np.stack(points))
+    return points
 
 
 def _rolled_on(
@@ -1210,12 +1228,17 @@ def _rolled_on(
         level = _nearest_on(current, behind, to_rig)
         if level is not None:
             current = level
-    points: List[npt.NDArray[np.float64]] = []
     if behind < -_ALREADY_LEVEL_M:
-        x, y, z = route_line.at(here)
-        points.append(np.array([x, y, z]))
+        # *current* is still ahead of the rig: the road ahead starts at the
+        # rig's projection onto the line, *here* along it, and is walked on
+        # from *current* as across the seam -- out to the horizon from the
+        # rig, not from *current*, the spacing kept across it (#3092).
+        points = _line_then_walked_on(
+            route_line, here, current, horizon_m, step, route_roads
+        )
+        return to_rig.transform_points(np.stack(points))
     location = current.transform.location
-    points.append(to_local_vector(location.x, location.y, location.z))
+    points = [to_local_vector(location.x, location.y, location.z)]
     points.extend(_walked_on(current, horizon_m, step, route_roads))
     return to_rig.transform_points(np.stack(points))
 

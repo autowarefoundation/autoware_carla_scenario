@@ -1383,8 +1383,10 @@ The route starts **level with the rig**: its first waypoint is the rear axle's
 projection onto the ego's lane, at rig `x` of about zero, not the actor origin's,
 which is `rear_axle_offset_m` further ahead. From there the waypoints follow the lane
 `route_resolution_m` apart, out to and including `route_horizon_m` (80 m at 2 m is 41
-points, the last at 80 m), however the road ahead is made -- along the ego's lane,
-along a route line, or walked on past its end; where a lane splits between the
+points, the last at 80 m; at 81 m, still the last at 80 m), the same count and reach
+along the ego's lane, along a route line, walked on past its end, or with the ego
+within a step of it -- unless the road itself ends sooner (a dead end, or a route to
+one of its `ego_stops`, below); where a lane splits between the
 rig and the actor origin, the route keeps to the lane the actor is on. At the very
 start of the road network, where no lane leads in, it starts at the actor origin's
 waypoint instead, so a policy should project the rig onto the route rather than assume
