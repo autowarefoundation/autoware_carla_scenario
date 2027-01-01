@@ -66,6 +66,7 @@ __all__ = [
     "resolve_route_pose",
     "route_anchor_s",
     "route_base_s",
+    "start_speed_limit_kmh",
 ]
 
 RoutePose = Union[
@@ -1008,6 +1009,59 @@ def kerb_offset_m(
             offset = math.hypot(kx - px, ky - py)
             widest = offset if widest is None else max(widest, offset)
     return widest
+
+
+def start_speed_limit_kmh(
+    frame: RouteFrame,
+    start_s: float,
+    end_s: float,
+    spawn_lanelet_id: Optional[int] = None,
+) -> Optional[float]:
+    """The lowest posted speed limit (km/h) on the stretch of road the ego
+    starts on. This is what a sweep's relations read as
+    ``scenario.route.speed_limit_kmh``
+    (:attr:`~.model.RouteSearchSpec.speed_limit`).
+
+    The stretch starts at route s *start_s* (the ego's spawn) and runs to
+    *end_s* (the end of the route's first segment). It stops early at the
+    first junction lanelet that starts past *start_s*. It takes every
+    lanelet of the route that overlaps it: the one the ego spawns on, even
+    if that is a junction lanelet. It also takes *spawn_lanelet_id*, the
+    lanelet the ego actually spawns on when that is a lane beside the route.
+    A spawn past *end_s* takes its own lanelet alone.
+
+    Why this stretch: an ego that starts faster than the limit where it
+    starts has to brake at once, as hard as it can, and fails a
+    deceleration requirement whatever it does. A lower limit further on
+    (a junction's turn, the street after it) it reaches with room to slow
+    down, as any driver does, so it bounds nothing at the start.
+
+    A lanelet's limit is read as the route search reads it for a segment's
+    ``speed_limit`` (:meth:`~.geometry.MapFeatures.speed_limit_kmh`). A
+    lanelet without one sets no bound, as it holds any ``speed_limit``
+    range there. ``None`` when no lanelet on the stretch has one.
+    """
+    features = frame.features
+    limits: list[Optional[float]] = []
+    if spawn_lanelet_id is not None:
+        limits.append(
+            features.speed_limit_kmh(frame.map.laneletLayer[int(spawn_lanelet_id)])
+        )
+    offsets = frame._offsets
+    for index, lanelet in enumerate(frame.lanelets):
+        begin = offsets[index]
+        last = index + 1 == len(frame.lanelets)
+        finish = math.inf if last else offsets[index + 1]
+        if finish <= start_s + 1e-9 and not last:
+            # Behind the spawn (a spawn on a lanelet's end is on the next).
+            continue
+        if begin > start_s + 1e-9 and (
+            begin >= end_s - 1e-9 or features.is_junction(lanelet)
+        ):
+            break
+        limits.append(features.speed_limit_kmh(lanelet))
+    posted = [limit for limit in limits if limit is not None]
+    return min(posted) if posted else None
 
 
 def _kerb(

@@ -142,6 +142,17 @@ _FLAGS: dict[str, tuple[str, Callable[[Any], object]]] = {
             signed=v,
         ),
     ),
+    "entity_distance.in_its_lane": (
+        "in_its_lane",
+        lambda v: EntityDistanceCondition(
+            "ego",
+            "npc",
+            5.0,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="t",
+            in_its_lane=v,
+        ),
+    ),
     "entity_position_distance.vertical": (
         "vertical",
         lambda v: EntityPositionDistanceCondition(

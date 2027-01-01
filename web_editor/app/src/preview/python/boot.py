@@ -165,62 +165,52 @@ def compare(before_dir: str, after_dir: str) -> str:
     return compare_runs(before_dir, after_dir).to_json()
 
 
+#: The map the last import read, kept for the next one on it
+#: (``autoware_carla_scenario.ssv2.editor.EditorMaps``).
+_SSV2_MAPS: Any = None
+
+
 def import_ssv2(
-    scenario_path: str,
+    files_dir: str,
+    jobs_json: str,
     lanelet2_path: str,
     xodr_path: str,
     map_json: str,
-    catalog_dir: str,
+    map_key: str,
 ) -> str:
-    """Convert the scenario_simulator_v2 scenario at *scenario_path*
-    (``autoware_carla_scenario.ssv2``) on the map files given; the documents,
-    as the Scenario IR's YAML, and what the conversion said, as JSON.
+    """Convert the scenario_simulator_v2 scenarios *jobs_json* names, whose
+    files are in *files_dir* (``autoware_carla_scenario.ssv2.editor``), on
+    the map files given; per scenario, its documents as the Scenario IR's
+    YAML and what the conversion said, or its error, as JSON.
 
-    *map_json* is the document's map block (``group`` / ``name``, or the
-    file names the editor knows the map by); *catalog_dir* holds the files
-    the scenario may name besides itself: its catalogs, and a distribution's
-    scenario."""
-    from autoware_carla_scenario.authoring.persistence import dump_document_yaml
-    from autoware_carla_scenario.ssv2 import MapFiles, convert_text
+    *jobs_json* is a list of ``{"scenario": name, "others": [names]}``, the
+    others being the files a scenario may name besides itself: its catalogs,
+    and a distribution's scenario.  *map_json* is the documents' map block
+    (``group`` / ``name``, or the file names the editor knows the map by);
+    *map_key* the editor's key for the map, by which the map read is kept for
+    the next import on it."""
+    global _SSV2_MAPS
+    from autoware_carla_scenario.ssv2.editor import (
+        EditorMaps,
+        ImportJob,
+        import_scenarios,
+        results_json,
+    )
 
+    if _SSV2_MAPS is None:
+        _SSV2_MAPS = EditorMaps()
     named = json.loads(map_json)
-    others = sorted(Path(catalog_dir).iterdir()) if Path(catalog_dir).is_dir() else []
-    referenced = {p.name: p.read_text(encoding="utf-8") for p in others}
-    path = Path(scenario_path)
-    conversions = convert_text(
-        path.read_text(encoding="utf-8"),
-        path.name,
-        referenced=referenced,
-        map_files=MapFiles(
-            group=named.get("group"),
-            name=named.get("name"),
-            lanelet2=lanelet2_path,
-            xodr=xodr_path,
-            write_paths=False,
-        ),
-        catalog_files=[
-            str(p) for p in others if p.suffix in (".xosc", ".yaml", ".yml")
-        ],
+    jobs = [
+        ImportJob(job["scenario"], tuple(job.get("others", ())))
+        for job in json.loads(jobs_json)
+    ]
+    results = import_scenarios(
+        files_dir,
+        jobs,
+        lanelet2=lanelet2_path,
+        xodr=xodr_path,
+        map_block=named,
+        map_key=map_key,
+        maps=_SSV2_MAPS,
     )
-    # A map of the user's own is named by its files, as the editor writes it.
-    paths = {k: named[k] for k in ("lanelet2_path", "xodr_path") if named.get(k)}
-
-    def named_map(document: Any) -> Any:
-        if not paths:
-            return document
-        return document.model_copy(
-            update={"map": document.map.model_copy(update=paths)}
-        )
-
-    return json.dumps(
-        [
-            {
-                "document": dump_document_yaml(named_map(c.document)),
-                "diagnostics": [
-                    {"severity": d.severity, "path": d.path, "message": d.message}
-                    for d in c.diagnostics
-                ],
-            }
-            for c in conversions
-        ]
-    )
+    return results_json(results, named)

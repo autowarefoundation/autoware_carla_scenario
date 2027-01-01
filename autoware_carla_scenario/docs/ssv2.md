@@ -53,6 +53,13 @@ or drop the scenario with its catalogs (and, if you like, the map's `.osm` and
 `.xodr`) on the editor. The converter runs in the preview's Python worker. Each
 document opens as a draft, and a dialog lists what the conversion said of each.
 
+Several scenarios dropped together, or a folder of them (**Drafts → Import ssv2
+folder…**), are converted in one go, each with the catalogs among them; a
+distribution is converted with the scenario it names. A scenario that cannot
+be converted is listed with the reason, and the others still are. The worker
+keeps the map it read for the next import on the same map, so only the first
+import on a map waits for it to load.
+
 ## What it converts
 
 | ssv2 | document |
@@ -73,7 +80,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
-| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces comes off, as for a `RelativeClearanceCondition`) |
+| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`) -- longitudinal, with no `routingAlgorithm` (or `undefined`), signed as ssv2 reads it (`signed`: negative behind the triggering entity) and only to an entity in its lane (`in_its_lane`: ssv2 routes it without lane changes, so one in the lane beside has no distance); with another `routingAlgorithm`, unsigned in any lane, warned -- between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces comes off, as for a `RelativeClearanceCondition`) |
 | `TimeToCollisionCondition` to an `EntityRef` | `ttc`: in the `lane` coordinate system along the road (`measure: lane`), between the boxes with `freespace` (`edge_to_edge`: along the road each box's reach along the way the triggering entity faces comes off, as for a `RelativeDistanceCondition`, over the closing speed along the road) |
 | `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | `/control/control_evaluator/metrics/left_uncrossable_boundary_distance`, `.../right_uncrossable_boundary_distance` | `area_distance` from the ego to the linestrings of `type=road_border` (`ground: LINESTRING`), `side: left` or `right`, `levels: plan`, by the same rule and value; every other control_evaluator metric is left out |
