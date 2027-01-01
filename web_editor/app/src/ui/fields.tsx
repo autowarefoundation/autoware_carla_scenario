@@ -287,6 +287,35 @@ export function FieldControl(props: {
         </select>
       );
     }
+    case "entity_list": {
+      const chosen = Array.isArray(value) ? value.map(String) : [];
+      const entities = env.doc.entities.filter(
+        (e) => !env.entityKinds || actsAs(env.entityKinds, e.kind),
+      );
+      const missing = chosen.filter((id) => !entities.some((e) => e.id === id));
+      const toggle = (id: string, on: boolean) =>
+        onChange(on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id));
+      return (
+        <span class="entity-list">
+          {entities.map((e) => (
+            <label key={e.id}>
+              <input
+                type="checkbox"
+                checked={chosen.includes(e.id)}
+                onChange={(ev) => toggle(e.id, (ev.target as HTMLInputElement).checked)}
+              />
+              {e.title ? `${e.title} (${e.id})` : e.id}
+            </label>
+          ))}
+          {missing.map((id) => (
+            <label key={id}>
+              <input type="checkbox" checked onChange={() => toggle(id, false)} />
+              {id} (missing)
+            </label>
+          ))}
+        </span>
+      );
+    }
     case "action": {
       const v = value == null ? "" : String(value);
       return (

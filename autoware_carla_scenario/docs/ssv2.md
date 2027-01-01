@@ -66,6 +66,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
+| `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every other entity, props too, kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
 
 Where the frameworks differ, the document does what ssv2 does:
@@ -161,6 +162,11 @@ Where the frameworks differ, the document does what ssv2 does:
   entity is past it (`signed`). A `greaterThan 0` is "not there yet", which
   measured unsigned held after the entity had passed the place. Its
   `freespace` is not carried over: it is measured from the entity's centre.
+* A `RelativeClearanceCondition` is measured along the roads, in every lane of
+  them, as ssv2 does without a `RelativeLaneRange`; one with a range is left
+  out. Its `oppositeLanes`, which ssv2 reads and does not use, is not
+  carried over. An entity no chain of roads reaches is clear, as in ssv2.
+* A distance condition to a prop (a `MiscObject`) measures to the prop.
 * An event's start trigger is evaluated in ssv2 only while its act runs, so a
   `conditionEdge: sticky` there latches on what happens after the act
   started. The document latches it there too: a standstill at the start of

@@ -3276,7 +3276,7 @@ class _Translation:
         try:
             if any(self.values.number(attr(body, k, "0")) != 0 for k in offsets):
                 return None
-            return self._entity_id(attr(body, "entityRef"))
+            return self._entity_id(attr(body, "entityRef"), props=True)
         except Unsupported:
             return None
 
@@ -3355,7 +3355,10 @@ class _Translation:
             )
         if kind == "RelativeDistanceCondition":
             return self._relative_distance(
-                body, subject, self._entity_id(attr(body, "entityRef")), path
+                body,
+                subject,
+                self._entity_id(attr(body, "entityRef"), props=True),
+                path,
             )
         if kind == "SpeedCondition":
             direction = self._safe_text(attr(body, "direction"))
@@ -3397,6 +3400,8 @@ class _Translation:
                     direction=direction.upper(),
                 ),
             )
+        if kind == "RelativeClearanceCondition":
+            return self._relative_clearance(body, subject)
         if kind == "StandStillCondition":
             return _node(
                 "standstill",
@@ -3461,6 +3466,36 @@ class _Translation:
                 ),
             )
         raise Unsupported(f"a {kind or 'missing'} condition")
+
+    def _relative_clearance(self, body: Node, subject: str) -> "ConditionNode":
+        # ssv2 measures along the lanes, each entity from its reference point
+        # or (freeSpace) between the boxes, signed the way the subject faces;
+        # an entity no route reaches is clear.  Its oppositeLanes is read and
+        # not used.  Without EntityRefs every entity but the triggering ones
+        # must keep clear.
+        if children(body, "RelativeLaneRange"):
+            raise Unsupported("a RelativeClearanceCondition with a RelativeLaneRange")
+        refs = [attr(r, "entityRef") for r in children(body, "EntityRef")]
+        if refs:
+            targets = [self._entity_id(r, props=True) for r in refs]
+        else:
+            targets = [e.id for e in self.entities.values() if e.id != subject]
+        targets = [t for t in targets if t != subject]
+        if not targets:
+            raise Unsupported("a RelativeClearanceCondition with no other entity")
+
+        def bound(name: str) -> Any:
+            value = self.values.quantity(attr(body, name) or "0")
+            return None if value == math.inf else value
+
+        return _node(
+            "relative_clearance",
+            entity=subject,
+            targets=targets,
+            forward=bound("distanceForward"),
+            backward=bound("distanceBackward"),
+            free_space=(self._safe_text(attr(body, "freeSpace")) or "false") == "true",
+        )
 
     def _relative_distance(
         self, body: Node, subject: str, target: str, path: str

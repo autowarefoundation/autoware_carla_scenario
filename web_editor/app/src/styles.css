@@ -193,6 +193,16 @@ code {
 .inline.wrap {
   flex-wrap: wrap;
 }
+.entity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.entity-list label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .grow {
   flex: 1;
 }

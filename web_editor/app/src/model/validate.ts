@@ -182,6 +182,11 @@ export function checkFields(
         err(f, "is required");
       continue;
     }
+    if (f.kind === "entity_list" && Array.isArray(v) && !v.length) {
+      // An empty set is what an unset one holds (the compiler's check too).
+      if (f.required) err(f, "is required");
+      continue;
+    }
     if (isRef(v) || (typeof v === "string" && v.includes("${"))) continue; // an expression
     switch (f.kind) {
       case "number":
@@ -215,6 +220,13 @@ export function checkFields(
         break;
       case "entity":
         if (!ctx.entityIds.has(String(v))) err(f, `no entity '${v}'`);
+        break;
+      case "entity_list":
+        if (!Array.isArray(v)) err(f, "should be a list of entities");
+        else {
+          const missing = v.filter((x) => !ctx.entityIds.has(String(x)));
+          if (missing.length) err(f, `no entity ${missing.map((x) => `'${x}'`).join(", ")}`);
+        }
         break;
       case "action":
         if (!ctx.actionIds.has(String(v))) err(f, `no action '${v}'`);

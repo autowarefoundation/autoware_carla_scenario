@@ -102,6 +102,10 @@ FieldKind = Literal[
     "bool",
     "select",
     "entity",
+    # Entities of the document, several of them: a list of ids, each checked,
+    # resolved and renamed as an ``entity`` field's is.  Picked in the
+    # inspector from the document's entities, as an ``entity`` field is.
+    "entity_list",
     # Ids of Lanelet2 primitives, singly or as a set.  They behave as an ``int``
     # and an ``int_list`` everywhere except the inspector, which replaces the
     # text box with the map: an id is not something anyone knows by heart, and
@@ -4760,6 +4764,70 @@ register_condition_spec(
             "Distance from the subject to the target.  Say which frame and "
             "component are meant and whether the vehicles' extents count; "
             "the defaults are a straight line between centres."
+        ),
+    )
+)
+
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="relative_clearance",
+        title="Clear ahead and behind",
+        category="Relative",
+        builder="build_relative_clearance_condition",
+        target="..conditions:RelativeClearanceCondition",
+        argmap=(("entity", "entity_name"),),
+        visual=ConditionVisual(
+            metric="Clear of",
+            subject="entity",
+            target="targets",
+            details=("forward", "backward", "free_space"),
+        ),
+        fields=(
+            _entity_field("entity", "Subject"),
+            FieldSpec(
+                name="targets",
+                label="Entities",
+                kind="entity_list",
+                default=[],
+                help="The entities that must keep clear.  One not in the scene is clear.",
+            ),
+            FieldSpec(
+                name="forward",
+                label="Ahead",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                unit="m",
+                required=False,
+                help="How far ahead of the subject must be clear; empty: all the way.",
+            ),
+            FieldSpec(
+                name="backward",
+                label="Behind",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                unit="m",
+                required=False,
+                help="How far behind the subject must be clear; empty: all the way.",
+            ),
+            FieldSpec(
+                name="free_space",
+                label="Between the boxes",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Measure between the vehicles' boxes along the road, not "
+                    "between their centres."
+                ),
+            ),
+        ),
+        description=(
+            "Holds while none of the entities is within the distance ahead of "
+            "the subject or behind it, along the road, in any of its lanes. "
+            "A target no road joins to the subject's is clear."
         ),
     )
 )

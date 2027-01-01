@@ -4,6 +4,7 @@ that the parity scenarios do not use: each is added to a copy of
 
 from __future__ import annotations
 
+import copy
 import math
 from pathlib import Path
 from typing import Any, Iterator
@@ -1156,3 +1157,82 @@ def test_an_entity_spawns_with_its_box_centre_where_ssv2_has_it(
     (model,) = [e for e in c.document.entities if e.id == "npc"]
     assert float(model.spawn.s.value) == pytest.approx(s)
     assert model.spawn.t == pytest.approx(t)
+
+
+def _clearance(**extra: Any) -> dict[str, Any]:
+    return {
+        "RelativeClearanceCondition": {
+            "distanceForward": "INF",
+            "distanceBackward": 1,
+            "freeSpace": True,
+            "oppositeLanes": False,
+            **extra,
+        }
+    }
+
+
+def test_a_relative_clearance_keeps_every_other_entity_clear() -> None:
+    # Without EntityRefs, ssv2 checks every entity but the triggering one.
+    c = _convert(_with_failure(_entity_condition("ego", _clearance())))
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "relative_clearance")
+    ego = next(e.id for e in c.document.entities if e.kind == "ego")
+    others = [e.id for e in c.document.entities if e.id != ego]
+    assert node.params["entity"] == ego
+    assert node.params["targets"] == others
+    assert node.params["forward"] is None  # INF: all the way ahead
+    assert node.params["backward"] == pytest.approx(1.0)
+    assert node.params["free_space"] is True
+
+
+def test_a_relative_clearance_with_a_lane_range_is_left_out() -> None:
+    condition = _clearance(
+        RelativeLaneRange=[{"from": -1, "to": 1}], EntityRef=[{"entityRef": "npc"}]
+    )
+    c = _convert(_with_failure(_entity_condition("ego", condition)))
+    assert _by_type(_fail_nodes(c), "relative_clearance") == []
+    assert any("RelativeLaneRange" in e for e in _errors(c))
+
+
+def test_the_distance_to_a_misc_object_is_measured() -> None:
+    tree = _with_failure(
+        _entity_condition(
+            "ego",
+            {
+                "RelativeDistanceCondition": {
+                    "entityRef": "cone",
+                    "freespace": True,
+                    "relativeDistanceType": "euclidianDistance",
+                    "coordinateSystem": "entity",
+                    "rule": "lessThan",
+                    "value": 2,
+                }
+            },
+        )
+    )
+    objects = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"]
+    objects.append(
+        {
+            "name": "cone",
+            "MiscObject": {
+                "mass": 1.0,
+                "miscObjectCategory": "obstacle",
+                "name": "",
+                "BoundingBox": {
+                    "Center": {"x": 0, "y": 0, "z": 0.075},
+                    "Dimensions": {"width": 0.15, "length": 0.15, "height": 0.15},
+                },
+                "Properties": {"Property": []},
+            },
+        }
+    )
+    init = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]
+    placed = copy.deepcopy(init[1])
+    placed["entityRef"] = "cone"
+    placed["PrivateAction"] = [placed["PrivateAction"][0]]
+    init.append(placed)
+    c = _convert(tree)
+    assert _errors(c) == []
+    (cone,) = [e for e in c.document.entities if e.kind == "prop"]
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["target"] == cone.id
