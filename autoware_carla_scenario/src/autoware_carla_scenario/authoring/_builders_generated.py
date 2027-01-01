@@ -111,6 +111,7 @@ __all__ = [
     "build_follow_speed_action",
     "build_despawn_action",
     "build_lane_change_action",
+    "build_lane_offset_action",
     "build_reverse_action",
     "build_routing_action",
     "build_set_relative_speed_action",
@@ -187,6 +188,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "follow_speed",
         "despawn",
         "lane_change",
+        "lane_offset",
         "reverse",
         "routing",
         "set_relative_speed",
@@ -2234,6 +2236,28 @@ def build_lane_change_action(
         start_after_m=params["start_after_m"],
         lane_change_length_m=params["lane_change_length_m"],
         lanelets_ahead=params["lanelets_ahead"],
+        target_lane_offset_m=params["target_lane_offset_m"],
+    )
+
+
+def build_lane_offset_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`LaneOffsetAction`."""
+    from ..actions import LaneOffsetAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return LaneOffsetAction(
+        entity_name=compiled.actor_role,
+        offset_m=params["offset_m"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
     )
 
 
@@ -2473,6 +2497,7 @@ def build_teleport_action(
         label=compiled.label,
         once=compiled.node.once,
         keep_speed=params["keep_speed"],
+        lane_offset_m=params["lane_offset_m"],
     )
 
 

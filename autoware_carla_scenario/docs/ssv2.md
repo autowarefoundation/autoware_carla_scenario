@@ -95,14 +95,19 @@ Where the frameworks differ, the document does what ssv2 does:
   TrafficManager would pick a way at random. A vehicle that changes lanes is
   given no such route, which would pull it back from the lane change.
 * A vehicle, motorcycle or bicycle spawned off its lane's centre (a
-  `LanePosition` `offset`, by the `TeleportAction` of the Init or an
-  `AddEntityAction`) keeps that offset along its route, as ssv2 drives it: each
+  `LanePosition` or `RelativeLanePosition` `offset`, by the `TeleportAction` of
+  the Init or an `AddEntityAction`) keeps that offset as ssv2 drives it: each
   of its `driver` mode `routing` actions (its own route or the one straight on)
-  gets `lane_offset_m`, the spawn's `t`. A bicycle spawned with `offset: 2.5`
-  rides 2.5 m left of the lane centre along its route, rather than on the
-  centre where the TrafficManager would drive it. The offset is the spawn's:
-  the route goal's own `offset` is not honoured separately. It is kept after
-  the route ends, as ssv2 keeps it. The ego and pedestrians are given none.
+  gets `lane_offset_m`, the spawn's `t`, and one given no route is given an
+  init-phase `lane_offset` action instead. A bicycle spawned with `offset: 2.5`
+  rides 2.5 m left of the lane centre, rather than on the centre where the
+  TrafficManager would drive it. The offset is the spawn's: the route goal's
+  own `offset` is not honoured separately. It is kept after the route ends, as
+  ssv2 keeps it. A lane change ends at its `targetLaneOffset`
+  (`target_lane_offset_m`; 0, the new lane's centre, for one that kept an
+  offset and gives none), and a `TeleportAction` during the run at the place's
+  offset (`lane_offset_m`). An ego no Autoware drives keeps one only along a
+  route; an ego Autoware drives and pedestrians are given none.
 * A `ReachPositionCondition` at a `LanePosition` off the centreline (`offset`)
   is a `distance` to that point (its `t`), the straight-line distance ssv2
   measures: not whether the entity is on that lanelet near it, which an entity

@@ -11,6 +11,7 @@ from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
 from .environment import EnvironmentAction
 from .lane_change import LaneChangeAction, LaneChangeDirection, LaneChoice
+from .lane_offset import LaneOffsetAction
 from .perception_fault import PerceptionFaultInjectionAction
 from .play_motion import PlayMotionAction
 from .routing import RoutingAction, RoutingMode
@@ -40,6 +41,7 @@ __all__ = [
     "DespawnAction",
     "EcuSendAction",
     "TeleportAction",
+    "LaneOffsetAction",
     "EmergencyAction",
     "FollowSpeedAction",
     "SpawnAction",

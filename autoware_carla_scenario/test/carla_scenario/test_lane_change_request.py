@@ -1859,6 +1859,30 @@ class TestKeptLaneOffset:
         run.drive_to(41.0, -LANE_WIDTH_M - 1.0)
         assert run.tm.offsets[-1] == pytest.approx(-1.0)
 
+    def test_one_given_before_a_lane_change_starts_is_where_it_ends(self) -> None:
+        """A target lane offset asked with the lane change is not moved to in
+        the old lane first: the crossing starts from where the vehicle is and
+        ends on it."""
+        run = _Run()
+        run.ask(10.0, 40.0)
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        assert run.tm.offsets == []
+        run.drive_to(11.0)
+        # Started from where it is, 3.5 m right of the lane it goes to.
+        assert run.tm.offsets[-1] == pytest.approx(LANE_WIDTH_M)
+        run.drive_to(52.0, -LANE_WIDTH_M - 1.0)
+        assert run.tm.offsets[-1] == pytest.approx(-1.0)
+
+    def test_one_given_before_an_unstretched_lane_change_is_kept_after_it(
+        self,
+    ) -> None:
+        run = _Run()
+        run.ask(10.0, 0.0)
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        assert run.tm.offsets == []
+        run.drive_to(11.0)
+        assert run.tm.offsets == [pytest.approx(-1.0)]
+
     def test_it_is_forgotten_with_the_actor_and_the_run(self) -> None:
         run = _Run()
         run.backend.set_lane_offset(run.entity, run.world, 1.0)
