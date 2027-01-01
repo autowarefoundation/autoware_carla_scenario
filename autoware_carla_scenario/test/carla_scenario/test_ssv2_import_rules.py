@@ -1832,3 +1832,27 @@ def test_a_relative_lane_position_changes_lanes_where_ds_comes_to() -> None:
     assert ego.spawn.lanelet_id == 183
     assert npc.spawn.lanelet_id == 182
     assert float(npc.spawn.s.value) == pytest.approx(31.4, abs=0.5)
+
+
+def test_a_relative_lane_position_changes_lanes_abreast_where_ds_ends() -> None:
+    """``dLane`` is taken at the point ``ds`` comes to, abreast of it: from
+    Nishishinjuku lanelet 4 (ego box centre at 111 m), 20 m on and one lane
+    left is lanelet 3 about 129.2 m along.  Changing lanes first and walking
+    ``ds`` along lanelet 3, as the importer did, put it at 131.0 m."""
+    c = _relative_to_the_ego(4, 111.0 - 1.4, 20, d_lane=1)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    assert npc.spawn.lanelet_id == 3
+    # The NPC's own box centre is 1.4 m ahead of the place.
+    assert float(npc.spawn.s.value) - 1.4 == pytest.approx(129.2, abs=0.1)
+
+
+def test_a_relative_lane_position_back_changes_lanes_where_ds_ends() -> None:
+    """From the start of lanelet 1, 60 m back and one lane left is lanelet 7
+    about 13.55 m along; the lane left of lanelet 1 itself does not go back
+    that far, and the importer refused the position."""
+    c = _relative_to_the_ego(1, 0.0 - 1.4, -60, d_lane=1)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    assert npc.spawn.lanelet_id == 7
+    assert float(npc.spawn.s.value) - 1.4 == pytest.approx(13.55, abs=0.1)
