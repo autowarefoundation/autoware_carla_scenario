@@ -2215,8 +2215,10 @@ _LEAVING_MPS = 0.3
 #: when last read: a walker on CARLA's controller is placed, and its
 #: ``get_velocity()`` reads 0.  One for every reader, so two reading a walker
 #: on the same tick read the same; cleared when a run ends
-#: (:func:`forget_walkers`).
-_WALKERS = WalkerVelocities()
+#: (:func:`forget_walkers`).  Only across consecutive ticks: a walker is read
+#: here only while it is in a vehicle's way, so one read again after ticks out
+#: of it is measured afresh, not as its move over the gap (#4600).
+_WALKERS = WalkerVelocities(consecutive=True)
 
 
 def forget_walkers() -> None:

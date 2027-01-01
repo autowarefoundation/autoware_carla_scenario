@@ -216,6 +216,13 @@ When the action fires:
    controller) is then not known yet on its first tick back (its
    acceleration on its first two)
    ([#4359](https://github.com/autowarefoundation/autoware_carla_scenario/issues/4359)).
+   So do the actions that read a walker on some ticks only: `SetSpeedAction`
+   and `SpeedCapAction` relative to one (absent, hidden, or not the
+   selector's pick meanwhile), `PlayMotionAction`'s wait for its pedestrian
+   to stand (not checked while a repeating one plays), and a vehicle looking
+   at a walker in its way. A relative speed not known yet commands nothing,
+   and a speed cap sends nothing and leaves what it sent last
+   ([#4600](https://github.com/autowarefoundation/autoware_carla_scenario/issues/4600)).
 4. Each time the motion it holds is about to run out, it asks for more,
    generated from the motion shown so far.
 

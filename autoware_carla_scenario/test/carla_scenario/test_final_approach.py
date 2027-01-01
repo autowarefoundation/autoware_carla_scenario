@@ -502,6 +502,26 @@ def test_a_teleported_walker_is_not_read_as_leaving(
     assert look() == 66
 
 
+def test_a_walker_not_looked_at_for_a_while_is_measured_afresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A walker is read here only while it is in a vehicle's way: one back in
+    it after 3 s out of it is measured afresh, not as its move over the gap
+    -- 1.5 m further off in 3 s reads as 0.5 m/s, leaving, while it may be
+    standing there now (#4600).  On CARLA's controller it reports standing,
+    so it is waited for until measured on the next tick."""
+    world = _Clock(_ai_walker(1.5))
+    look = _ahead(monkeypatch, world)
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66  # standing in the way
+    world.elapsed += 3.0
+    world.walker.at = SimpleNamespace(x=3.0, y=3.0, z=0.0)
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66  # standing there
+
+
 def test_a_walker_on_its_controller_looks_as_far_ahead_as_it_walks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
