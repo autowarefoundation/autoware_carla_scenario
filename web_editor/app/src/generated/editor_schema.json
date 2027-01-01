@@ -8448,6 +8448,68 @@
       "actor_required": true
     },
     {
+      "type_id": "u_turn",
+      "title": "U-Turn",
+      "category": "Vehicle / Motion",
+      "fields": [
+        {
+          "name": "speed_ms",
+          "label": "Speed",
+          "kind": "number",
+          "default": 3.0,
+          "options": [],
+          "unit": "m/s",
+          "help": "How fast it turns round, and goes on after.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "radius_m",
+          "label": "Turn radius",
+          "kind": "number",
+          "default": null,
+          "options": [],
+          "unit": "m",
+          "help": "The radius it turns at, 1 m at least: turning round takes twice it across, so one wider than half the distance to the opposite lane's centre is refused (no three-point turn).  Leave empty for the largest that fits: a half circle from where it stands to the opposite lane's centre (kinematic: tighter than a real car turns).",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 1.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "distance_after_m",
+          "label": "Distance after",
+          "kind": "number",
+          "default": 10.0,
+          "options": [],
+          "unit": "m",
+          "help": "How far it goes on along the opposite lane after the turn before it stops; 0 stops it as the turn ends.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        }
+      ],
+      "scope": "actor",
+      "actor_kinds": [
+        "vehicle"
+      ],
+      "visual_kind": "continuous",
+      "actor_optional": false,
+      "default_phase": "pre_tick",
+      "vertex_conditions": false,
+      "description": "Turn a vehicle round mid-block, from where it stands when the card starts: across the centre line into the lane running the other way beside its road (on the left in right-hand traffic), at a speed, its indicator on, then on along that lane for a distance, where it stops.  Placed along the path (as a Position route is).  Refused on a one-way road, in a junction, where a barrier or a median parts the two directions, where there is no room to turn round, and where the turn would leave the road.",
+      "actor_required": true
+    },
+    {
       "type_id": "vehicle_parameters",
       "title": "Vehicle Parameters",
       "category": "Vehicle / Motion",

@@ -119,6 +119,7 @@ __all__ = [
     "build_speed_cap_action",
     "build_teleport_action",
     "build_turn_action",
+    "build_u_turn_action",
     "build_vehicle_parameters_action",
 ]
 
@@ -150,6 +151,7 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "set_speed",
         "speed_cap",
         "turn",
+        "u_turn",
     }
 )
 
@@ -195,6 +197,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "speed_cap",
         "teleport",
         "turn",
+        "u_turn",
         "vehicle_parameters",
     }
 )
@@ -2497,6 +2500,30 @@ def build_turn_action(
         once=compiled.node.once,
         overrides=compiled.node.overrides,
         search_distance=params["search_distance"],
+    )
+
+
+def build_u_turn_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build an :class:`UTurnAction`."""
+    from ..actions import UTurnAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return UTurnAction(
+        entity_name=compiled.actor_role,
+        speed=params["speed_ms"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+        radius=params["radius_m"],
+        distance_after=params["distance_after_m"],
     )
 
 
