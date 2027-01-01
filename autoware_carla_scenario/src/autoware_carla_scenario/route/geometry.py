@@ -1201,22 +1201,45 @@ class MapFeatures:
             found = self.opposite(lanelet)
             gap: Optional[float] = None
             if found is not None:
-                other, side = found
                 x, y = _point_at(_centreline(lanelet), self.length(lanelet) / 2.0)
-                edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
-                along, _t = _arc(edge, x, y)
-                mx, my = _point_at(_centreline(edge), along)
-                bound = edge.leftBound if side == "left" else edge.rightBound
-                bx, by = self.nearest_on(bound, mx, my)
-                gap = float(
-                    lanelet2.geometry.distance(
-                        other, lanelet2.core.BasicPoint2d(bx, by)
-                    )
-                )
-                if gap > 0.0 and self._barred(bound, other, (bx, by)):
-                    gap = None
+                gap = self.gap_to_opposite(lanelet, found, x, y)
             self._opposite_gaps[key] = gap
         return self._opposite_gaps[key]
+
+    def gap_to_opposite(
+        self,
+        lanelet: ConstLanelet,
+        opposite: tuple[ConstLanelet, str],
+        x: float,
+        y: float,
+        *,
+        shared_barrier: bool = False,
+    ) -> Optional[float]:
+        """How wide the unmapped area between *lanelet* and its *opposite*
+        lane -- ``(lanelet, side)``, as :meth:`opposite_abreast` finds it --
+        is (m), abreast of ``(x, y)``, a point on *lanelet*; ``None`` when a
+        barrier parts them there.
+
+        Measured, and a barrier looked for, as :meth:`opposite_gap` says,
+        which asks this at *lanelet*'s middle.  With *shared_barrier*, a
+        bound the two share (no gap) that is a barrier
+        (:data:`_BARRIER_TYPES`: a kerb down the middle of the road) parts
+        them too: what a vehicle crossing into the opposite lane asks.
+        """
+        other, side = opposite
+        edge = self.abreast(self.outermost(lanelet, side, x, y), x, y)
+        along, _t = _arc(edge, x, y)
+        mx, my = _point_at(_centreline(edge), along)
+        bound = edge.leftBound if side == "left" else edge.rightBound
+        bx, by = self.nearest_on(bound, mx, my)
+        gap = float(
+            lanelet2.geometry.distance(other, lanelet2.core.BasicPoint2d(bx, by))
+        )
+        if gap > 0.0 and self._barred(bound, other, (bx, by)):
+            return None
+        if shared_barrier and gap <= 0.0 and _is_barrier(bound):
+            return None
+        return gap
 
     def opposite_abreast(
         self, lanelet: ConstLanelet, x: float, y: float

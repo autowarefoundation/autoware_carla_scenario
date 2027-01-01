@@ -1741,6 +1741,72 @@ register_action_spec(
     )
 )
 
+register_action_spec(
+    ActionSpec(
+        type_id="u_turn",
+        title="U-Turn",
+        category="Vehicle / Motion",
+        builder="build_u_turn_action",
+        target="..actions:UTurnAction",
+        argmap=(
+            ("speed_ms", "speed"),
+            ("radius_m", "radius"),
+            ("distance_after_m", "distance_after"),
+        ),
+        actor_kinds=("vehicle",),
+        visual_kind="continuous",
+        fields=(
+            FieldSpec(
+                name="speed_ms",
+                label="Speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=3.0,
+                unit="m/s",
+                help="How fast it turns round, and goes on after.",
+            ),
+            FieldSpec(
+                name="radius_m",
+                label="Turn radius",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "The radius it turns at: turning round takes twice it "
+                    "across, so one wider than half the distance to the "
+                    "opposite lane's centre is refused (no three-point "
+                    "turn).  Leave empty for the largest that fits: a half "
+                    "circle between the two centrelines."
+                ),
+            ),
+            FieldSpec(
+                name="distance_after_m",
+                label="Distance after",
+                kind="number",
+                minimum=0.0,
+                default=10.0,
+                required=False,
+                unit="m",
+                help=(
+                    "How far it goes on along the opposite lane after the "
+                    "turn before it stops; 0 stops it as the turn ends."
+                ),
+            ),
+        ),
+        description=(
+            "Turn a vehicle round mid-block, from where it stands when the "
+            "card starts: across the centre line into the lane running the "
+            "other way beside its road (on the left in right-hand traffic), "
+            "at a speed, its indicator on, then on along that lane for a "
+            "distance, where it stops.  Placed along the path (as a "
+            "Position route is).  Refused on a one-way road, in a junction, "
+            "and where a barrier or a median parts the two directions."
+        ),
+    )
+)
+
 _BACKGROUND_CONSTRAINTS_HELP = (
     "Lanelet constraints, as a sweep writes them, in one line of YAML: "
     "a list, every item of which has to hold."

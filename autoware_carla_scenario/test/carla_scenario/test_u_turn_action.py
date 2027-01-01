@@ -1,0 +1,588 @@
+"""The U-Turn card: a vehicle turned round mid-block into the opposite lane (#3608).
+
+The vehicle is the trajectory tests' fake with a light state (the Reverse
+card's); the map is a synthetic one of four straight roads along the map's
+x axis (CARLA's, y flipped), each three 20 m lanelets long:
+
+* a **two-way** road: an eastbound lane ``E0 E1 E2`` (centreline y = 0) and
+  a westbound one ``W2 W1 W0`` (y = 3.5) sharing the bound between them;
+* a **one-way** road at y = -50, eastbound only;
+* a road whose two directions a 2 m **median** parts, no lanelet across it
+  (y = -100 and -94.5);
+* a road whose two directions share a **kerb** (y = -150 and -146.5).
+
+With ``mirror`` the map is reflected across its x axis, so the opposite lane
+is on the right, as in left-hand traffic.  No CARLA server.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+# autoware_lanelet2_extension_python must be imported before lanelet2.
+import autoware_lanelet2_extension_python.projection  # noqa: F401
+import lanelet2.routing
+import lanelet2.traffic_rules
+import typesafe_carla.carla as carla
+
+from autoware_carla_scenario import UTurnAction
+from autoware_carla_scenario.action_state import ActionState
+from autoware_carla_scenario.actions.u_turn import (
+    ARC_STEP_M,
+    u_turn_path,
+)
+from autoware_carla_scenario.authoring import registry
+from autoware_carla_scenario.authoring.builders import instantiate_action
+from autoware_carla_scenario.authoring.compiler import BuildContext, compile_document
+from autoware_carla_scenario.authoring.models import ScenarioDocument, read_document
+from autoware_carla_scenario.authoring.validator import validate_document
+from autoware_carla_scenario.conditions import ElapsedTimeCondition
+from autoware_carla_scenario.control_domain import ControlDomain
+from autoware_carla_scenario.coordinate.map_manager import MapManager
+from autoware_carla_scenario.entity.registry import (
+    register_entity,
+    register_pedestrian_entity,
+    unregister_entity,
+)
+
+from .test_reverse_action import _LitActor, _LitEntity
+from .test_routing_trajectory_action import _run
+
+E0, E1, E2, W0, W1, W2 = 201, 202, 203, 211, 212, 213
+ONE_WAY, MEDIAN_E, MEDIAN_W, KERB_E, KERB_W = 301, 401, 402, 501, 502
+
+_LANE = {"type": "lanelet", "subtype": "road", "location": "urban", "one_way": "yes"}
+_LEFT = int(carla.VehicleLightState.LeftBlinker)
+_RIGHT = int(carla.VehicleLightState.RightBlinker)
+_LOW_BEAM = int(carla.VehicleLightState.LowBeam)
+
+
+def _map(mirror: bool) -> Any:
+    """The four roads of the module docstring, reflected with *mirror*."""
+    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+
+    next_id = iter(range(1000, 100000))
+    flip = -1.0 if mirror else 1.0
+
+    def line(y: float, xs: list[float], kind: str = "line_thin") -> Any:
+        return LineString3d(
+            next(next_id),
+            [Point3d(next(next_id), x, flip * y, 0.0) for x in xs],
+            AttributeMap({"type": kind, "subtype": "solid"}),
+        )
+
+    def pieces(whole: Any) -> list[Any]:
+        return [
+            LineString3d(next(next_id), [whole[i], whole[i + 1]], whole.attributes)
+            for i in range(len(whole) - 1)
+        ]
+
+    def lane(lanelet_id: int, left: Any, right: Any) -> Any:
+        # Mirrored, the lane's left and right change places.
+        if mirror:
+            left, right = right, left
+        return Lanelet(lanelet_id, left, right, AttributeMap(_LANE))
+
+    lanelet_map = LaneletMap()
+    thirds = [0.0, 20.0, 40.0, 60.0]
+    # The two-way road: eastbound south of the middle line, westbound north.
+    middle = pieces(line(1.75, thirds))
+    south = pieces(line(-1.75, thirds, "road_border"))
+    north = pieces(line(5.25, thirds, "road_border"))
+    for i, (east, west) in enumerate(zip((E0, E1, E2), (W0, W1, W2))):
+        lanelet_map.add(lane(east, middle[i], south[i]))
+        lanelet_map.add(lane(west, north[i].invert(), middle[i].invert()))
+    whole = [0.0, 60.0]
+    # One way.
+    lanelet_map.add(
+        lane(ONE_WAY, line(-48.25, whole), line(-51.75, whole, "road_border"))
+    )
+    # A 2 m median between the two directions, no lanelet across it.
+    lanelet_map.add(
+        lane(MEDIAN_E, line(-98.25, whole), line(-101.75, whole, "road_border"))
+    )
+    lanelet_map.add(
+        lane(
+            MEDIAN_W,
+            line(-92.75, whole, "road_border").invert(),
+            line(-96.25, whole).invert(),
+        )
+    )
+    # A kerb the two directions share.
+    kerb = line(-148.25, whole, "curbstone")
+    lanelet_map.add(lane(KERB_E, kerb, line(-151.75, whole, "road_border")))
+    lanelet_map.add(
+        lane(KERB_W, line(-144.75, whole, "road_border").invert(), kerb.invert())
+    )
+    return lanelet_map
+
+
+def _loaded(mirror: bool) -> Iterator[None]:
+    lanelet_map = _map(mirror)
+    rules = lanelet2.traffic_rules.create(
+        lanelet2.traffic_rules.Locations.Germany,
+        lanelet2.traffic_rules.Participants.Vehicle,
+    )
+    saved = MapManager._instance
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager._lanelet_map = lanelet_map
+    manager._routing_graph = lanelet2.routing.RoutingGraph(lanelet_map, rules)
+    manager._mgrs_offset = (0.0, 0.0)
+    manager._z_offset = 0.0
+    yield
+    MapManager._instance = saved
+
+
+@pytest.fixture
+def loaded() -> Iterator[None]:
+    """The map, as right-hand traffic drives it."""
+    yield from _loaded(False)
+
+
+@pytest.fixture
+def mirrored() -> Iterator[None]:
+    """The map reflected: the opposite lane on the right."""
+    yield from _loaded(True)
+
+
+def _vehicle(x: float, map_y: float, yaw: float = 0.0) -> Iterator[_LitEntity]:
+    """A vehicle at map ``(x, map_y)`` (CARLA y is its negative)."""
+    registered = _LitEntity(_LitActor(x=x, y=-map_y, yaw=yaw))
+    register_entity("npc1", registered)
+    yield registered
+    unregister_entity("npc1")
+
+
+@pytest.fixture
+def car(loaded: None) -> Iterator[_LitEntity]:
+    """A vehicle 30 m along the eastbound lane, on its centreline."""
+    yield from _vehicle(30.0, 0.0)
+
+
+def _radius_of(points: list[tuple[float, float, float]]) -> float:
+    """The tightest radius (m) the points turn at: segment length over the
+    heading change across it."""
+    tightest = math.inf
+    for (x0, y0, a), (x1, y1, b) in zip(points, points[1:]):
+        turn = abs(math.remainder(b - a, 2.0 * math.pi))
+        if turn > 1e-9:
+            tightest = min(tightest, math.hypot(x1 - x0, y1 - y0) / turn)
+    return tightest
+
+
+# ---------------------------------------------------------------------------
+# The geometry
+# ---------------------------------------------------------------------------
+
+
+class TestPath:
+    def test_the_largest_radius_is_a_half_circle_between_the_centrelines(
+        self,
+    ) -> None:
+        path = u_turn_path((0.0, 0.0, 0.0), (0.0, 3.5, math.pi))
+        assert path.radius == pytest.approx(1.75, abs=1e-3)
+        assert path.lateral == pytest.approx(3.5)
+        assert path.straight == pytest.approx(0.0, abs=1e-2)
+        assert path.length == pytest.approx(math.pi * 1.75, abs=1e-2)
+        # Starts at the start, facing its way; ends at the end, facing back.
+        assert path.points[0] == (0.0, 0.0, 0.0)
+        x, y, yaw = path.points[-1]
+        assert (x, y) == (0.0, 3.5)
+        assert math.cos(yaw) == pytest.approx(-1.0)
+
+    def test_it_never_jumps_and_never_turns_tighter_than_its_radius(self) -> None:
+        path = u_turn_path((0.0, 0.0, 0.0), (0.0, 7.0, math.pi), radius=2.0)
+        gaps = [
+            math.hypot(x1 - x0, y1 - y0)
+            for (x0, y0, _a), (x1, y1, _b) in zip(path.points, path.points[1:])
+        ]
+        # The straight leg is one segment; along the arcs a vertex every
+        # ARC_STEP_M at most.
+        assert path.straight == pytest.approx(3.0)
+        assert sorted(gaps)[-2] <= ARC_STEP_M + 1e-9
+        assert max(gaps) == pytest.approx(3.0)
+        # Measured along chords, a hair under the arcs' radius.
+        assert _radius_of(path.points) >= 2.0 * 0.99
+        # The heading only ever turns left, a half turn in all.
+        turns = [
+            math.remainder(b - a, 2.0 * math.pi)
+            for (_x, _y, a), (_u, _v, b) in zip(path.points, path.points[1:])
+        ]
+        assert all(turn >= -1e-9 for turn in turns)
+        assert sum(turns) == pytest.approx(math.pi)
+
+    def test_a_right_turn_mirrors_it(self) -> None:
+        path = u_turn_path((0.0, 0.0, 0.0), (0.0, -3.5, math.pi), side="right")
+        assert path.radius == pytest.approx(1.75, abs=1e-3)
+        _x, y_mid, _yaw = path.points[len(path.points) // 2]
+        assert y_mid < 0.0
+        assert all(y <= 1e-9 for _x, y, _a in path.points)
+
+    def test_a_radius_too_wide_for_the_road_is_refused(self) -> None:
+        with pytest.raises(
+            ValueError,
+            match=r"radius_m=5 does not fit: the opposite lane's centreline is "
+            r"3\.50 m across.*largest that fits here is 1\.75 m.*three-point",
+        ):
+            u_turn_path((0.0, 0.0, 0.0), (0.0, 3.5, math.pi), radius=5.0)
+
+    @pytest.mark.parametrize("radius", [0.0, -1.0, math.nan, math.inf])
+    def test_a_radius_not_positive_is_refused(self, radius: float) -> None:
+        with pytest.raises(ValueError, match="finite and positive"):
+            u_turn_path((0.0, 0.0, 0.0), (0.0, 3.5, math.pi), radius=radius)
+
+    def test_an_end_on_the_other_side_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="not to the left"):
+            u_turn_path((0.0, 0.0, 0.0), (0.0, -3.5, math.pi))
+
+
+# ---------------------------------------------------------------------------
+# Construction
+# ---------------------------------------------------------------------------
+
+
+class TestConstruction:
+    @pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf, True])
+    @pytest.mark.parametrize("name", ["speed", "radius"])
+    def test_a_speed_or_radius_not_positive_is_refused(
+        self, name: str, value: Any
+    ) -> None:
+        kwargs: dict[str, Any] = {"speed": 2.0, name: value}
+        with pytest.raises(ValueError, match=f"{name} must be finite and positive"):
+            UTurnAction("npc1", **kwargs)
+
+    @pytest.mark.parametrize("value", [-1.0, math.nan, True])
+    def test_a_negative_distance_after_is_refused(self, value: Any) -> None:
+        with pytest.raises(ValueError, match="distance_after must be finite"):
+            UTurnAction("npc1", 2.0, distance_after=value)
+
+    @pytest.mark.parametrize("name", ["Ego", "ego", "hero"])
+    def test_the_ego_is_refused(self, name: str) -> None:
+        with pytest.raises(ValueError, match="is the ego"):
+            UTurnAction(name, 2.0)
+
+    def test_it_holds_the_movement_and_the_indicators(self) -> None:
+        action = UTurnAction("npc1", 2.0)
+        assert (action.speed, action.radius, action.distance_after) == (
+            2.0,
+            None,
+            10.0,
+        )
+        claims = action._control_claims()
+        assert ("npc1", ControlDomain.LONGITUDINAL) in claims
+        assert ("npc1", ControlDomain.LATERAL) in claims
+        assert ("npc1", ControlDomain.LIGHTING) in claims
+        # The blinker bits, as a Turn Indicator card holds them: another
+        # indicator card conflicts, the headlights do not.
+        assert action._control_bits(ControlDomain.LIGHTING) == _LEFT | _RIGHT
+
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+
+
+class TestRun:
+    def test_it_starts_where_the_vehicle_stands_with_its_indicator_on(
+        self, car: _LitEntity
+    ) -> None:
+        actor = car.actor
+        action = UTurnAction("npc1", 2.0)
+        _run(action, actor, 0.1)
+        assert action.state is ActionState.RUNNING
+        assert action.opposite is not None and action.opposite.lanelet_id == W1
+        assert action.opposite.side == "left"
+        path = action.path
+        assert path is not None
+        assert path.points[0] == pytest.approx((30.0, 0.0, 0.0))
+        assert path.radius == pytest.approx(1.75, abs=1e-3)
+        # Two ticks at 2 m/s (the fake world moves it by its velocity after
+        # each placing): 0.2 m on, no jump; turning left (CARLA's yaw is
+        # clockwise, so it falls).
+        assert math.hypot(actor.x - 30.0, actor.y) == pytest.approx(0.2, abs=1e-3)
+        assert actor.yaw < 0.0
+        assert actor.speed == pytest.approx(2.0)
+        assert actor.lights == _LOW_BEAM | _LEFT
+        assert car.released == 1
+
+    def test_it_is_placed_at_its_speed_along_the_turn(self, car: _LitEntity) -> None:
+        actor = car.actor
+        action = UTurnAction("npc1", 2.0)
+        half = math.pi * 1.75 / 2.0
+        _run(action, actor, round(half / 2.0 / 0.05) * 0.05)
+        # About half way round, on the half circle about map (30, 1.75): the
+        # world moved it on a tick's 0.1 m from where it was placed, facing
+        # the way the path did there.
+        assert action._distance == pytest.approx(half, abs=0.06)
+        angle = action._distance / 1.75
+        assert actor.x == pytest.approx(30.0 + 1.75 * math.sin(angle), abs=5e-3)
+        assert -actor.y == pytest.approx(1.75 * (1.0 - math.cos(angle)), abs=5e-3)
+        placed = (action._distance - 0.1) / 1.75
+        assert actor.yaw == pytest.approx(-math.degrees(placed), abs=0.5)
+        assert actor.speed == pytest.approx(2.0)
+
+    def test_it_ends_on_the_opposite_lane_facing_back_and_stops(
+        self, car: _LitEntity
+    ) -> None:
+        actor = car.actor
+        action = UTurnAction("npc1", 2.0, distance_after=10.0)
+        _run(action, actor, 10.0)
+        assert action.finished
+        assert action.state is ActionState.COMPLETE
+        # The turn ends on the westbound centreline (map y 3.5), abreast of
+        # where it started, and 10 m on along it, into W0.
+        assert action._resolved is not None
+        assert action._resolved.length == pytest.approx(math.pi * 1.75 + 10.0, abs=0.02)
+        assert (actor.x, actor.y) == (pytest.approx(20.0), pytest.approx(-3.5))
+        assert abs(actor.yaw) == pytest.approx(180.0, abs=1e-3)
+        # Stood there on the brake, the indicators as they were.
+        assert actor.speed == 0.0
+        assert actor.control.brake == 1.0
+        assert actor.lights == _LOW_BEAM
+
+    def test_the_turn_ends_on_the_opposite_centreline(self, car: _LitEntity) -> None:
+        action = UTurnAction("npc1", 2.0, distance_after=0.0)
+        _run(action, car.actor, 4.0)
+        assert action.state is ActionState.COMPLETE
+        assert (car.actor.x, car.actor.y) == (
+            pytest.approx(30.0, abs=1e-3),
+            pytest.approx(-3.5, abs=1e-3),
+        )
+        assert abs(car.actor.yaw) == pytest.approx(180.0, abs=1e-3)
+
+    def test_a_smaller_radius_adds_a_straight_leg_across(self, car: _LitEntity) -> None:
+        action = UTurnAction("npc1", 2.0, radius=1.0, distance_after=0.0)
+        _run(action, car.actor, 4.0)
+        assert action.path is not None
+        assert action.path.straight == pytest.approx(1.5, abs=1e-6)
+        assert _radius_of(action.path.points) >= 0.99
+        assert (car.actor.x, car.actor.y) == (
+            pytest.approx(30.0, abs=1e-3),
+            pytest.approx(-3.5, abs=1e-3),
+        )
+
+    def test_it_waits_for_its_trigger(self, car: _LitEntity) -> None:
+        actor = car.actor
+        action = UTurnAction("npc1", 2.0, ElapsedTimeCondition(1.0, label="t1"))
+        _run(action, actor, 1.0)
+        assert action.state is ActionState.STANDBY
+        assert (actor.x, actor.y) == (30.0, 0.0) and actor.lights == _LOW_BEAM
+        _run(action, actor, 0.5, start=1.0)
+        assert action.state is ActionState.RUNNING
+        assert actor.lights == _LOW_BEAM | _LEFT
+
+    def test_until_ends_it_sooner_with_the_indicator_off(self, car: _LitEntity) -> None:
+        actor = car.actor
+        action = UTurnAction("npc1", 2.0, until=ElapsedTimeCondition(1.0, label="t1"))
+        _run(action, actor, 2.0)
+        assert not action.finished
+        assert action.state is ActionState.COMPLETE
+        assert actor.control.brake == 1.0
+        assert actor.lights == _LOW_BEAM
+
+    def test_an_indicator_already_on_is_put_back(self, car: _LitEntity) -> None:
+        actor = car.actor
+        actor.lights = _LOW_BEAM | _RIGHT
+        action = UTurnAction("npc1", 2.0, distance_after=0.0)
+        _run(action, actor, 0.5)
+        assert actor.lights == _LOW_BEAM | _LEFT
+        _run(action, actor, 4.0, start=0.5)
+        assert action.state is ActionState.COMPLETE
+        assert actor.lights == _LOW_BEAM | _RIGHT
+
+    def test_in_left_hand_traffic_it_turns_right(self, mirrored: None) -> None:
+        # Mirrored, the westbound lane is at map y -3.5 (CARLA +3.5).
+        for entity in _vehicle(30.0, 0.0):
+            actor = entity.actor
+            action = UTurnAction("npc1", 2.0, distance_after=0.0)
+            _run(action, actor, 0.5)
+            assert action.opposite is not None
+            assert action.opposite.side == "right"
+            assert actor.yaw > 0.0
+            assert actor.lights == _LOW_BEAM | _RIGHT
+            _run(action, actor, 4.0, start=0.5)
+            assert action.state is ActionState.COMPLETE
+            assert (actor.x, actor.y) == (
+                pytest.approx(30.0, abs=1e-3),
+                pytest.approx(3.5, abs=1e-3),
+            )
+
+
+# ---------------------------------------------------------------------------
+# Refusals when it fires
+# ---------------------------------------------------------------------------
+
+
+class TestRefusals:
+    @pytest.mark.parametrize(
+        "map_y, match",
+        [
+            (-50.0, r"no lane running the other way.*one-way"),
+            (-100.0, r"median 2\.00 m wide that no lanelet crosses"),
+            (-150.0, r"a barrier .* parts lanelet 501"),
+        ],
+    )
+    def test_a_road_it_cannot_turn_round_on_is_refused(
+        self,
+        loaded: None,
+        map_y: float,
+        match: str,
+    ) -> None:
+        for entity in _vehicle(30.0, map_y):
+            action = UTurnAction("npc1", 2.0)
+            with pytest.raises(ValueError, match=match):
+                _run(action, entity.actor, 0.05)
+            assert entity.actor.teleports == 0
+
+    def test_a_radius_too_wide_is_refused_when_it_fires(self, car: _LitEntity) -> None:
+        action = UTurnAction("npc1", 2.0, radius=5.0)
+        with pytest.raises(ValueError, match=r"radius_m=5 does not fit"):
+            _run(action, car.actor, 0.05)
+
+    def test_an_opposite_lane_that_ends_too_soon_is_refused(
+        self, car: _LitEntity
+    ) -> None:
+        # From x 30 the westbound lane runs on for 30 m, to its end at x 0.
+        action = UTurnAction("npc1", 2.0, distance_after=35.0)
+        with pytest.raises(ValueError, match=r"ends less than 31 m after the turn"):
+            _run(action, car.actor, 0.05)
+
+    def test_a_vehicle_already_facing_the_other_way_is_refused(
+        self,
+        loaded: None,
+    ) -> None:
+        # On the westbound lane, facing west: its opposite lane is the
+        # eastbound one, a half turn away, so it turns; facing east on it
+        # (the wrong way round) there is nothing to turn.
+        for entity in _vehicle(30.0, 3.5, yaw=0.0):
+            action = UTurnAction("npc1", 2.0)
+            with pytest.raises(ValueError, match="already faces"):
+                _run(action, entity.actor, 0.05)
+
+    def test_a_pedestrian_is_refused(
+        self, loaded: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        walker = _LitEntity(_LitActor(x=30.0, type_id="walker.pedestrian.0001"))
+        register_pedestrian_entity("npc1", walker)  # type: ignore[arg-type]
+        try:
+            action = UTurnAction("npc1", 2.0)
+            with caplog.at_level(logging.WARNING):
+                _run(action, walker.actor, 1.0)
+        finally:
+            unregister_entity("npc1")
+        assert action.state is ActionState.COMPLETE
+        assert walker.actor.teleports == 0 and walker.released == 0
+        warned = [r for r in caplog.records if "not a vehicle" in r.getMessage()]
+        assert len(warned) == 1
+
+
+# ---------------------------------------------------------------------------
+# The document
+# ---------------------------------------------------------------------------
+
+
+def _document(params: dict[str, Any], actor: str = "car") -> ScenarioDocument:
+    return read_document(
+        {
+            "entities": [
+                {"id": "ego", "kind": "ego", "spawn": {"lanelet_id": 242}},
+                {"id": "car", "kind": "vehicle", "spawn": {"lanelet_id": 243}},
+                {"id": "ped", "kind": "pedestrian", "spawn": {"lanelet_id": 243}},
+            ],
+            "actions": [
+                {
+                    "id": "car_turns_round",
+                    "type": "u_turn",
+                    "actor": actor,
+                    "params": params,
+                    "trigger": {
+                        "type": "entity_distance",
+                        "params": {"source": "car", "target": "ego", "distance": 30.0},
+                    },
+                }
+            ],
+            "assertions": {
+                "pass": [{"type": "elapsed_time", "params": {"duration_seconds": 5}}],
+                "fail": [{"type": "timeout", "params": {"timeout_seconds": 30}}],
+            },
+        }
+    )
+
+
+def _errors(document: ScenarioDocument) -> list[str]:
+    return [f"{i.path}: {i.message}" for i in validate_document(document).errors]
+
+
+def _built(document: ScenarioDocument) -> UTurnAction:
+    action = instantiate_action(
+        compile_document(document).actions[0], BuildContext(scenario=None)
+    )
+    assert isinstance(action, UTurnAction)
+    return action
+
+
+class TestDocument:
+    def test_the_card_builds_the_action(self) -> None:
+        document = _document({"speed_ms": 3.0})
+        assert _errors(document) == []
+        action = _built(document)
+        assert (action.speed, action.radius, action.distance_after) == (
+            3.0,
+            None,
+            10.0,
+        )
+        assert action.label.endswith("car_turns_round")
+
+    def test_every_field_builds(self) -> None:
+        document = _document(
+            {"speed_ms": 2.5, "radius_m": 1.5, "distance_after_m": 0.0}
+        )
+        assert _errors(document) == []
+        action = _built(document)
+        assert (action.speed, action.radius, action.distance_after) == (
+            2.5,
+            1.5,
+            0.0,
+        )
+
+    @pytest.mark.parametrize(
+        "params, where",
+        [
+            ({"speed_ms": 0.0}, "speed_ms"),
+            ({"speed_ms": -1.0}, "speed_ms"),
+            ({"speed_ms": 2.0, "radius_m": 0.0}, "radius_m"),
+            ({"speed_ms": 2.0, "distance_after_m": -1.0}, "distance_after_m"),
+        ],
+    )
+    def test_bad_input_is_a_document_error(
+        self, params: dict[str, Any], where: str
+    ) -> None:
+        errors = _errors(_document(params))
+        assert any(where in error for error in errors), errors
+
+    @pytest.mark.parametrize("actor", ["ego", "ped"])
+    def test_only_another_vehicle_may_turn_round(self, actor: str) -> None:
+        errors = _errors(_document({"speed_ms": 2.0}, actor=actor))
+        assert any("actor" in error for error in errors), errors
+
+    def test_the_editor_schema_has_the_card(self) -> None:
+        from autoware_carla_scenario.authoring.editor_schema import (  # noqa: PLC0415
+            editor_schema,
+        )
+
+        spec = registry.get_action_spec("u_turn")
+        assert spec is not None and spec.category == "Vehicle / Motion"
+        assert spec.actor_kinds == ("vehicle",)
+        cards = {card["type_id"]: card for card in editor_schema()["actions"]}
+        assert cards["u_turn"]["actor_kinds"] == ["vehicle"]
+        fields = {field["name"]: field for field in cards["u_turn"]["fields"]}
+        assert fields["speed_ms"]["exclusive_minimum"] == 0.0
+        assert fields["radius_m"]["exclusive_minimum"] == 0.0
+        assert fields["radius_m"]["required"] is False
+        assert fields["distance_after_m"]["minimum"] == 0.0
