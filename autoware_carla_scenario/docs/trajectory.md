@@ -1232,8 +1232,9 @@ ego's left. So "npc1 came into the ego's way ahead of it" is
 
 It needs the scenario's route, as `route_progress` does: in a document with
 no route search the validator refuses it at its `measure`, in a trigger, a
-waypoint condition, an assertion or a composition's child (not yet in a
-selector's `where`). A headway and a time to collision refuse it.
+waypoint condition, an assertion, a selector's `where` or a composition's
+child, as it refuses a `route_progress` or a `route_pose` there. A headway and
+a time to collision refuse it.
 
 A pedestrian routed in `driver` mode is walked by CARLA's own walker
 controller (`controller.ai.walker`) where the map has a pedestrian navigation

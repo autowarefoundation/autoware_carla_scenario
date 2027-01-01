@@ -383,6 +383,217 @@ class TestValidation:
         }
         assert found == (set() if routed else expected)
 
+    @pytest.mark.parametrize("routed", [True, False])
+    def test_a_selectors_where_on_the_route_needs_a_route(self, routed: bool) -> None:
+        """#4664: a selector's where is checked every tick, as a trigger is,
+        so its route measures -- an entity distance along the route, a route
+        progress, a route pose -- need the route search there too."""
+        where = {
+            "type": "all",
+            "children": [
+                {
+                    "type": "entity_distance",
+                    "params": {
+                        "source": "ego",
+                        "target": "$candidate",
+                        "measure": "route",
+                        "distance_type": "LONGITUDINAL",
+                        "rule": "less_than",
+                        "distance": 10.0,
+                    },
+                },
+                {
+                    "type": "route_progress",
+                    "params": {"value": -5, "anchor": "junction:0:entry"},
+                },
+                {
+                    "type": "distance",
+                    "params": {
+                        "entity": "$candidate",
+                        "route_pose": [
+                            {"kind": "lane", "anchor": "junction:0:entry", "ds": -5}
+                        ],
+                        "rule": "less_than",
+                        "distance": 30.0,
+                    },
+                },
+            ],
+        }
+        raw = _raw()
+        if not routed:
+            del raw["route"]
+        raw["selectors"] = [
+            {
+                "id": "near_ego",
+                "kinds": ["pedestrian"],
+                "pick": {"type": "first"},
+                "where": where,
+            }
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        found = {
+            (i.path, i.object_id)
+            for i in validate_document(document).errors
+            if i.path.startswith("selectors[0].where")
+        }
+        assert document.selectors[0].where is not None
+        children = document.selectors[0].where.children
+        expected = {
+            ("selectors[0].where.children[0].measure", children[0].id),
+            ("selectors[0].where.children[1]", children[1].id),
+            ("selectors[0].where.children[2].route_pose", children[2].id),
+        }
+        assert found == (set() if routed else expected)
+
+    @staticmethod
+    def _gap_to_the_candidate(route_pose: Any) -> dict[str, Any]:
+        raw = _raw()
+        raw["selectors"] = [
+            {
+                "id": "near_ego",
+                "kinds": ["pedestrian"],
+                "pick": {"type": "first"},
+                "where": {
+                    "type": "distance",
+                    "params": {
+                        "entity": "ego",
+                        "rule": "less_than",
+                        "distance": 30,
+                        "route_pose": route_pose,
+                    },
+                },
+            }
+        ]
+        return raw
+
+    def test_a_where_s_route_pose_may_take_the_candidate_as_its_ref(self) -> None:
+        """#4664 review: the compiler replaces ``$candidate`` in a mapping
+        row's ``ref``, so it is no unknown entity there."""
+        raw = self._gap_to_the_candidate(
+            [
+                {
+                    "kind": "lane",
+                    "anchor": "junction:0:entry",
+                    "ds": -5,
+                    "gap": 1.0,
+                    "ref": "$candidate",
+                }
+            ]
+        )
+        document = ScenarioDocument.model_validate(raw)
+        assert [
+            i for i in validate_document(document).errors if "ref" in i.message
+        ] == []
+        compiled = compile_document(document)
+        (selector,) = compiled.selectors
+        (candidate,) = selector.candidates
+        assert candidate.entity_id == "walker" and candidate.where is not None
+        (row,) = candidate.where.params["route_pose"]
+        assert row["ref"] == candidate.role
+
+    def test_a_where_s_text_route_pose_may_not(self) -> None:
+        """A text row is not rewritten for each candidate: refused, saying
+        to write it as a mapping, rather than failing to compile."""
+        raw = self._gap_to_the_candidate(
+            "lane anchor=junction:0:entry ds=-5 gap=1.0 ref=$candidate"
+        )
+        issues = [
+            i
+            for i in validate_document(ScenarioDocument.model_validate(raw)).errors
+            if i.path == "selectors[0].where.route_pose"
+        ]
+        assert len(issues) == 1
+        assert "write this one as a mapping" in issues[0].message
+
+    def test_the_candidate_is_no_ref_outside_a_where(self) -> None:
+        raw = _raw()
+        raw["actions"][0]["trigger"] = {
+            "type": "distance",
+            "params": {
+                "entity": "ego",
+                "rule": "less_than",
+                "distance": 30,
+                "route_pose": [
+                    {
+                        "kind": "lane",
+                        "anchor": "junction:0:entry",
+                        "ds": -5,
+                        "gap": 1.0,
+                        "ref": "$candidate",
+                    }
+                ],
+            },
+        }
+        messages = _messages(ScenarioDocument.model_validate(raw))
+        assert any("only in a selector's where" in m for m in messages)
+
+    def test_a_selectors_where_anchor_the_pattern_lacks(self) -> None:
+        raw = _raw()
+        raw["selectors"] = [
+            {
+                "id": "near_ego",
+                "kinds": ["pedestrian"],
+                "pick": {"type": "first"},
+                "where": {
+                    "type": "route_progress",
+                    "params": {"value": -5, "anchor": "junction:4:entry"},
+                },
+            }
+        ]
+        paths = {
+            i.path
+            for i in validate_document(ScenarioDocument.model_validate(raw)).errors
+        }
+        assert "selectors[0].where.anchor" in paths
+
+    def test_a_selectors_where_off_the_route_needs_none(self) -> None:
+        """A where that measures nothing on the route is not refused without
+        one."""
+        raw = _raw()
+        del raw["route"]
+        raw["selectors"] = [
+            {
+                "id": "near_ego",
+                "kinds": ["pedestrian"],
+                "pick": {"type": "first"},
+                "where": {
+                    "type": "entity_distance",
+                    "params": {
+                        "source": "ego",
+                        "target": "$candidate",
+                        "measure": "lane",
+                        "rule": "less_than",
+                        "distance": 10.0,
+                    },
+                },
+            }
+        ]
+        errors = [
+            i
+            for i in validate_document(ScenarioDocument.model_validate(raw)).errors
+            if i.path.startswith("selectors")
+        ]
+        assert errors == []
+
+    def test_a_selectors_where_anchor_is_searched(self) -> None:
+        """#4664: an anchor a where reads is one the route search resolves,
+        as a trigger's is."""
+        raw = _raw()
+        raw["selectors"] = [
+            {
+                "id": "near_ego",
+                "kinds": ["pedestrian"],
+                "pick": {"type": "first"},
+                "where": {
+                    "type": "route_progress",
+                    "params": {"value": -5, "anchor": "junction:0:stop"},
+                },
+            }
+        ]
+        document = ScenarioDocument.model_validate(raw)
+        assert "junction:0:stop" in document.route_anchors()
+        assert "junction:0:stop" not in _document().route_anchors()
+
     def test_an_entity_distance_off_the_route_needs_none(self) -> None:
         raw = _raw()
         del raw["route"]

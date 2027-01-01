@@ -26,6 +26,7 @@ from autoware_carla_scenario.authoring.models import (
     ConditionNode,
     ConstraintNode,
     Entity,
+    EntitySelector,
     ScenarioDocument,
     SignalControllerRef,
     SignalGroupRef,
@@ -1639,6 +1640,31 @@ class TestSignalControllerValidation:
         ]
         assert len(errors) == 1
         assert "nonesuch" in errors[0].message
+
+    def test_a_condition_in_a_selectors_where_is_checked_too(self) -> None:
+        """#4664: a selector's where names a phase as a trigger does."""
+        document = self._with_controllers(self._crossing())
+        document.selectors = [
+            EntitySelector.model_validate(
+                {
+                    "id": "any_car",
+                    "pick": {"type": "first"},
+                    "where": {
+                        "type": "traffic_signal_controller",
+                        "params": {
+                            "controller": "crossing",
+                            "signal_phase": "nonesuch",
+                        },
+                    },
+                }
+            )
+        ]
+        paths = [
+            i.path
+            for i in validate_document(document).errors
+            if "no phase named" in i.message
+        ]
+        assert paths == ["selectors[0].where.signal_phase"]
 
     def test_an_assertion_naming_a_good_phase_is_valid(self) -> None:
         document = self._with_controllers(self._crossing())

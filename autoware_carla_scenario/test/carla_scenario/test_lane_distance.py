@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Optional
 from unittest.mock import MagicMock
 
 import typesafe_carla.carla as carla
@@ -655,23 +655,19 @@ class TestRefusedCombinations:
 
         assert condition.get_details()["coordinate_system"] == "LANE"
 
-    def test_a_lane_frame_ttc_cannot_be_edge_to_edge(self) -> None:
-        """Same refusal, same reason, on the condition where it costs most.
+    def test_a_lane_frame_ttc_may_be_edge_to_edge(self) -> None:
+        """Between the boxes along the road is measured (#4665), as an entity
+        distance's is (#4661)."""
+        condition = TimeToCollisionCondition(
+            source="a",
+            target="b",
+            value=4.0,
+            edge_to_edge=True,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="both",
+        )
 
-        TTC is compared against a handful of seconds, so a vehicle length in
-        the numerator is a large fraction of the answer -- which is exactly why
-        measuring centre to centre and calling it bumper to bumper would be
-        worth refusing rather than approximating.
-        """
-        with pytest.raises(ValueError, match="edge_to_edge is not available"):
-            TimeToCollisionCondition(
-                source="a",
-                target="b",
-                value=4.0,
-                edge_to_edge=True,
-                coordinate_system=DistanceCoordinateSystem.LANE,
-                label="both",
-            )
+        assert condition.get_details()["edge_to_edge"] is True
 
     def test_an_entity_frame_ttc_may_still_be_edge_to_edge(self) -> None:
         condition = TimeToCollisionCondition(
@@ -763,6 +759,77 @@ class TestBetweenTheBoxesAlongTheRoad:
         world = _world(_boxed("Ego", 10.0), _boxed("npc1", 13.0))
 
         assert self._distance(world, edge_to_edge=True) == 0.0
+
+
+class TestTimeToCollisionBetweenTheBoxesAlongTheRoad:
+    """#4665: an ssv2 ``freespace`` time to collision in the lane frame: the
+    gap between the boxes along the road over the closing speed along it."""
+
+    @staticmethod
+    def _moving(role: str, s: float, speed: float, **kwargs: float) -> MagicMock:
+        actor = _boxed(role, s, **kwargs)
+        dx, dy = _road_direction(s)
+        actor.get_velocity.return_value = carla.Vector3D(dx * speed, dy * speed, 0.0)
+        return actor
+
+    @staticmethod
+    def _ttc(world: MagicMock, **kwargs: object) -> Optional[float]:
+        condition = TimeToCollisionCondition(
+            source="Ego",
+            value=0.0,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="boxes",
+            **kwargs,  # type: ignore[arg-type]
+        )
+        return condition._measure(world, 1.0)
+
+    def test_the_gap_between_the_boxes_over_the_closing_speed(
+        self, loaded_map: MapManager
+    ) -> None:
+        world = _world(
+            self._moving("Ego", 10.0, 10.0), _boxed("npc1", 30.0, half_length=2.5)
+        )
+
+        centres = self._ttc(world, target="npc1")
+        boxes = self._ttc(world, target="npc1", edge_to_edge=True)
+        gap = TestBetweenTheBoxesAlongTheRoad._distance(world, edge_to_edge=True)
+        apart = TestBetweenTheBoxesAlongTheRoad._distance(world)
+
+        assert centres is not None and boxes is not None
+        # The closing speed is the one along the road either way.
+        assert boxes == pytest.approx(centres * gap / apart)
+        assert boxes == pytest.approx((20.0 - 2.0 - 2.5) / 10.0, abs=0.05)
+
+    def test_a_faster_target_behind_still_closes(self, loaded_map: MapManager) -> None:
+        """The lane frame's rear-end case keeps its answer between the boxes."""
+        world = _world(_boxed("Ego", 30.0), self._moving("npc1", 10.0, 5.0))
+
+        boxes = self._ttc(world, target="npc1", edge_to_edge=True)
+
+        assert boxes == pytest.approx((20.0 - 2.0 - 2.0) / 5.0, abs=0.1)
+
+    def test_a_receding_target_has_none(self, loaded_map: MapManager) -> None:
+        world = _world(_boxed("Ego", 10.0), self._moving("npc1", 30.0, 5.0))
+
+        assert self._ttc(world, target="npc1", edge_to_edge=True) is None
+
+    def test_overlapping_boxes_closing_are_a_collision(
+        self, loaded_map: MapManager
+    ) -> None:
+        world = _world(self._moving("Ego", 10.0, 5.0), _boxed("npc1", 13.0))
+
+        assert self._ttc(world, target="npc1", edge_to_edge=True) == 0.0
+
+    def test_a_place_has_no_box(self, loaded_map: MapManager) -> None:
+        """Only the source's reach comes off the distance to a place."""
+        world = _world(self._moving("Ego", 10.0, 10.0))
+        place = OpenDrivePose(road_id=ROAD, lane_id=-1, s=30.0, t=0.0)
+
+        centres = self._ttc(world, position=place)
+        boxes = self._ttc(world, position=place, edge_to_edge=True)
+
+        assert centres is not None and boxes is not None
+        assert centres - boxes == pytest.approx(2.0 / 10.0, abs=0.01)
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,13 @@ uv run scenario-document import-ssv2 scenario.yaml -o document.yaml \
 * `$(find-pkg-share NAME)` and `$(ros2 pkg prefix --share NAME)`: give each
   package as `--package NAME=DIR` (its share directory). Others are looked up
   on `AMENT_PREFIX_PATH`. `--catalog FILE` adds a catalog file.
+* An entity from a catalog entry that is not found is left at its kind: that of
+  its catalog's other entries, where a catalog of that name was read (from any
+  of the `CatalogLocations` or a `--catalog` file). Where none was, or the
+  catalog holds no entities or entities of more than one kind, a warning
+  says its kind is a
+  guess by the catalog's and the entry's names (`pedestrian` or `walker`: a
+  pedestrian; `misc` or `obstacle`: a prop; else a vehicle).
 * Variations (`ScenarioModifiers`, a deterministic distribution) become the
   document's parameters and sweep where it can carry them. `--expand` writes
   one document per case into the directory `-o` names, in ssv2's order.
@@ -58,7 +65,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | `AddEntityAction`, `DeleteEntityAction` | `spawn`, `despawn` |
 | traffic signal state and controller actions | `traffic_signal`, `traffic_signal_controller` |
 | `exitSuccess` / `exitFailure`, the storyboard's stop trigger | pass and fail assertions |
-| conditions (time, reach, distance, relative distance, speed, relative speed, acceleration, standstill, collision, headway, TTC, storyboard element state, signals, parameters), with `delay` and `conditionEdge` | the framework's conditions; an edge as a change it has seen |
+| conditions (time, reach, distance, relative distance, speed, relative speed, acceleration, standstill, collision, headway, TTC, storyboard element state, signals, parameters), with `delay` and `conditionEdge` | the framework's conditions; an edge as a change it has seen; a delayed `SimulationTimeCondition` greater than a time later by the delay (an expression threshold `${t0 * 2}` delayed 1 s is `${(t0 * 2) + 1}`), any other delayed condition `persistent` for the delay |
 | numeric parameters and `${...}` expressions | document parameters and expressions |
 | `TeleportAction` during the run | `teleport` (a vehicle, pedestrian or prop; not the ego) |
 | `ManeuverGroup` `CatalogReference` | its maneuvers, with the parameters it assigns, declared by the entry or not |
@@ -67,6 +74,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
 | `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`), or with `relativeDistanceType: lateral` across the triggering entity's lane (`distance_type: LATERAL`: the target projected onto it, the difference of their offsets from its centreline; none for a target in no lane beside it), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces, or across the lane, comes off, as for a `RelativeClearanceCondition`, clamped at 0 where the boxes overlap) |
+| `TimeToCollisionCondition` to an `EntityRef` | `ttc`: in the `lane` coordinate system along the road (`measure: lane`), between the boxes with `freespace` (`edge_to_edge`: along the road each box's reach along the way the triggering entity faces comes off, as for a `RelativeDistanceCondition`, over the closing speed along the road) |
 | `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | `/control/control_evaluator/metrics/left_uncrossable_boundary_distance`, `.../right_uncrossable_boundary_distance` | `area_distance` from the ego to the linestrings of `type=road_border` (`ground: LINESTRING`), `side: left` or `right`, `levels: plan`, by the same rule and value; every other control_evaluator metric is left out |
 | a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
@@ -81,9 +89,21 @@ Where the frameworks differ, the document does what ssv2 does:
 * ssv2's traffic signals show nothing until the scenario sets them. The
   document sets CARLA's signals green and freezes them before anything else.
 * The preview's driver needs bounds on what other road users may do. The
-  document gives them as parameters: the hardest
+  document gives them as parameters: for vehicles, the hardest
   `Performance.maxDeceleration` for braking, and the editor starter's
-  published lateral bound.
+  published lateral bound. For pedestrians, the limits ssv2 holds a walker
+  to, its controller's `maxDeceleration`, `maxAcceleration` and `maxSpeed`
+  properties (ssv2's defaults 10 m/s², 10 m/s² and 50 m/s where one gives
+  none; `INF` bounds nothing): the hardest `maxDeceleration` for braking
+  (`pedestrian_decel_max_mps2`), the hardest `maxAcceleration`
+  (`pedestrian_accel_max_mps2`, only where a controller gives one), and for
+  the lateral bound the fastest the scenario walks one (1.4 m/s where it
+  walks none faster), held to the largest `maxSpeed`
+  (`pedestrian_lateral_speed_max_mps`). A controller from a catalog is read
+  with its entry's parameters and the reference's assignments. A negative
+  limit is warned of and bounds nothing, as `INF` does: that walker counts
+  with ssv2's default. A controller an `AssignControllerAction` assigns, in
+  the `Init` or during the run, is not read.
 * A scenario id the framework reserves (`lane_change`, `cut_in`, …) gets a
   `_ssv2` suffix.
 * A `SpeedCondition` whose threshold is a speed the scenario commands (`speed
