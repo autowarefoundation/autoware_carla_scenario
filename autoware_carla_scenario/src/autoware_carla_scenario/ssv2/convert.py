@@ -176,6 +176,12 @@ UNCROSSABLE_BOUNDARY_ATTRIBUTES = "type=road_border"
 #: distance for no boundary in reach and the area_distance condition reads
 #: nothing, and so does not hold.
 _HOLDS_FAR_RULES = ("greaterThan", "greaterOrEqual")
+#: The rules that hold below their value: where it is at least Autoware's
+#: least search distance (5 m, with a footprint of no offset), Autoware may
+#: hold for a boundary out of its reach, or none, that the document measures
+#: as far as it is.
+_HOLDS_NEAR_RULES = ("lessThan", "lessOrEqual")
+_LEAST_SEARCH_DISTANCE_M = 5.0
 #: A phase ssv2 holds (``duration: INF``) as a document's phase: long enough
 #: that no run sees it end (:meth:`_Translation._phase_duration`).
 _HELD_PHASE_S = 1.0e7
@@ -3310,6 +3316,20 @@ class _Translation:
         if ego is None:
             raise Unsupported(f"the control_evaluator metric {metric!r} with no ego")
         rule = v.text(attr(body, "rule"))
+        if rule in _HOLDS_NEAR_RULES:
+            # Read, not pinned: a sweep over it is still one.
+            try:
+                value = float(v.read(attr(body, "value")).value)
+            except (Unsupported, TypeError, ValueError):
+                value = math.inf
+            if not value < _LEAST_SEARCH_DISTANCE_M:
+                self.warn(
+                    path,
+                    f"{metric} {rule} {attr(body, 'value')}: Autoware reads at "
+                    "most its search distance (its largest footprint offset "
+                    "plus 5 m), so this may hold there for a boundary beyond "
+                    "it, or none, that the document measures as far as it is",
+                )
         if rule in _HOLDS_FAR_RULES:
             self.warn(
                 path,
