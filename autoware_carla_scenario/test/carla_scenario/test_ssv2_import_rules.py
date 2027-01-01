@@ -1012,7 +1012,10 @@ def test_without_a_vehicle_info_the_ego_turns_as_its_axles() -> None:
 
 
 def _distance_to_a_position(
-    freespace: bool, along: str = "longitudinal", system: str = "lane"
+    freespace: bool,
+    along: str = "longitudinal",
+    system: str = "lane",
+    offset: float = 0.0,
 ) -> Conversion:
     return _convert(
         _with_failure(
@@ -1025,7 +1028,7 @@ def _distance_to_a_position(
                                 "roadId": "",
                                 "laneId": "183",
                                 "s": 30,
-                                "offset": 0,
+                                "offset": offset,
                             }
                         },
                         "coordinateSystem": system,
@@ -1060,7 +1063,22 @@ def test_a_free_space_distance_to_a_position_is_measured_from_the_box(
     assert _errors(c) == []
     (node,) = _by_type(_fail_nodes(c), "distance")
     assert node.params["edge_to_edge"] is True
-    assert not any("free-space" in str(d) for d in c.diagnostics)
+    assert any("free-space" in str(d) for d in c.diagnostics) == (
+        system == "entity" and along != "euclidianDistance"
+    )
+
+
+def test_a_free_space_distance_along_in_the_entity_s_frame_is_warned_of() -> None:
+    c = _distance_to_a_position(True, "longitudinal", "entity")
+    (node,) = _by_type(_fail_nodes(c), "distance")
+    assert node.params["edge_to_edge"] is True
+    assert any("free-space longitudinal" in str(d) for d in c.diagnostics)
+
+
+def test_a_distance_to_a_position_off_the_centreline_measures_to_that_point() -> None:
+    c = _distance_to_a_position(False, offset=1.0)
+    (node,) = _by_type(_fail_nodes(c), "distance")
+    assert node.params["t"] == pytest.approx(1.0)
 
 
 def test_a_sticky_edge_in_an_event_latches_only_once_its_act_started() -> None:

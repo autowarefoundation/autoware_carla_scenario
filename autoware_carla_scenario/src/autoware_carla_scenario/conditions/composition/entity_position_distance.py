@@ -114,9 +114,10 @@ class EntityPositionDistanceCondition(CompositionCondition):
             line to the nearest point of its box on the ground, ``0`` with
             the place inside it; along or across the lane, what is left of
             the separation beyond the box's reach that way, ``0`` within it
-            (signed, the front's distance to a place ahead and the rear's
-            past one).  An entity with no box is measured from its origin.
-            Off by default.
+            -- signed, as ssv2 measures it, the front's distance to a place
+            ahead of the entity's origin and the rear's to one behind it,
+            negative once the front is past it.  An entity with no box is
+            measured from its origin.  Off by default.
 
     Raises:
         ValueError: If *tolerance* is negative, or *signed* is asked of a
@@ -374,8 +375,17 @@ class EntityPositionDistanceCondition(CompositionCondition):
                 across = abs(-dx * math.sin(yaw) + dy * math.cos(yaw))
                 return max(0.0, across - half_extent_along(entity, side))
             along = dx * math.cos(yaw) + dy * math.sin(yaw)
-            gap = max(0.0, abs(along) - half_extent_along(entity, way))
-            return math.copysign(gap, along) if self._signed else gap
+            reach = half_extent_along(entity, way)
+            if self._signed:
+                # As ssv2 measures free space along the lane: from the front
+                # to a place ahead of the entity's origin, and from the rear
+                # to one behind it -- negative once the front is past it.
+                origin = entity.get_location()
+                ahead = (target.x - origin.x) * math.cos(yaw) + (
+                    target.y - origin.y
+                ) * math.sin(yaw)
+                return along - reach if ahead >= 0.0 else along + reach
+            return max(0.0, abs(along) - reach)
         ground = polygon_distance(
             _ground_corners(entity, centre), [(target.x, target.y)]
         )

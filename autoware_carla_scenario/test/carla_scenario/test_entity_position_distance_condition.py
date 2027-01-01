@@ -632,6 +632,12 @@ class TestEdgeToEdge:
             place, _car(110.0, 0.0), RelativeDistanceType.LONGITUDINAL, signed=True
         )
         assert "-7.50 m" in past
+        # The front past the place, the origin not yet: negative, as ssv2
+        # reads it, not 0 until the rear has gone by.
+        passing = self._reading(
+            place, _car(99.0, 0.0), RelativeDistanceType.LONGITUDINAL, signed=True
+        )
+        assert "-1.50 m" in passing
 
     def test_across_the_lane_the_side_reaches_it(self) -> None:
         place = CarlaWorldPose(x=100.0, y=3.0, z=0.0, yaw=0.0)

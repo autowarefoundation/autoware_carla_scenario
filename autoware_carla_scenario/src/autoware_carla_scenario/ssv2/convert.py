@@ -3498,10 +3498,22 @@ class _Translation:
         if kind == "DistanceCondition":
             place = self.place(child(body, "Position"), path, expr=True)
             component: dict[str, Any] = {}
+            along = self._safe_text(attr(body, "relativeDistanceType"))
             if (self._safe_text(attr(body, "freespace")) or "false") == "true":
                 # From the entity's bounding box, as ssv2 measures free space.
                 component["edge_to_edge"] = True
-            along = self._safe_text(attr(body, "relativeDistanceType"))
+                if self._measure(
+                    attr(body, "coordinateSystem")
+                ) != "lane" and along in (
+                    "longitudinal",
+                    "lateral",
+                ):
+                    self.warn(
+                        path,
+                        f"a free-space {along} distance to a position in the "
+                        "entity's frame is measured as the straight line from "
+                        "its bounding box",
+                    )
             if self._measure(attr(body, "coordinateSystem")) == "lane" and along in (
                 "longitudinal",
                 "lateral",
@@ -3521,6 +3533,7 @@ class _Translation:
                     entity=subject,
                     lanelet_id=place.lanelet_id,
                     s=place.s,
+                    **({"t": place.t} if place.t else {}),
                     rule=r,
                     distance=v.quantity(attr(body, "value")),
                     **component,

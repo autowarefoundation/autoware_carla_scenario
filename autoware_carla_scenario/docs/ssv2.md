@@ -190,8 +190,13 @@ Where the frameworks differ, the document does what ssv2 does:
   measured unsigned held after the entity had passed the place. With
   `freespace` (in any coordinate system) it is measured from the entity's
   bounding box (`edge_to_edge`): the straight line to the nearest point of the
-  box, and along or across the lane what is left beyond the box's reach, as
-  ssv2 measures free space.
+  box (0 with the place inside it, where ssv2 measures nothing), across the
+  lane what is left beyond the box's reach, and along it, as ssv2 measures it,
+  from the front to a place ahead of the entity's origin and from the rear to
+  one behind, negative once the front is past it. In the entity's own frame a
+  free-space longitudinal or lateral distance is measured as the straight line
+  from its box (warned of). A position off its lane's centre (`offset`) is
+  measured to that point (`t`).
 * A `RelativeClearanceCondition` is measured along the roads, in every lane of
   them, as ssv2 does without a `RelativeLaneRange`; one with a range is left
   out. Its `oppositeLanes`, which ssv2 reads and does not use, is not
