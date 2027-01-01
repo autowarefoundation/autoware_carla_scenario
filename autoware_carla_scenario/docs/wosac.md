@@ -197,7 +197,12 @@ networks on this machine (`cache_dir`), the SUMO executable it runs
 (`binary`) and whether it records SUMO's floating car data (`fcd_output`)
 are left out, so a SLURM node with a `cache_dir` of its own runs rollouts of
 the same scenario (#2620); `net_path` and `route_path` stay in, since the
-network and the demand they name are the scenario. `odd` is digested as
+network and the demand they name are the scenario. A `traffic=sumo` run's
+demand options that `conf/traffic/sumo.yaml` declares only since #3372
+(`ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
+`ambient.use_safe_weights`, and the `period_s` and `end_s` of `pedestrians`
+and `bicycles`) are left out where they hold their defaults, which a run
+without them reads too: declaring them changed no hash. `odd` is digested as
 written: an OpenODD file's path counts as written (its content is not read),
 so give every rollout one spelling of it, a registered name or one path. A
 number is digested by its value: a whole float as the integer it equals, so

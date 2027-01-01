@@ -270,23 +270,11 @@ _TRAFFIC_OPTIONS: dict[str, Optional[type]] = {
     "none": None,
 }
 
-#: Options a ``traffic`` group leaves out on purpose.  The ``sumo`` demand's
-#: rates and spans: ``traffic.options`` is digested into the scenario hash
-#: (``scenario_hash.py``), so declaring them, even at their defaults, would
-#: change the hash of every ``traffic=sumo`` run; they are set with a leading
-#: ``+``.  The ``hybrid`` backend's ``mesoscopic.scenario_vehicles``, which
-#: it refuses.
+#: Options a ``traffic`` group leaves out on purpose: the ``hybrid``
+#: backend's ``mesoscopic.scenario_vehicles``, which it refuses.  The
+#: ``sumo`` group declares every option since #3372 (its demand's at their
+#: defaults, which the scenario hash leaves out: ``scenario_hash.py``).
 _TRAFFIC_UNDECLARED: dict[str, set[str]] = {
-    "sumo": {
-        "ambient.period_s",
-        "ambient.end_s",
-        "ambient.fringe_factor",
-        "ambient.use_safe_weights",
-        "pedestrians.period_s",
-        "pedestrians.end_s",
-        "bicycles.period_s",
-        "bicycles.end_s",
-    },
     "hybrid": {"mesoscopic.scenario_vehicles"},
 }
 
