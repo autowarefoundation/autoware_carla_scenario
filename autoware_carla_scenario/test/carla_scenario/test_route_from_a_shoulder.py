@@ -124,3 +124,56 @@ def test_an_ego_on_a_median_shoulder_is_routed_from_its_own_way_s_lane() -> None
     # Facing the other way on it (heading pi off the lane), the oncoming one.
     back = Lanelet2Pose(lanelet_id=int(median.id), s=5.0, heading=math.pi)
     assert _on_a_road(back, _mm(lanelet_map)).lanelet_id == int(oncoming.id)
+
+
+def _on_the_map(monkeypatch: pytest.MonkeyPatch, lanelet_map: Any, start: Any) -> None:
+    """The driver's map this one, the ego at *start*."""
+    from autoware_carla_scenario import coordinate
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    mm = _mm(lanelet_map)
+    monkeypatch.setattr(MapManager, "get_instance", classmethod(lambda cls: mm))
+    monkeypatch.setattr(coordinate, "to_lanelet2", lambda pose: start)
+
+
+@pytest.mark.parametrize("t", [0.0, 0.5])
+def test_a_goal_on_a_shoulder_is_pulled_in_to_from_the_road_beside_it(
+    monkeypatch: pytest.MonkeyPatch, t: float
+) -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import (
+        _route_lanelets,
+        _stop_on_a_road,
+    )
+
+    lanelet_map, ids = _map(0.0)
+    goal = Lanelet2Pose(lanelet_id=ids["shoulder"], s=20.0, t=t)
+    # Abreast of it on the road, the shoulder's centre 2.75 m to the left.
+    road = _on_a_road(goal, _mm(lanelet_map))
+    assert road.lanelet_id == ids["first"]
+    assert road.s == pytest.approx(20.0)
+    assert road.t == pytest.approx(2.75 + t)
+    _on_the_map(monkeypatch, lanelet_map, Lanelet2Pose(lanelet_id=ids["first"], s=2.0))
+    # The route reaches it, where the shoulder had none; the road ahead ends
+    # at it, eased over into the shoulder.
+    assert _route_lanelets(None, [goal]) == [ids["first"]]  # type: ignore[arg-type]
+    stop = _stop_on_a_road(goal)
+    assert (stop.lanelet_id, stop.s, stop.t) == (
+        ids["first"],
+        pytest.approx(20.0),
+        pytest.approx(2.75 + t),
+    )
+    # A goal on the road stays as given.
+    on_road = Lanelet2Pose(lanelet_id=ids["second"], s=10.0, t=0.3)
+    assert _stop_on_a_road(on_road) is on_road
+
+
+def test_a_waypoint_on_a_shoulder_is_passed_on_the_road_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from autoware_carla_scenario.entity.carla_driver_entity import _route_lanelets
+
+    lanelet_map, ids = _map(0.0)
+    _on_the_map(monkeypatch, lanelet_map, Lanelet2Pose(lanelet_id=ids["first"], s=2.0))
+    via = Lanelet2Pose(lanelet_id=ids["shoulder"], s=20.0)
+    goal = Lanelet2Pose(lanelet_id=ids["second"], s=10.0)
+    assert _route_lanelets(None, [via, goal]) == [ids["first"], ids["second"]]  # type: ignore[arg-type]
