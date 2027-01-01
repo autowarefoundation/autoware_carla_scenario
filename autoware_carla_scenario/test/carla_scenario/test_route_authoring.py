@@ -445,6 +445,88 @@ class TestValidation:
         }
         assert found == (set() if routed else expected)
 
+    @staticmethod
+    def _gap_to_the_candidate(route_pose: Any) -> dict[str, Any]:
+        raw = _raw()
+        raw["selectors"] = [
+            {
+                "id": "near_ego",
+                "kinds": ["pedestrian"],
+                "pick": {"type": "first"},
+                "where": {
+                    "type": "distance",
+                    "params": {
+                        "entity": "ego",
+                        "rule": "less_than",
+                        "distance": 30,
+                        "route_pose": route_pose,
+                    },
+                },
+            }
+        ]
+        return raw
+
+    def test_a_where_s_route_pose_may_take_the_candidate_as_its_ref(self) -> None:
+        """#4664 review: the compiler replaces ``$candidate`` in a mapping
+        row's ``ref``, so it is no unknown entity there."""
+        raw = self._gap_to_the_candidate(
+            [
+                {
+                    "kind": "lane",
+                    "anchor": "junction:0:entry",
+                    "ds": -5,
+                    "gap": 1.0,
+                    "ref": "$candidate",
+                }
+            ]
+        )
+        document = ScenarioDocument.model_validate(raw)
+        assert [
+            i for i in validate_document(document).errors if "ref" in i.message
+        ] == []
+        compiled = compile_document(document)
+        (selector,) = compiled.selectors
+        (candidate,) = selector.candidates
+        assert candidate.entity_id == "walker" and candidate.where is not None
+        (row,) = candidate.where.params["route_pose"]
+        assert row["ref"] == candidate.role
+
+    def test_a_where_s_text_route_pose_may_not(self) -> None:
+        """A text row is not rewritten for each candidate: refused, saying
+        to write it as a mapping, rather than failing to compile."""
+        raw = self._gap_to_the_candidate(
+            "lane anchor=junction:0:entry ds=-5 gap=1.0 ref=$candidate"
+        )
+        issues = [
+            i
+            for i in validate_document(ScenarioDocument.model_validate(raw)).errors
+            if i.path == "selectors[0].where.route_pose"
+        ]
+        assert len(issues) == 1
+        assert "write this one as a mapping" in issues[0].message
+
+    def test_the_candidate_is_no_ref_outside_a_where(self) -> None:
+        raw = _raw()
+        raw["actions"][0]["trigger"] = {
+            "type": "distance",
+            "params": {
+                "entity": "ego",
+                "rule": "less_than",
+                "distance": 30,
+                "route_pose": [
+                    {
+                        "kind": "lane",
+                        "anchor": "junction:0:entry",
+                        "ds": -5,
+                        "gap": 1.0,
+                        "ref": "$candidate",
+                    }
+                ],
+            },
+        }
+        messages = _messages(ScenarioDocument.model_validate(raw))
+        assert any("only in a selector's where" in m for m in messages)
+
     def test_a_selectors_where_anchor_the_pattern_lacks(self) -> None:
         raw = _raw()
         raw["selectors"] = [

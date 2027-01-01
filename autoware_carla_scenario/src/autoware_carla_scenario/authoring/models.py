@@ -3113,10 +3113,11 @@ class ScenarioDocument(_Node):
         and kerb pass's, its route vertices' and route poses' (a routing
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
-        progress, route arrival time), a selector's ``where`` too.  A card left out (``enabled``
-        false, or an action of an entity so; :meth:`disabled_action_ids`) is
-        not read, nor are its trigger and waypoint conditions; the
-        assertions are always read.  Read on the document as written, an
+        progress, route arrival time), a selector's ``where`` too.  A card
+        left out (``enabled`` false, or an action of an entity so;
+        :meth:`disabled_action_ids`) is not read, nor are its trigger and
+        waypoint conditions; the assertions and the selectors are always
+        read.  Read on the document as written, an
         ``enabled`` expression (``${on}``) is not false: its card is read in
         every case, as the expansion's ``sweep.route`` and a run that is not
         expanded read it alike (:meth:`route_search_dict`).  A route row

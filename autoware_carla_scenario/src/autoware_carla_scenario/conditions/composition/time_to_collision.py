@@ -94,7 +94,9 @@ class TimeToCollisionCondition(CompositionCondition):
     length, or a half width for one square across; a place has no box --, as
     :class:`~.entity_distance.EntityDistanceCondition` measures between the
     boxes there (#4661), zero while the two overlap.  The closing speed is
-    the one along the road, as without it (:meth:`_lane_ttc`, #4665).
+    the one along the road, as without it (:meth:`_lane_ttc`, #4665).  Two
+    whose centres coincide along the road still have no TTC (``None``), as
+    in the entity frame: there is no way along it to close.
 
     It reads as ``source -> target | TTC | <rule> <value> s``.
 
@@ -129,10 +131,10 @@ class TimeToCollisionCondition(CompositionCondition):
             way or both ways, or if *coordinate_system* names no member or
             the route frame.  Both target
             spellings would be two answers to one question, and neither
-            leaves the condition with nothing to measure to.  All are mistakes worth
-            reporting while the scenario is being built rather than a condition
-            that never fires, or quietly answers something else, during the
-            run.
+            leaves the condition with nothing to measure to.  All are
+            mistakes worth reporting while the scenario is being built
+            rather than a condition that never fires, or quietly answers
+            something else, during the run.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -375,12 +377,14 @@ class TimeToCollisionCondition(CompositionCondition):
         along the road, which is what "time to the stop line" means on a bend.
 
         With *edge_to_edge* (and *source*, the source actor, given) the
-        distance is taken between the boxes (:func:`~.distance_measure.free_along_road`:
-        each box's reach along the way *source* faces off it; *target*
-        ``None``, a place, has none), and the closing speed is the same one
+        distance is taken between the boxes
+        (:func:`~.distance_measure.free_along_road`: each box's reach along
+        the way *source* faces off it; *target* ``None``, a place, has
+        none), and the closing speed is the same one
         along the road: the gap between the boxes shrinks at the rate the
         distance between the centres does.  Boxes that overlap are 0 apart,
-        a TTC of 0 while they close.
+        a TTC of 0 while they close; centres that coincide still give
+        ``None``, before the boxes are looked at, as in the entity frame.
         """
         source_pose = CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0)
         target_pose = CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0)
