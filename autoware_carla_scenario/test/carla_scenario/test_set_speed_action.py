@@ -1607,6 +1607,48 @@ class TestClosingOnTheReference:
 
         assert max(braking) <= 2.5 + 1e-6
 
+    def test_the_braking_of_a_vehicle_in_front_lowers_the_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The cap is the lead's speed plus what the follower can shed at the
+        rate less the deceleration the lead brakes at, measured from its
+        speed between ticks: a vehicle's is read every tick (#4600)."""
+        dt = 0.05
+        follower = _InLane(0.0, 40.0, role_name="npc1")
+        lead = _InLane(44.0, 36.0, role_name="ego")
+        register_entity("npc1", follower)
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            delta_kmh=16.0,
+            continuous=True,
+            rate_kmh_s=9.0,
+        )
+        caps: list[Optional[float]] = []
+        closing = SetSpeedAction._closing_cap_kmh
+
+        def recorded(self: SetSpeedAction, *args: object) -> Optional[float]:
+            cap = closing(self, *args)  # type: ignore[arg-type]
+            caps.append(cap)
+            return cap
+
+        monkeypatch.setattr(SetSpeedAction, "_closing_cap_kmh", recorded)
+        world = _TimedWorld(follower, lead)
+        world._delta_seconds = dt
+        try:
+            for tick in range(3):
+                world.seconds = tick * dt
+                if tick == 2:
+                    lead.speed_kmh = 36.0 - 2.0 * dt * _KMH_PER_MS  # 2 m/s²
+                action.tick(world, tick * dt)
+        finally:
+            action.close()
+            unregister_entity("npc1")
+
+        # Steady at 36 km/h, then braking at 2 m/s²: 9 km/h/s = 2.5 m/s²,
+        # less 2 m/s², is what is left to shed.
+        assert caps == pytest.approx([68.6986, 68.6986, 50.2632], abs=1e-3)
+
     def test_without_a_rate_nothing_holds_it(self, vehicle: _RecordingVehicle) -> None:
         follower = _InLane(0.0, 27.0, role_name="npc1")
         lead = _InLane(14.0, 27.0, role_name="ego")
@@ -2138,6 +2180,42 @@ class TestAWalkerReferenceBackFromAGap:
         # The lead's 30 km/h is what was in force until the walker was
         # measured again: kept, not given back to 40 meanwhile.
         assert [kmh for t, kmh in sent if t < 6.0][-1] == pytest.approx(30.0)
+
+
+class TestAWalkerReferenceWhileTheVehicleIsAway:
+    def test_a_walker_read_before_the_vehicle_went_is_measured_afresh(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """The walker is read once; the vehicle is away from 0.05 s to 5 s,
+        when the walker is 20 m on and standing: it is not read as walking
+        at 4 m/s (#4600)."""
+        world = _TimedWorld(vehicle)
+        world._delta_seconds = 0.05
+
+        def where(t: float) -> carla.Location:
+            return carla.Location(min(20.0, 4.0 * t), 5.0, 0.9)
+
+        walker = TestAWalkerReferenceBackFromAGap._walker(world, where)
+        world._vehicles = (vehicle, walker)
+        action = SetSpeedAction(entity_name="npc1", relative_to="ped", continuous=True)
+        sent: list[tuple[float, float]] = []
+        try:
+            for tick in range(104):
+                t = round(tick * 0.05, 2)
+                world.seconds = t
+                if tick == 1:
+                    unregister_entity("npc1")
+                if tick == 100:
+                    register_entity("npc1", vehicle)
+                before = len(vehicle.commanded)
+                action.tick(world, t)
+                sent += [(t, kmh) for kmh in vehicle.commanded[before:]]
+        finally:
+            register_entity("npc1", vehicle)
+
+        assert sent
+        assert not [kmh for _t, kmh in sent if kmh == pytest.approx(14.4, abs=0.05)]
+        assert sent[0] == (pytest.approx(5.05), pytest.approx(0.0))
 
 
 class TestSpeedCapReset:

@@ -522,6 +522,56 @@ def test_a_walker_not_looked_at_for_a_while_is_measured_afresh(
     assert look() == 66  # standing there
 
 
+def test_each_vehicle_measures_a_walker_on_its_own_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Vehicle 2 looks at a standing walker every tick; vehicle 1 finds
+    another, walking off its way at 1.4 m/s, on every other tick.  Each
+    vehicle measures across its own reads, so vehicle 1's walker is measured
+    leaving from its second look on, whatever vehicle 2 reads (#4600)."""
+    from autoware_carla_scenario.actions import _trajectory_run
+    from autoware_carla_scenario.utils import clearance
+
+    leaving = _ai_walker(1.5)
+    standing = _ai_walker(1.5)
+    standing.id = 77
+    world = _Clock(leaving)
+    world.get_actor = lambda actor_id: leaving if actor_id == 66 else standing  # type: ignore[method-assign]
+
+    def found(*args: Any, **kwargs: Any) -> Any:
+        walker = leaving if args[1] == 1 else standing
+        at = walker.at
+        return SimpleNamespace(id=walker.id, x=at.x, y=at.y, ahead=at.x, side=at.y)
+
+    monkeypatch.setattr(clearance, "first_box_in_way", found)
+    _trajectory_run.forget_walkers()
+
+    def look(own: int) -> int:
+        return _trajectory_run._in_way_ahead(
+            world,  # type: ignore[arg-type]
+            own,
+            0.0,
+            0.0,
+            0.0,
+            "walker",
+            5.0,
+            2.0,
+            behind=(0.0, 0.0, 0.0, 0.0),
+            body_half_width=1.0,
+        )
+
+    seen: List[int] = []
+    for tick in range(12):
+        world.elapsed = 10.0 + 0.05 * tick
+        leaving.at = SimpleNamespace(x=3.0, y=1.5 + 1.4 * 0.05 * tick, z=0.0)
+        assert look(2) == 77
+        if tick % 2 == 0:
+            seen.append(look(1))
+    _trajectory_run.forget_walkers()
+
+    assert seen == [66, -1, -1, -1, -1, -1]
+
+
 def test_a_walker_on_its_controller_looks_as_far_ahead_as_it_walks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

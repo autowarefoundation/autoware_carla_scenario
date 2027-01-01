@@ -593,16 +593,22 @@ class SetSpeedAction(BaseAction):
         that picked none) or the one there is no walker (a selector's pick
         elsewhere), the walkers measured are forgotten, so one read again is
         measured afresh -- its speed not known on that read -- rather than
-        from where it stood before the gap (#4600).  The reader's own gap
-        (``consecutive``) covers the other ticks it was not read on, once it
-        has learnt its tick."""
+        from where it stood before the gap (#4600); so are they on a tick
+        with no vehicle to command (:meth:`execute`).  The reader's own gap
+        (``consecutive``) covers the ticks it was not read on otherwise,
+        once it has learnt its tick.  The reference's last speed ahead
+        (`_closing_cap_kmh`'s braking) is forgotten only where there is no
+        reference: a vehicle's is kept from tick to tick, and a walker's is
+        not taken across a gap there."""
         if self._relative_to is None:
             return None
         relative_to: str = self._relative_to
         reference = find_present_actor_by_role_name(world, relative_to)
-        if reference is None or not is_walker(reference):
+        if reference is None:
             self._velocities.clear()
             self._reference_last = None
+        elif not is_walker(reference):
+            self._velocities.clear()
         return reference
 
     def _capped(self, kmh: float) -> float:
@@ -634,6 +640,10 @@ class SetSpeedAction(BaseAction):
             # than read a destroyed actor's speed (#4239).
             entity = None
         if entity is None:
+            # No vehicle: the reference is not read this tick, so a walker
+            # read again once the vehicle is back is measured afresh (#4600).
+            self._velocities.clear()
+            self._reference_last = None
             if not gone:
                 fail_if_pedestrian(self._entity_name, "set_desired_speed")
             if self._report_missing():

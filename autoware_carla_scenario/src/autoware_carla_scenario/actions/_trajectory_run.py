@@ -2213,34 +2213,70 @@ _LEAVING_MPS = 0.3
 #: The walkers' velocities this module decides on (:func:`_in_way_ahead`,
 #: :func:`_vehicle_before_walker`), each measured from where the walker stood
 #: when last read: a walker on CARLA's controller is placed, and its
-#: ``get_velocity()`` reads 0.  One for every reader, so two reading a walker
-#: on the same tick read the same; cleared when a run ends
-#: (:func:`forget_walkers`).  Only across consecutive ticks: a walker is read
-#: here only while it is in a vehicle's way, so one read again after ticks out
-#: of it is measured afresh, not as its move over the gap (#4600).
-_WALKERS = WalkerVelocities(consecutive=True)
+#: ``get_velocity()`` reads 0.  One reader for each actor that reads (the
+#: vehicle looking along its way, the walker looking ahead of itself), by its
+#: id, so a reader's tick is its own: each reads a walker only across its own
+#: consecutive ticks -- a vehicle reads one only while it is in its way, so
+#: one read again after ticks out of it is measured afresh, not as its move
+#: over the gap (#4600) -- and one that reads every tick does not make another
+#: that reads on alternate ticks measure nothing.  Two reads by one reader on
+#: the same tick read the same.  Cleared when a run ends
+#: (:func:`forget_walkers`); a reader not used for :data:`_READER_IDLE_S` (its
+#: actor gone, or nothing in its way) is dropped.
+_WALKERS: dict[int, WalkerVelocities] = {}
+#: When each reader of :data:`_WALKERS` last read, by the reading actor's id.
+_WALKERS_READ_AT: dict[int, float] = {}
+#: Simulated seconds after which a reader not used is dropped: far more than
+#: the gap that has it measure afresh anyway.
+_READER_IDLE_S = 5.0
 
 
 def forget_walkers() -> None:
     """Forget every walker measured (a run ended)."""
     _WALKERS.clear()
+    _WALKERS_READ_AT.clear()
+
+
+def _walkers_of(reader: int, now: Optional[float]) -> WalkerVelocities:
+    """The walker reader of actor *reader* (:data:`_WALKERS`), made on its
+    first read; readers idle for :data:`_READER_IDLE_S` at *now* (or read
+    after it: the clock went back) are dropped first."""
+    if now is not None:
+        at: float = now
+        for key in [
+            k
+            for k, last in _WALKERS_READ_AT.items()
+            if at - last > _READER_IDLE_S or last > at
+        ]:
+            _WALKERS.pop(key, None)
+            _WALKERS_READ_AT.pop(key, None)
+        _WALKERS_READ_AT[reader] = at
+    found = _WALKERS.get(reader)
+    if found is None:
+        made = WalkerVelocities(consecutive=True)
+        _WALKERS[reader] = made
+        return made
+    return found
 
 
 def _measured_velocity(
     world: "carla.World",
     actor: "carla.Actor",
     location: Optional["carla.Location"] = None,
+    *,
+    reader: int = -1,
 ) -> Vector3:
     """*actor*'s velocity: a walker's measured where it stands (*location*,
-    where already read, else asked), on *world*'s simulated clock
-    (:data:`_WALKERS`), any other actor's what CARLA reports (one that does
-    not say what it is, too: a test double)."""
+    where already read, else asked), on *world*'s simulated clock, by the
+    reader of actor *reader* (:data:`_WALKERS`), any other actor's what CARLA
+    reports (one that does not say what it is, too: a test double)."""
     try:
         walking = is_walker(actor)
     except AttributeError:
         walking = False
     if walking:
-        return _WALKERS.walker(actor, simulated_seconds(world), location)
+        now = simulated_seconds(world)
+        return _walkers_of(reader, now).walker(actor, now, location)
     return Vector3.from_carla_vector3d(actor.get_velocity())
 
 
@@ -2291,7 +2327,7 @@ def _in_way_ahead(
             if other is not None:
                 # Measured, not reported: a walker on its controller reports
                 # standing while it walks off the way (#929).
-                velocity = _measured_velocity(world, other)
+                velocity = _measured_velocity(world, other, reader=int(own))
                 across = -float(velocity.x) * math.sin(math.radians(heading)) + float(
                     velocity.y
                 ) * math.cos(math.radians(heading))
@@ -2312,7 +2348,9 @@ def _vehicle_before_walker(walker: "carla.Actor") -> bool:
     try:
         world = walker.get_world()
         transform = walker.get_transform()
-        velocity = _measured_velocity(world, walker, transform.location)
+        velocity = _measured_velocity(
+            world, walker, transform.location, reader=int(walker.id)
+        )
         extent = walker.bounding_box.extent
         reach = 1.5 + math.hypot(float(velocity.x), float(velocity.y)) + float(extent.x)
         found = first_box_in_way(
