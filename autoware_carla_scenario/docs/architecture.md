@@ -674,7 +674,10 @@ classDiagram
 >   ahead, they read long on the outside and short on the inside. A follower
 >   crossing the road at an angle closes along it at `cos(angle)` of its
 >   speed, so its headway grows without bound towards square across, where
->   there is none.
+>   there is none. With `edge_to_edge` an entity distance and a TTC take each
+>   box's reach along the way the source faces off the gap (a place has no
+>   box), zero while the two overlap; a TTC divides that gap by the same
+>   closing speed along the road, so overlapping boxes closing read 0 s.
 >
 > `LANE` follows the **chain of connected roads** between the two, which it has
 > to: an OpenDRIVE map is cut into short roads — a median of about 30 m on the
