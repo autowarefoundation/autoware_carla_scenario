@@ -9,8 +9,10 @@ as the shortest path in the map's routing graph, lane changes allowed.
 
 from __future__ import annotations
 
+import logging
+import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 
 if TYPE_CHECKING:
@@ -20,9 +22,12 @@ if TYPE_CHECKING:
     from ..coordinate.poses import Lanelet2Pose
     from ..scenario_base import BaseScenario
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "PlannedRoute",
     "RouteError",
+    "onto_the_road",
     "plan_route",
     "route_lanelets",
     "route_poses",
@@ -214,6 +219,127 @@ def route_poses(
     return poses
 
 
+def _tangent(line: Any, s: float) -> float:
+    """The heading (radians) of the 2D *line* at *s* metres along it."""
+    import lanelet2  # noqa: PLC0415
+
+    geometry = lanelet2.geometry
+    length = geometry.length(line)
+    a = geometry.interpolatedPointAtDistance(line, min(max(s - 0.5, 0.0), length))
+    b = geometry.interpolatedPointAtDistance(line, min(max(s + 0.5, 0.0), length))
+    return math.atan2(b.y - a.y, b.x - a.x)
+
+
+#: How far (metres) past either end of a lanelet a point still counts as
+#: abreast of it (:func:`onto_the_road`): a lanelet's ends meet the next's.
+_ABREAST_M = 0.5
+
+
+#: How far (metres) off a shoulder the road lanelet its route starts from
+#: may be, when none shares a bound with it (:func:`onto_the_road`).
+_ONTO_THE_ROAD_M = 5.0
+
+
+def onto_the_road(
+    origin: Lanelet2Pose, lanelet_map: LaneletMap, routing_graph: RoutingGraph
+) -> Lanelet2Pose:
+    """*origin*, or, where *routing_graph* has no way on from its lanelet
+    -- a road shoulder (``subtype=road_shoulder``), which the traffic
+    rules give no vehicle passage along; not a crosswalk or a walkway -- the point abreast of it on the road lanelet beside it, which
+    the route then starts from (or goes through, or ends at), its ``t`` how
+    far left of that lanelet's centreline *origin* is.
+
+    A route that starts parked on a shoulder had no lanes at all; from the
+    lane beside it the route is one it is a lane off, as a mission planner
+    plans it. The lanelet beside is the one
+    sharing the shoulder's left or right bound, else the nearest within
+    :data:`_ONTO_THE_ROAD_M`, of those running the ego's way there (not
+    the oncoming lane across a median shoulder); *origin* itself when there
+    is none.
+
+    A waypoint or goal on a shoulder had no route to it either: the route
+    goes through, or ends, abreast of it on the road.
+    """
+    import lanelet2  # noqa: PLC0415
+
+    from ..coordinate import Lanelet2Pose as Pose  # noqa: PLC0415
+
+    layer = lanelet_map.laneletLayer
+    passable = routing_graph.passableLaneletSubmap().laneletLayer
+    lanelet_id = int(origin.lanelet_id)
+    if passable.exists(lanelet_id):
+        return origin
+    here = layer[lanelet_id]
+    subtype = here.attributes["subtype"] if "subtype" in here.attributes else ""
+    if subtype != "road_shoulder":
+        # A crosswalk or a walkway is no place for a vehicle to stop off
+        # the road: left as it is, for the route to be refused there.
+        return origin
+    geometry = lanelet2.geometry
+    centre = geometry.to2D(here.centerline)
+    on_centre = geometry.interpolatedPointAtDistance(centre, float(origin.s))
+    tangent = _tangent(centre, float(origin.s))
+    t = float(getattr(origin, "t", 0.0) or 0.0)
+    point = type(on_centre)(
+        on_centre.x - t * math.sin(tangent), on_centre.y + t * math.cos(tangent)
+    )
+    heading = tangent + float(getattr(origin, "heading", 0.0) or 0.0)
+
+    def along(lanelet: Any) -> bool:
+        """Whether *lanelet* runs the ego's way where it is abreast of it --
+        and it is abreast of it: past either end the offset read off it
+        would be the distance to that end, not across."""
+        line = geometry.to2D(lanelet.centerline)
+        at = geometry.toArcCoordinates(line, point).length
+        if not -_ABREAST_M <= at <= geometry.length(line) + _ABREAST_M:
+            return False
+        turn = _tangent(line, at) - heading
+        return math.cos(turn) > 0.0
+
+    bounds = {abs(int(here.leftBound.id)), abs(int(here.rightBound.id))}
+    beside = [
+        lanelet
+        for lanelet in passable
+        if bounds & {abs(int(lanelet.leftBound.id)), abs(int(lanelet.rightBound.id))}
+        and along(lanelet)
+    ]
+    if not beside:
+        beside = [
+            lanelet
+            for distance, lanelet in geometry.findNearest(passable, point, 8)
+            if distance <= _ONTO_THE_ROAD_M and along(lanelet)
+        ]
+    if not beside:
+        return origin
+    road = min(
+        beside, key=lambda lanelet: geometry.distance(geometry.to2D(lanelet), point)
+    )
+    line = geometry.to2D(road.centerline)
+    arc = geometry.toArcCoordinates(line, point)
+    s = min(max(arc.length, 0.0), geometry.length(line))
+    return Pose(lanelet_id=int(road.id), s=s, t=float(arc.distance))
+
+
+def _onto_the_road_of(lanelet_map: LaneletMap, routing_graph: RoutingGraph) -> Any:
+    """What moves a route's stop onto the road (:func:`onto_the_road`), on
+    *lanelet_map*, once :func:`_lanelet` has found its lanelet there (or
+    raised a :class:`RouteError` naming *what* it is); a graph that cannot
+    say which lanelets are passable leaves every stop where it is."""
+    passable = hasattr(routing_graph, "passableLaneletSubmap")
+
+    def road(pose: Lanelet2Pose, what: str) -> Lanelet2Pose:
+        _lanelet(lanelet_map, pose.lanelet_id, what)
+        if not passable:
+            return pose
+        try:
+            return onto_the_road(pose, lanelet_map, routing_graph)
+        except Exception:  # noqa: BLE001 -- planned from where it is, as before
+            logger.debug("Could not find the road beside the %s", what, exc_info=True)
+            return pose
+
+    return road
+
+
 @dataclass
 class _Leg:
     """From *begin* to *end*, on *lanelets* -- none for a leg to go straight."""
@@ -233,13 +359,15 @@ def _legs(
     """The legs of *route*: start to the first waypoint, ... to the goal."""
     if route.goal is None:
         raise RouteError("no goal: the route cannot be planned")
-    goal: Lanelet2Pose = route.goal
-    stops: list[tuple[Lanelet2Pose, str]] = [(route.start, "start")]
+    road = _onto_the_road_of(lanelet_map, routing_graph)
+    start = road(route.start, "start")
+    stops: list[tuple[Lanelet2Pose, str]] = [(start, "start")]
     for i, pose in enumerate(route.via, 1):
-        stops.append((pose, f"waypoint {i}"))
+        stops.append((road(pose, f"waypoint {i}"), f"waypoint {i}"))
+    goal: Lanelet2Pose = road(route.goal, "goal")
     stops.append((goal, "goal"))
 
-    here = _lanelet(lanelet_map, route.start.lanelet_id, "start")
+    here = _lanelet(lanelet_map, start.lanelet_id, "start")
     # Which way round the lanelet the next leg starts on is travelled: set by
     # the leg that ended on it, and free on a bidirectional graph until then.
     free = bidirectional
