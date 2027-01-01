@@ -36,10 +36,18 @@ from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..number_settings import is_finite
+from ..traffic_side import (
+    PLACEMENT_NAMES,
+    PLACEMENT_WORDS,
+    ROUTE_WORDS,
+    SideByTraffic,
+)
 from ..value_text import shown
 from .sight import SIGHT_MAX_M, SIGHT_SIDES
 
 __all__ = [
+    "BEND_HALF_WINDOW_M",
+    "BEND_STEP_M",
     "ANCHOR_PATTERN",
     "APPROACHES",
     "CROSSWALK_LEGS",
@@ -84,6 +92,7 @@ __all__ = [
     "other_side",
     "parse_placement_side",
     "parse_route_search",
+    "rear_axle_radius_m",
     "same_name",
     "side_by_traffic",
     "side_sign",
@@ -111,6 +120,19 @@ DEFAULT_MAX_MATCHES = 64
 #: The most matches a document may ask for.
 MAX_MATCHES_LIMIT = 1000
 
+#: How far (m) either side of a point of the route the search reads the
+#: route's bend there: the radius of the circle through the route's reference
+#: line at route s ``s - h``, ``s`` and ``s + h``
+#: (:meth:`~.frame.RouteFrame.tightest_bend`).  A 4 m window, the stencil
+#: the STL driver's route table measures its curvature over (headings by
+#: central differences on a 1 m grid, differentiated by central
+#: differences), about a wheelbase: a kink a vehicle cannot follow within
+#: its wheelbase is read as the bend it is, and a map's vertex noise, a few
+#: centimetres over a metre, is not.
+BEND_HALF_WINDOW_M = 2.0
+#: How far apart (m) along the route the bend is read.
+BEND_STEP_M = 0.25
+
 #: Values of a yes / no / don't-care property.
 TRISTATE: tuple[str, ...] = ("any", "yes", "no")
 #: Values of a lane segment's ``shape``.
@@ -118,11 +140,13 @@ SHAPES: tuple[str, ...] = ("any", "straight", "curved_left", "curved_right")
 #: Sides of the road.
 SIDES: tuple[str, ...] = ("left", "right")
 #: The side of a lane away from its opposite traffic: the left in left-hand
-#: traffic, the right in right-hand traffic.
-KERB_SIDE = "kerb"
+#: traffic, the right in right-hand traffic
+#: (:attr:`~..traffic_side.SideByTraffic.KERB`, as a placement spells it).
+KERB_SIDE = PLACEMENT_NAMES[SideByTraffic.KERB]
 #: The side of a lane its opposite traffic is on: the right in left-hand
-#: traffic, the left in right-hand traffic.
-OPPOSITE_SIDE = "opposite"
+#: traffic, the left in right-hand traffic
+#: (:attr:`~..traffic_side.SideByTraffic.OFFSIDE`, as a placement spells it).
+OPPOSITE_SIDE = PLACEMENT_NAMES[SideByTraffic.OFFSIDE]
 #: Sides of the road named by the traffic, not the direction: the map says
 #: which of :data:`SIDES` each is, lane by lane
 #: (:meth:`~.geometry.MapFeatures.placement_side`), so one document places
@@ -132,14 +156,21 @@ TRAFFIC_SIDES: tuple[str, ...] = (KERB_SIDE, OPPOSITE_SIDE)
 PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
 #: Other names a placement's ``side`` takes, each read as the one of
 #: :data:`PLACEMENT_SIDES` it is: ``offside``, as a route search names the
-#: side towards opposite traffic (:data:`TRAFFIC_NAMES`), is ``opposite``.
-PLACEMENT_SIDE_ALIASES: Mapping[str, str] = {"offside": OPPOSITE_SIDE}
+#: side towards opposite traffic (:data:`TRAFFIC_NAMES`), is ``opposite``
+#: (:data:`~..traffic_side.PLACEMENT_WORDS`).
+PLACEMENT_SIDE_ALIASES: Mapping[str, str] = {
+    word: PLACEMENT_NAMES[side]
+    for word, side in PLACEMENT_WORDS.items()
+    if word != PLACEMENT_NAMES[side]
+}
 #: The left and the right named by the traffic in a route search, each the
 #: :data:`TRAFFIC_SIDES` side it is (``offside``, since ``opposite`` is an
-#: approach), read by the map's traffic side (:func:`by_traffic`,
-#: :meth:`RouteSearchSpec.by_traffic`).  Where they may stand:
-#: docs/logical_scenarios.md, "Sides named by the traffic".
-TRAFFIC_NAMES: Mapping[str, str] = {"kerb": KERB_SIDE, "offside": OPPOSITE_SIDE}
+#: approach; :data:`~..traffic_side.ROUTE_WORDS`), read by the map's traffic
+#: side (:func:`by_traffic`, :meth:`RouteSearchSpec.by_traffic`).  Where they
+#: may stand: docs/logical_scenarios.md, "Sides named by the traffic".
+TRAFFIC_NAMES: Mapping[str, str] = {
+    word: PLACEMENT_NAMES[side] for word, side in ROUTE_WORDS.items()
+}
 #: Values of a junction segment's ``turn`` (and :data:`TRAFFIC_NAMES`).
 TURNS: tuple[str, ...] = ("any", "left", "right", "straight", *TRAFFIC_NAMES)
 #: Values of a junction segment's ``form``, by the arms the junction has
@@ -170,20 +201,39 @@ def side_sign(side: str) -> int:
 
 def side_by_traffic(side: str, traffic_side: str) -> str:
     """*side*, one of :data:`TRAFFIC_SIDES`, as one of :data:`SIDES`, where
-    opposite traffic keeps to *traffic_side*."""
-    return traffic_side if side == OPPOSITE_SIDE else other_side(traffic_side)
+    opposite traffic keeps to *traffic_side*.
+
+    Deprecated: kept for scenario packages that import it; use
+    :meth:`~..traffic_side.SideByTraffic.resolve`
+    (``PLACEMENT_WORDS[side].resolve(traffic_side)``).  As before, any *side*
+    but ``opposite`` reads as the kerb.
+    """
+    named = SideByTraffic.OFFSIDE if side == OPPOSITE_SIDE else SideByTraffic.KERB
+    return named.resolve(traffic_side)
 
 
 def parse_placement_side(where: str, value: Any) -> str:
-    """*value*, a placement's ``side``, as one of :data:`PLACEMENT_SIDES`
-    (:data:`PLACEMENT_SIDE_ALIASES` read as the side each is).
+    """*value*, a placement's ``side``, stripped, as one of
+    :data:`PLACEMENT_SIDES`: ``left`` or ``right`` as it is, a side by the
+    traffic by :meth:`~..traffic_side.SideByTraffic.parse` with
+    :data:`~..traffic_side.PLACEMENT_WORDS` (``offside`` is ``opposite``,
+    :data:`PLACEMENT_SIDE_ALIASES`), spelled as a placement spells it.
 
     Raises:
-        ValueError: *value* is none of them, naming *where*.
+        ValueError: *value* is none of them, naming *where* and listing
+            :data:`PLACEMENT_SIDES` (not the aliases).
     """
-    if isinstance(value, str):
-        value = PLACEMENT_SIDE_ALIASES.get(value.strip(), value)
-    return _choice(where, value, PLACEMENT_SIDES, None)
+    text = value.strip() if isinstance(value, str) else None
+    if text is not None and text in SIDES:
+        return text
+    try:
+        side = SideByTraffic.parse(value, where, words=PLACEMENT_WORDS)
+    except ValueError:
+        # The refusal lists the sides a placement has, left and right too.
+        raise ValueError(
+            f"{where} must be one of {list(PLACEMENT_SIDES)}, got {value!r}"
+        ) from None
+    return PLACEMENT_NAMES[side]
 
 
 def by_traffic(
@@ -199,17 +249,10 @@ def by_traffic(
             *traffic_side* returns ``None``; the message names *where*, or
             *name*.
     """
-    named = TRAFFIC_NAMES.get(name)
+    named = ROUTE_WORDS.get(name)
     if named is None:
         return name
-    side = traffic_side()
-    if side is None:
-        raise ValueError(
-            f"{where or repr(name)} names a side by the traffic, and the map "
-            "does not tell its traffic side: no two-way road on it says where "
-            "opposite traffic keeps to"
-        )
-    return side_by_traffic(named, side)
+    return named.on_map(traffic_side, where or repr(name))
 
 
 def same_name(a: str, b: str) -> Optional[bool]:
@@ -1323,6 +1366,19 @@ class RouteSearchSpec:
         kerb_pass: A road user passing the ego on its kerb side, and the
             room a match must have for it (:class:`KerbPassSpec`); ``None``
             checks no room.  Needs *ego_width_m*.
+        ego_minimum_turning_radius_m: How tight the ego turns (m): the
+            circle its outer front wheel's centre draws at full lock, as a
+            specified ego's ``minimum_turning_radius_m`` gives it.  A match
+            whose route bends tighter, between the ego's spawn and its goal,
+            junctions included, than the ego's rear axle's centre can follow
+            (:attr:`ego_path_radius_m`) cannot place the ego
+            (:func:`~.frame.ego_placement`): the driver finds no plan it can
+            drive there.  ``None`` checks no bend.
+        ego_wheelbase_m: The ego's wheelbase (m), with *ego_wheel_tread_m*
+            turning *ego_minimum_turning_radius_m* into the rear axle's
+            circle; ``None`` gives none.
+        ego_wheel_tread_m: The ego's front track (m), centre to centre;
+            given with *ego_wheelbase_m* or not at all.
         kerb_offset: Whether each case of a match is given how far the kerb
             is from the route's centreline, at most, over the route's first
             segment from the ego's spawn to the segment's end
@@ -1355,8 +1411,26 @@ class RouteSearchSpec:
     road_user_width_m: Optional[float] = None
     ego_length_m: Optional[float] = None
     kerb_pass: Optional[KerbPassSpec] = None
+    ego_minimum_turning_radius_m: Optional[float] = None
+    ego_wheelbase_m: Optional[float] = None
+    ego_wheel_tread_m: Optional[float] = None
     kerb_offset: bool = False
     anchors: tuple[str, ...] = ()
+
+    @property
+    def ego_path_radius_m(self) -> Optional[float]:
+        """The tightest circle (m) the ego's rear axle's centre draws -- the
+        path the STL driver bounds (``limits.max_curvature_per_m``), worked
+        out as a preview gives it the driver (:func:`rear_axle_radius_m`):
+        what a route must bend no tighter than.  ``None`` without
+        :attr:`ego_minimum_turning_radius_m`."""
+        if self.ego_minimum_turning_radius_m is None:
+            return None
+        return rear_axle_radius_m(
+            self.ego_minimum_turning_radius_m,
+            self.ego_wheelbase_m,
+            self.ego_wheel_tread_m,
+        )
 
     def timeout_seconds(self, match: "RouteMatch") -> Optional[float]:
         """The timeout of a case on *match* (:attr:`timeout`), from the
@@ -1421,6 +1495,9 @@ _SEARCH_KEYS = {
     "road_user_width_m",
     "ego_length_m",
     "kerb_pass",
+    "ego_minimum_turning_radius_m",
+    "ego_wheelbase_m",
+    "ego_wheel_tread_m",
     "kerb_offset",
     "anchors",
 }
@@ -1461,6 +1538,7 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         raise ValueError(f"max_matches must be between 1 and {MAX_MATCHES_LIMIT}")
     goal = raw.get("ego_goal")
     ego_width = _ego_width(raw.get("ego_width_m"))
+    turning = _ego_turning(raw)
     kerb_offset = raw.get("kerb_offset")
     return RouteSearchSpec(
         segments=segments,
@@ -1480,6 +1558,9 @@ def parse_route_search(raw: Mapping[str, Any]) -> RouteSearchSpec:
         road_user_width_m=_width("road_user_width_m", raw.get("road_user_width_m")),
         ego_length_m=_width("ego_length_m", raw.get("ego_length_m")),
         kerb_pass=_parse_kerb_pass(raw.get("kerb_pass"), ego_width),
+        ego_minimum_turning_radius_m=turning[0],
+        ego_wheelbase_m=turning[1],
+        ego_wheel_tread_m=turning[2],
         kerb_offset=False
         if kerb_offset is None
         else check_flag("kerb_offset", kerb_offset),
@@ -1503,6 +1584,78 @@ def _parse_search_anchors(raw: Any) -> tuple[str, ...]:
         if anchor not in anchors:
             anchors.append(anchor)
     return tuple(anchors)
+
+
+def rear_axle_radius_m(
+    radius_m: float,
+    wheelbase_m: Optional[float] = None,
+    wheel_tread_m: Optional[float] = None,
+) -> float:
+    """The circle (m) a vehicle's rear axle's centre draws at full lock,
+    from its *radius_m*, the outer front wheel's centre's.
+
+    With the wheelbase *L* and the front track *T*, ``sqrt(R^2 - L^2) -
+    T / 2``: the rear axle's centre is on the circle the front wheel's is a
+    wheelbase ahead of, half the track in.  Without either (or with a radius
+    no longer than the wheelbase, which no vehicle turns), *radius_m* itself:
+    the larger circle, so a vehicle held to it is held no tighter than it
+    can turn.  As a preview gives the STL driver its bound
+    (``authoring.preview.preview_policy_settings``).
+
+    Raises:
+        ValueError: The three leave the rear axle's centre no circle.
+    """
+    if wheelbase_m is None or wheel_tread_m is None or radius_m <= wheelbase_m:
+        return radius_m
+    rear = math.sqrt(radius_m * radius_m - wheelbase_m * wheelbase_m)
+    rear -= wheel_tread_m / 2.0
+    if rear <= 0.0:
+        raise ValueError(
+            f"a {radius_m:g} m turning radius for a {wheelbase_m:g} m wheelbase "
+            f"and a {wheel_tread_m:g} m track turns no circle: it leaves the "
+            "rear axle's centre none"
+        )
+    return rear
+
+
+def _ego_turning(
+    raw: Mapping[str, Any],
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    """``(ego_minimum_turning_radius_m, ego_wheelbase_m, ego_wheel_tread_m)``
+    of a route search: each ``None`` or finite and above 0; the wheelbase and
+    the track together or neither, and only with the radius, which must be
+    longer than the wheelbase and leave the rear axle a circle
+    (:func:`rear_axle_radius_m`)."""
+    radius = _width(
+        "ego_minimum_turning_radius_m", raw.get("ego_minimum_turning_radius_m")
+    )
+    wheelbase = _width("ego_wheelbase_m", raw.get("ego_wheelbase_m"))
+    tread = _width("ego_wheel_tread_m", raw.get("ego_wheel_tread_m"))
+    if (wheelbase is None) != (tread is None):
+        raise ValueError(
+            "ego_wheelbase_m and ego_wheel_tread_m go together: the rear "
+            "axle's circle needs both"
+        )
+    if wheelbase is None:
+        return radius, None, None
+    if radius is None:
+        raise ValueError(
+            "ego_wheelbase_m and ego_wheel_tread_m need "
+            "ego_minimum_turning_radius_m: they say how tight the ego turns "
+            "only with it"
+        )
+    assert tread is not None
+    if radius <= wheelbase:
+        raise ValueError(
+            f"ego_minimum_turning_radius_m ({radius:g} m) must be longer than "
+            f"ego_wheelbase_m ({wheelbase:g} m): the outer front wheel is a "
+            "wheelbase ahead of the rear axle"
+        )
+    try:
+        rear_axle_radius_m(radius, wheelbase, tread)
+    except ValueError as error:
+        raise ValueError(f"ego_minimum_turning_radius_m: {error}") from None
+    return radius, wheelbase, tread
 
 
 def _ego_width(value: Any) -> Optional[float]:

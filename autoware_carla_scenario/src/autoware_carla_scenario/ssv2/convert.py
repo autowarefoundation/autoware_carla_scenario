@@ -1513,7 +1513,12 @@ class _Translation:
     # ---------------------------------------------------------- positions
 
     def place(
-        self, position: Optional[Node], path: str, *, expr: bool = False
+        self,
+        position: Optional[Node],
+        path: str,
+        *,
+        expr: bool = False,
+        note: bool = True,
     ) -> _Place:
         kind, body = choice(position)
         v = self.values
@@ -1550,7 +1555,7 @@ class _Translation:
             "RelativeObjectPosition",
             "RelativeLanePosition",
         ):
-            return self._relative(kind, body, path)
+            return self._relative(kind, body, path, note=note)
         raise Unsupported(f"a {kind or 'missing'} position")
 
     def _lane_pose(self, lane: Node) -> tuple[float, float, float]:
@@ -1615,7 +1620,9 @@ class _Translation:
             s = s + along
         return _Place(place.lanelet_id, s, place.t + across, place.heading)
 
-    def _relative(self, kind: str, body: Node, path: str) -> _Place:
+    def _relative(
+        self, kind: str, body: Node, path: str, *, note: bool = True
+    ) -> _Place:
         """A position relative to an entity, from where that entity spawns
         (ssv2 resolves it when the action runs: in the init phase, that is
         where the entity spawned)."""
@@ -1640,8 +1647,64 @@ class _Translation:
                 if (attr(orientation, "type") or "relative") == "relative"
                 else h
             )
-        self.info(path, f"placed {dx:+.1f}, {dy:+.1f} m from where {reference} spawns")
+        if note:
+            self.info(
+                path, f"placed {dx:+.1f}, {dy:+.1f} m from where {reference} spawns"
+            )
         return self._located(x + dx, y + dy, heading, path)
+
+    def _relative_to(
+        self, position: Optional[Node], name: str, path: str
+    ) -> Optional[dict[str, Any]]:
+        """A relative position as the ``relative_to`` of a spawn or teleport
+        during the run (#4525), placed against where its reference is as it
+        fires, as ssv2 resolves it; ``None`` for one it does not say (a world
+        or absolute one, a RelativeWorldPosition, an absolute orientation,
+        ``dsLane``, or against *name* itself or an entity not in the
+        document). By the entities' reference points, as ssv2 places them:
+        entity *name*'s box centre on the place, the reference's measured
+        from its origin, taken as its box centre (:meth:`_box_centred`)."""
+        kind, body = choice(position)
+        if kind not in ("RelativeObjectPosition", "RelativeLanePosition"):
+            return None
+        v = self.values
+        reference = self.entities.get(v.text(attr(body, "entityRef")))
+        if reference is None or reference.name == name:
+            return None
+        dyaw = 0.0
+        orientation = child(body, "Orientation")
+        if orientation is not None and attr(orientation, "h") is not None:
+            if (attr(orientation, "type") or "relative") != "relative":
+                return None
+            dyaw = v.number(attr(orientation, "h"))
+        lane = kind == "RelativeLanePosition"
+        if lane and attr(body, "ds") is None and attr(body, "dsLane") is not None:
+            return None
+        along, across = ("ds", "offset") if lane else ("dx", "dy")
+        own = self._box_centred(
+            _Place(
+                0,
+                v.number(attr(body, along, "0")),
+                v.number(attr(body, across, "0")),
+                dyaw,
+            ),
+            name,
+            path,
+        )
+        origin = self._box_centred(_Place(0), reference.name, path)
+        record: dict[str, Any] = {
+            "entity": reference.id,
+            along: round(float(own.s) - float(origin.s), 3),
+            # A lane offset is from the target lane's centre, not the
+            # reference's.
+            across: round(own.t - (0.0 if lane else origin.t), 3),
+        }
+        if lane:
+            record["d_lane"] = int(v.number(attr(body, "dLane", "0")))
+        if dyaw:
+            record["dyaw"] = dyaw
+        self.info(path, f"placed against where {reference.name} is as it fires")
+        return record
 
     def _along_lanes(self, base: _Place, body: Node) -> _Place:
         """``ds`` on along the lane, then ``dLane`` lanes across (+ left), as
@@ -2273,7 +2336,12 @@ class _Translation:
                 continue
             path = f"Storyboard/{name}/AddEntityAction"
             try:
-                limit = self.geometry.speed_limit_kmh(int(spawn.params["lanelet_id"]))
+                limit = self.geometry.speed_limit_kmh(
+                    int(
+                        spawn.params.get("lanelet_id")
+                        or self.models[entity.id].spawn.lanelet_id
+                    )
+                )
             except Unsupported as why:
                 self.warn(
                     path,
@@ -2921,6 +2989,12 @@ class _Translation:
                 raise Unsupported("a teleport of no entity")
             if entity.kind == "ego":
                 raise Unsupported("a teleport of the ego during the run")
+            relative = self._relative_to(child(body, "Position"), entity.name, path)
+            if relative is not None:
+                params = {"relative_to": relative}
+                if entity.kind in _ROAD_USER_KINDS and relative.get("offset"):
+                    params["lane_offset_m"] = relative["offset"]
+                return "teleport", params, []
             place = self._box_centred(
                 self.place(child(body, "Position"), path, expr=True),
                 entity.name,
@@ -3207,8 +3281,11 @@ class _Translation:
             if entity is None:
                 raise Unsupported(f"{name} is not an entity of the document")
             if action_kind == "AddEntityAction":
+                relative = self._relative_to(child(action, "Position"), name, path)
                 place = self._box_centred(
-                    self.place(child(action, "Position"), path), name, path
+                    self.place(child(action, "Position"), path, note=relative is None),
+                    name,
+                    path,
                 )
                 model = self.models[entity.id]
                 if model.kind == "ego":
@@ -3221,6 +3298,10 @@ class _Translation:
                     hidden=True,
                 )
                 self._note_spawn_offset(entity, child(action, "Position"), place)
+                if relative is not None:
+                    # Declared where the reference spawned, for a run that
+                    # cannot place it against where the reference is.
+                    return "spawn", {"relative_to": relative}, []
                 return (
                     "spawn",
                     {

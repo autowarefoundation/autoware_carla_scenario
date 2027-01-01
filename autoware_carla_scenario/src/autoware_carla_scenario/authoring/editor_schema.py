@@ -108,7 +108,12 @@ def _dataclass(value: Any, keep: frozenset[str] = frozenset()) -> dict[str, Any]
 
 
 def _option(option: SelectOption) -> dict[str, Any]:
-    return {"value": option.value, "label": option.label}
+    """*option*; its ``aliases`` only where it has some, which the editor's
+    validation reads as the option (``offside`` for ``opposite``)."""
+    out: dict[str, Any] = {"value": option.value, "label": option.label}
+    if option.aliases:
+        out["aliases"] = list(option.aliases)
+    return out
 
 
 def _field(spec: FieldSpec) -> dict[str, Any]:

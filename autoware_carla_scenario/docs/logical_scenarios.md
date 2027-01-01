@@ -171,6 +171,8 @@ assertions:
 | `road_user_width_m` | number > 0, expression or null | `null` | The width (m) of the widest road user driven along the ego's own lanes, ahead of it or behind -- the most its `size.width` range lets it be, or its width. A match on which a lane between the ego's spawn and its goal, outside junctions, is narrower than this cannot place it, and is skipped as one too narrow for the ego is (#4339). `null` checks no width. |
 | `ego_length_m` | float > 0 or null | `null` | The length (m) of the ego the route has to stop, set as `ego_width_m` is (a specified ego's, or the box of the vehicle the ego is driven as; `+sweep.route.ego_length_m=...`). The route's end and the goal are kept half of it plus 1 m short of where the ego stops for a traffic light: the route's checks (`route_progress`, a distance to the goal) measure the ego's origin, at its box's centre, and stopping for a red light the driver stops its front at the line and may settle up to 1 m short of that (`liveness_stop_gap_m`), so the origin rests no further short of the line than that. `null` takes the driver's nominal 4.7 m car: 3.35 m; a vehicle.fuso.mitsubishi (8.184 m) 5.09 m ([Stop lines](#stop-lines)). |
 | `kerb_pass` | mapping or null | `null` | A road user that passes the ego on its kerb side (or its opposite side), and the room a match must have for it: `{width_m, clearance_m, ego_offset_m, from_anchor, from_ds, to_anchor, to_ds, side}` ([A road user passing on the kerb side](#a-road-user-passing-on-the-kerb-side)). Needs `ego_width_m`. `null` checks no room. |
+| `ego_minimum_turning_radius_m` | float > 0 or null | `null` | How tight the ego turns (m): the circle its outer front wheel's centre draws at full lock, as a specified ego's `minimum_turning_radius_m` gives it (`+sweep.route.ego_minimum_turning_radius_m=...`). A match whose route bends tighter, anywhere between the ego's spawn and its goal (the route's end without one), junctions included, than the ego's rear axle's centre can follow at full lock -- the circle the STL driver bounds its paths to (`limits.max_curvature_per_m`), worked out as a preview gives it the driver -- cannot place the ego, and is skipped by an expansion and by a run that was not expanded alike, as one too narrow for it is ([A route the ego can turn on](#a-route-the-ego-can-turn-on)). `null` checks no bend. |
+| `ego_wheelbase_m`, `ego_wheel_tread_m` | float > 0 or null | `null` | The ego's wheelbase and front track (m, centre to centre), as a specified ego's `wheelbase_m` and `wheel_tread_m`: with them the rear axle's circle is `sqrt(R^2 - L^2) - T / 2` of `ego_minimum_turning_radius_m` `R`; without them `R` itself, the larger circle, so a route is held no looser than the ego turns. Both or neither, only with `ego_minimum_turning_radius_m`, which must be longer than the wheelbase and leave the rear axle a circle (validation error). |
 | `kerb_offset` | bool | `false` | Give each case of a match the kerb's largest distance from the route's centreline (m), over the route's first segment from the ego's spawn to the segment's end, outside junctions, as `scenario.route.kerb_offset_m`: the kerb a `roadside` pose finds, measured at each point of the map's centrelines there. `sweep.relations` can read it, as [below](#sweep): how far across the ego has to move to pass a vehicle stopped at the kerb, say. A match with no kerb to measure there is skipped. The key is left out of the case's draws' seed and of the scenario hash. |
 | `anchors` | list or null | `null` | The anchors placed on the map's geometry (`junction:K:centre`, `junction:K:stop`, `segment:K:crosswalk`, `cross:...`) that the scenario reads on its route: written by the document, from its ego stops, kerb pass, route vertices and route poses and its `route_progress` / `route_arrival_time` conditions -- a card with `enabled: false` aside, with its trigger and waypoint conditions, and so is every action of an entity with `enabled: false` (the cards the compiler leaves out; the assertions are always read). An `enabled` expression (`${on}`) still counts, in every case: the anchors are those of the document as written, so the expansion's list and a run's are one. An anchor written as an expression (`junction:${k}:stop`) is not read, and no match is skipped on it. A match on which one of them does not resolve is skipped, as one the ego cannot be placed on is, by an expansion and by a run that searches the map itself alike: no case is made that cannot run. |
 
@@ -181,7 +183,7 @@ or a boolean. A range's `min` and `max` are numbers too: `null` leaves a bound
 open, and a boolean or a blank is refused, naming the bound. This holds for a hand-written `sweep.route` and a Hydra override
 (`sweep.route.ego_spawn_s=...`) as for the editor's document.
 
-A specification may give the ego's real vehicle, which the vehicle the run drives (`ego.vehicle_type`) need not match. The ego entity keeps it as `specified_vehicle` (#4311): `length_m` and `width_m`, and optionally `category`, `height_m`, `wheelbase_m`, `wheel_tread_m` (the front track) and `minimum_turning_radius_m` (the outer front wheel's circle at full lock). Each number is finite and above 0. Only the ego may have one. Nothing at run time reads it. It is there so that whoever runs the document can pick the nearest vehicle, hold `route.ego_width_m` to its width, give the driver its turning limit, and say how far the run's vehicle is from it.
+A specification may give the ego's real vehicle, which the vehicle the run drives (`ego.vehicle_type`) need not match. The ego entity keeps it as `specified_vehicle` (#4311): `length_m` and `width_m`, and optionally `category`, `height_m`, `wheelbase_m`, `wheel_tread_m` (the front track) and `minimum_turning_radius_m` (the outer front wheel's circle at full lock). Each number is finite and above 0. Only the ego may have one. Nothing at run time reads it. It is there so that whoever runs the document can pick the nearest vehicle, hold `route.ego_width_m` to its width and `route.ego_minimum_turning_radius_m` (with `ego_wheelbase_m`, `ego_wheel_tread_m`) to how tight it turns, give the driver its turning limit, and say how far the run's vehicle is from it.
 
 ```yaml
 entities:
@@ -409,6 +411,44 @@ warned about.
   like every other route pose, and the scenario runs on any map. Ask for a
   lane segment long enough to hold it, with the kerb on the side `offset`
   points to (`lanes_kerb: {max: 0}` with `side: kerb`).
+
+### A route the ego can turn on
+
+A route may bend tighter than the ego can turn: a junction connector drawn
+with a kink, or a tight corner a large vehicle cannot take. The driver then
+finds no plan it can drive there, and the ego stands until the timeout. The
+route search's `ego_minimum_turning_radius_m` skips such a match:
+
+```yaml
+route:
+  segments: [...]
+  ego_width_m: 2.5
+  ego_minimum_turning_radius_m: 6.0   # the outer front wheel's circle at full lock
+  ego_wheelbase_m: 4.0                # with the track: the rear axle's circle
+  ego_wheel_tread_m: 2.0
+```
+
+- The ego is held to the circle its rear axle's centre draws at full lock,
+  the path the STL driver bounds (`limits.max_curvature_per_m`):
+  `sqrt(R^2 - L^2) - T / 2`, here `sqrt(36 - 16) - 1 = 3.47 m`. Without
+  `ego_wheelbase_m` and `ego_wheel_tread_m`, `R` itself (here 6 m): the
+  larger circle, which keeps no route the ego cannot follow and may skip one
+  it could. A preview gives the driver its bound the same way, from the
+  ego's `specified_vehicle`: write these from the same numbers.
+- The route's bend is read on its reference line (the centrelines of its
+  lanelets end to end), junctions included, from the ego's spawn to its
+  goal, every 0.25 m: at route s `s`, the radius of the circle through the
+  line at `s - 2`, `s` and `s + 2` m. Over that 4 m window -- the stencil the
+  driver's route table reads its curvature over, about a wheelbase -- a kink
+  of a few tens of degrees within a metre reads as the tight bend a vehicle
+  has to make to follow it, while a map's vertex noise does not. A match is
+  skipped only where the route bends on a smaller radius than the ego's;
+  one on exactly that radius is kept.
+- A skipped match is logged with where it bends and how tight ("the route
+  bends on a 2.92 m radius at route s 41.0 m (lanelet 12), tighter than the
+  ego turns (3.472 m, ...)"), and, as with `ego_width_m`, the expansion and
+  a run that was not expanded skip the same matches, so `match_index`
+  counts the same list.
 
 ### A road user passing on the kerb side
 
@@ -1223,6 +1263,62 @@ trigger the Spawn card on a `distance` condition (*Distance to a place*)
 from the ego to the same `route_pose`, e.g. `distance < 60`; a `despawn`
 card on `entity_distance` from the ego takes it out again once the ego is
 far enough away.
+
+### Placed against another entity: `relative_to`
+
+A **Spawn** or **Teleport** card can take its place from where another entity
+is when the card fires, not from a lanelet (#4525). `relative_to` names that
+entity and the place in one of two forms, OpenSCENARIO's:
+
+- **In its frame** (`RelativeObjectPosition`): `dx` metres ahead of its origin
+  along its heading (negative: behind), `dy` to its left (negative: right).
+- **Along its lane** (`RelativeLanePosition`): `ds` metres on along the lane it
+  is on (negative: back), `d_lane` lanes across (`+1` left, `-1` right, through
+  the routing graph's neighbours of the same direction), `offset` metres left
+  of that lane's centre. This is a relative trajectory vertex's arithmetic
+  ([Lane-relative vertices](trajectory.md#lane-relative-vertices)): at a fork,
+  the lane that turns least.
+
+`dyaw` (rad, counter-clockwise) turns the entity from the reference's heading
+in the first form, from its lane in the second. Without it, the entity faces
+the reference's heading or along its lane. A key left out is 0; a record with
+only `entity` is the entity's own place. A record gives the keys of one form,
+not both.
+
+```yaml
+# 20 s in, the obstacle is put 30 m ahead of the ego in its lane, wherever
+# the ego has got to by then.
+- id: block
+  type: teleport
+  actor: obstacle
+  trigger: {type: elapsed_time, params: {duration_seconds: 20}}
+  params: {relative_to: {entity: ego, ds: 30, d_lane: 0}}
+# A car enters 15 m behind the lead, half a metre to its left.
+- id: enter
+  type: spawn
+  actor: late
+  trigger: {type: elapsed_time, params: {duration_seconds: 5}}
+  params: {relative_to: {entity: lead, dx: -15, dy: 0.5}, speed_ms: 10.0}
+```
+
+`relative_to` takes the place of the card's lanelet, `s`, `t` and `heading`,
+and a Spawn card's `route_pose`. Leave the lanelet, `s`, `t` and `heading` at 0:
+the validator refuses a card that gives any of them as well, a record that
+names an entity the document does not have, or one that names the card's own
+entity. A selector may be named; if it picks the card's own entity as the card
+fires, the place is not resolved (below). A place in the entity's frame is put
+on the road surface under it.
+
+The reference is read the way a spawn placed against an entity reads it: where
+it stands as the card fires, or where a Spawn or Teleport card (or a
+`position`-mode path) put it earlier on that very tick, which the world shows
+only from the next one. If
+it is not in the scene then (not spawned yet, despawned, or hidden under the
+map), or the lane place is off the map (no lane that many lanes across, or the
+lane ends before `ds`), the place cannot be resolved, and a warning says why. A
+Teleport card then moves nothing. A Spawn card then brings its entity in where
+it was declared to spawn, as for any place of its own that cannot be resolved,
+and a prop is not added.
 
 ### A work zone on the route: the `construction_zone` card
 
@@ -2910,7 +3006,9 @@ kerb past the lanes beside the route; `opposite` past the opposite road), a
 `crosswalk` vertex's `side` (read on the leg's road lanelet), a
 `construction_zone` / `urban_construction_zone` card's `side` (read where
 the zone starts, as it is placed), and the sweep's `adjacent` binding's
-`side` (read at the pick's middle):
+`side` (read at the pick's middle). Each also takes `offside` for
+`opposite` (see the table below); a card's select offers `opposite`, and
+shows an `offside` the document holds as it:
 
 ```yaml
 route_vertices: |

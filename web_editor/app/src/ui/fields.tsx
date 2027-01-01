@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { stringify } from "yaml";
 import { egoStopDepartureIds, type ScenarioDocument } from "../model/doc";
-import { actsAs, type FieldSpec } from "../model/schema";
+import { actsAs, type FieldSpec, optionOf } from "../model/schema";
 import { loadYaml } from "../model/yaml";
 import { app } from "../state/app";
 
@@ -243,7 +243,8 @@ export function FieldControl(props: {
       );
     }
     case "select": {
-      const v = value == null ? "" : String(value);
+      // An alias (`offside`) shows as the option it is read as (`opposite`).
+      const v = value == null ? "" : (optionOf(f, String(value))?.value ?? String(value));
       const known = f.options.some((o) => o.value === v);
       return (
         <select value={v} onChange={(e) => onChange((e.target as HTMLSelectElement).value || null)}>

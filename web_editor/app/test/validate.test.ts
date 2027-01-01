@@ -14,7 +14,7 @@ import {
   replaceCondition,
   template,
 } from "../src/model/doc";
-import { actorKind, ENTITY_KINDS } from "../src/model/schema";
+import { actionSpec, actorKind, ENTITY_KINDS, optionOf } from "../src/model/schema";
 import { validateDocument } from "../src/model/validate";
 import { loadDocumentYaml } from "../src/model/yaml";
 
@@ -51,6 +51,27 @@ describe("browser validation", () => {
     expect(messages.some((m) => m.includes("no entity 'nobody'"))).toBe(true);
     expect(messages.some((m) => m.includes("sideways"))).toBe(true);
     expect(messages.some((m) => m.includes("no entity 'ghost'"))).toBe(true);
+  });
+
+  it("reads a select option's alias as the option: offside for opposite", () => {
+    const sideIssues = (side: string) => {
+      const doc = structuredClone(starter);
+      const zone = newAction("construction_zone", null);
+      zone.params.side = side;
+      doc.actions.push(zone);
+      return validateDocument(doc, map)
+        .filter((i) => i.message.includes(`'${side}'`))
+        .map((i) => i.message);
+    };
+    expect(sideIssues("offside")).toEqual([]);
+    expect(sideIssues("opposite")).toEqual([]);
+    expect(sideIssues("verge")).toEqual([
+      expect.stringContaining("'verge' is not one of right, left, kerb, opposite"),
+    ]);
+    const side = actionSpec("construction_zone")!.fields.find((f) => f.name === "side")!;
+    expect(optionOf(side, "offside")?.value).toBe("opposite");
+    expect(optionOf(side, "kerb")?.value).toBe("kerb");
+    expect(optionOf(side, "verge")).toBeUndefined();
   });
 
   it("knows an ego stop's departure as an action, and refuses its id on a card", () => {

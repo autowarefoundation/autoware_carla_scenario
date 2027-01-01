@@ -45,7 +45,7 @@ from ..seed import MAX_SEED
 
 # Free to import: `route.model` is the route search as data, which the editor
 # reads with no map (route/__init__.py).  A placement's sides are its own.
-from ..route.model import PLACEMENT_SIDES, TRAFFIC_SIDES
+from ..route.model import PLACEMENT_SIDE_ALIASES, PLACEMENT_SIDES, TRAFFIC_SIDES
 from dataclasses import dataclass, replace
 from collections.abc import Iterator
 from typing import Any, Literal, Optional
@@ -225,10 +225,20 @@ ConstraintKind = Literal["leaf", "composite", "wrapper"]
 
 @dataclass(frozen=True)
 class SelectOption:
-    """One choice of a ``select`` field."""
+    """One choice of a ``select`` field.
+
+    Attributes:
+        value: What the document holds for it.
+        label: How the editor shows it.
+        aliases: Other words a document may write for it, read as *value*
+            where the document is read (``offside`` for a placement's
+            ``opposite``, ``route.model.PLACEMENT_SIDE_ALIASES``); the
+            editor offers *value* only.
+    """
 
     value: str
     label: str
+    aliases: tuple[str, ...] = ()
 
 
 #: What a lanelet-valued field names: where something starts, where something is
@@ -691,20 +701,32 @@ _SIDE_LABELS: dict[str, str] = {
     "kerb": "The kerb side",
     "opposite": "The opposite-traffic side",
 }
+
+
+def _side_option(side: str) -> SelectOption:
+    """The option for *side*, one of ``route.model.PLACEMENT_SIDES``, with
+    the other words a placement takes for it
+    (``route.model.PLACEMENT_SIDE_ALIASES``: ``offside`` for ``opposite``)."""
+    aliases = tuple(
+        alias for alias, named in PLACEMENT_SIDE_ALIASES.items() if named == side
+    )
+    return SelectOption(side, _SIDE_LABELS[side], aliases)
+
+
 #: ``route.model.TRAFFIC_SIDES``: sides a placement names by the traffic,
 #: which the map resolves to the left or the right lane by lane.
 _TRAFFIC_SIDE_OPTIONS: tuple[SelectOption, ...] = tuple(
-    SelectOption(side, _SIDE_LABELS[side]) for side in TRAFFIC_SIDES
+    _side_option(side) for side in TRAFFIC_SIDES
 )
 _TRAFFIC_SIDE_HELP = (
     "kerb: the side away from the lane's opposite traffic (the left in "
-    "left-hand traffic, the right in right-hand); opposite: the side towards "
-    "it.  Read off the map where it is placed, so the document runs on either."
+    "left-hand traffic, the right in right-hand); opposite (or offside): the "
+    "side towards it.  Read off the map where it is placed, so the document runs on either."
 )
 #: A placement's side (``route.model.PLACEMENT_SIDES``): the left, the
 #: right, or by the traffic.
 _PLACEMENT_SIDES: tuple[SelectOption, ...] = tuple(
-    SelectOption(side, _SIDE_LABELS[side]) for side in PLACEMENT_SIDES
+    _side_option(side) for side in PLACEMENT_SIDES
 )
 
 #: Mirrors ``hils.protocol.LINK_DIRECTIONS`` (same reason as above).
@@ -2335,6 +2357,37 @@ register_action_spec(
     )
 )
 
+
+def _relative_to_field(takes: str) -> FieldSpec:
+    """A Spawn or Teleport card's ``relative_to``: a place against where
+    another entity is when the card fires (#4525), in its frame or along its
+    lane; it takes the place of *takes*."""
+    return FieldSpec(
+        name="relative_to",
+        label="Relative to an entity",
+        kind="record",
+        default=None,
+        required=False,
+        help=(
+            "A place against where another entity is as the card fires, "
+            f"taking the place of {takes}: dx, dy in its frame (m ahead, m "
+            "to its left), or d_lane, ds, offset along its lane (lanes "
+            "across, +1 left; m on along it; m left of that lane's centre) "
+            "-- one form, not both. dyaw turns it from the entity's heading "
+            "or the lane (rad, counter-clockwise). Not the entity placed."
+        ),
+        item_fields=(
+            FieldSpec("entity", "Entity", "entity", None),
+            FieldSpec("dx", "Ahead", "number", None, unit="m", required=False),
+            FieldSpec("dy", "Left", "number", None, unit="m", required=False),
+            FieldSpec("d_lane", "Lanes across", "int", None, required=False),
+            FieldSpec("ds", "Along its lane", "number", None, unit="m", required=False),
+            FieldSpec("offset", "Offset", "number", None, unit="m", required=False),
+            FieldSpec("dyaw", "Turned", "number", None, unit="rad", required=False),
+        ),
+    )
+
+
 register_action_spec(
     ActionSpec(
         type_id="teleport",
@@ -2347,7 +2400,7 @@ register_action_spec(
         builds=(
             BuiltArgument(
                 kwarg="position",
-                target="..coordinate:Lanelet2Pose",
+                target="..trajectory.authoring:authored_place",
                 parts=(
                     BuiltPart(
                         args=(
@@ -2355,18 +2408,23 @@ register_action_spec(
                             ("s", "s"),
                             ("t", "t"),
                             ("heading", "heading"),
+                            ("relative_to", "relative_to"),
                         ),
                     ),
                 ),
             ),
         ),
         fields=(
+            _relative_to_field("lanelet, s, t and heading"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The lanelet the entity is put on.",
+                help=(
+                    "The lanelet the entity is put on; 0 with a place "
+                    "relative to an entity."
+                ),
             ),
             FieldSpec(name="s", label="s", kind="number", default=0.0, unit="m"),
             FieldSpec(
@@ -2439,12 +2497,14 @@ register_action_spec(
                             ("t", "t"),
                             ("heading", "heading"),
                             ("route_vertex", "route_pose"),
+                            ("relative_to", "relative_to"),
                         ),
                     ),
                 ),
             ),
         ),
         fields=(
+            _relative_to_field("lanelet, s, t, heading and route pose"),
             FieldSpec(
                 name="route_pose",
                 label="Route pose",

@@ -1712,7 +1712,7 @@
       },
       "RouteSearch": {
         "additionalProperties": false,
-        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.\n    ego_width_m: The width (m) of the ego the route has to hold: a\n        specified ego's (which the vehicle a server has nearest it need\n        not match), or the box of the vehicle the ego is driven as.  A\n        match a lane of which the ego drives in, outside junctions, is\n        narrower than this is skipped, by an expansion and by a run that\n        was not expanded alike (#4295, #4306).  ``None`` checks no\n        width.\n    road_user_width_m: The width (m) of the widest road user driven\n        along the ego's own lanes, ahead of it or behind (the most its\n        ``size.width`` range lets it be): a match a lane of which,\n        between the ego's spawn and its goal, outside junctions, is\n        narrower than this is skipped, as one too narrow for the ego is\n        (#4339).  May be an expression over the document's parameters.\n        ``None`` checks no width.\n    ego_length_m: The length (m) of the ego the route has to stop, set\n        the same way: the route's end and the goal are kept half of it,\n        plus the gap the driver may settle short of its stop, short of\n        where the ego stops for a traffic light, so the ego (its origin,\n        which the route's checks measure) still reaches them stopped for\n        a red light.  ``None`` takes the driver's nominal 4.7 m car.\n    kerb_pass: A road user passing the ego on its kerb side, and the\n        room a match must have for it (:class:`KerbPass`); needs\n        *ego_width_m*.  ``None`` checks no room.\n    kerb_offset: Whether each case is given the kerb's largest distance\n        from the route's centreline over the route's first segment, from\n        the ego's spawn to the segment's end, as\n        ``scenario.route.kerb_offset_m``, for ``sweep.relations`` to read.\n        Each case is also given where each of its route's segments ends,\n        ``scenario.route.segment_ends``, whose elements\n        (``scenario.route.segment_ends[0]``) a relation may read to keep\n        a drawn distance within the road the case's route found.",
+        "description": "A logical scenario's route: the ego's drive as a pattern of road.\n\nInstead of lanelet ids, the ego's route is an ordered list of segments --\nlanes and junctions with the properties the drive had -- that a route\nsearch finds on whatever map the scenario runs on\n(:mod:`autoware_carla_scenario.route`).  Each match is one concrete\nscenario: ``scenario-expand`` lists them, and a run that was not expanded\ntakes match :attr:`match_index`.  The ego spawns on the match and is\nrouted along it; route poses and ``route_progress`` conditions are measured\non it.  See ``docs/logical_scenarios.md``.\n\nAttributes:\n    segments: The pattern, in driving order.\n    ego_spawn_s: Where the ego spawns, metres along the route from its\n        start.\n    ego_spawn_d_lane: How many same-direction lanes across from the route\n        the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one\n        away): an ego that must change lanes to follow the route.\n    ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,\n        as an ego stop's ``side``.\n    ego_goal: Whether the ego's goal is the route's end.\n    ego_goal_margin: How far before the route's end the goal is (m).\n    match_index: Which match a run that was not expanded takes.\n    max_matches: How many matches the search returns at most.\n    seed: Shuffle the matches with this seed before ``max_matches`` cuts\n        the list; ``None`` keeps them sorted by lanelet ids.\n    ego_stops: Where along the route the ego stops on its way to its\n        goal, in order, ahead of its spawn.\n    timeout: How long each case may run, from its match\n        (:class:`RouteTimeout`); ``None`` keeps the document's\n        ``timeout_seconds``.\n    ego_width_m: The width (m) of the ego the route has to hold: a\n        specified ego's (which the vehicle a server has nearest it need\n        not match), or the box of the vehicle the ego is driven as.  A\n        match a lane of which the ego drives in, outside junctions, is\n        narrower than this is skipped, by an expansion and by a run that\n        was not expanded alike (#4295, #4306).  ``None`` checks no\n        width.\n    road_user_width_m: The width (m) of the widest road user driven\n        along the ego's own lanes, ahead of it or behind (the most its\n        ``size.width`` range lets it be): a match a lane of which,\n        between the ego's spawn and its goal, outside junctions, is\n        narrower than this is skipped, as one too narrow for the ego is\n        (#4339).  May be an expression over the document's parameters.\n        ``None`` checks no width.\n    ego_length_m: The length (m) of the ego the route has to stop, set\n        the same way: the route's end and the goal are kept half of it,\n        plus the gap the driver may settle short of its stop, short of\n        where the ego stops for a traffic light, so the ego (its origin,\n        which the route's checks measure) still reaches them stopped for\n        a red light.  ``None`` takes the driver's nominal 4.7 m car.\n    kerb_pass: A road user passing the ego on its kerb side, and the\n        room a match must have for it (:class:`KerbPass`); needs\n        *ego_width_m*.  ``None`` checks no room.\n    ego_minimum_turning_radius_m: How tight the ego turns (m): the\n        circle its outer front wheel's centre draws at full lock, a\n        specified ego's ``minimum_turning_radius_m``.  A match whose\n        route bends tighter, between the ego's spawn and its goal,\n        junctions included, than the ego's rear axle's centre can follow\n        is skipped, as one too narrow for it is.  ``None`` checks no\n        bend.\n    ego_wheelbase_m: The ego's wheelbase (m), a specified ego's\n        ``wheelbase_m``: with *ego_wheel_tread_m*, what turns\n        *ego_minimum_turning_radius_m* into the rear axle's circle\n        (``sqrt(R^2 - L^2) - T / 2``); without them the search holds\n        the route to *ego_minimum_turning_radius_m* itself.\n    ego_wheel_tread_m: The ego's front track (m), a specified ego's\n        ``wheel_tread_m``; given with *ego_wheelbase_m* or not at all.\n    kerb_offset: Whether each case is given the kerb's largest distance\n        from the route's centreline over the route's first segment, from\n        the ego's spawn to the segment's end, as\n        ``scenario.route.kerb_offset_m``, for ``sweep.relations`` to read.\n        Each case is also given where each of its route's segments ends,\n        ``scenario.route.segment_ends``, whose elements\n        (``scenario.route.segment_ends[0]``) a relation may read to keep\n        a drawn distance within the road the case's route found.",
         "properties": {
           "segments": {
             "items": {
@@ -1877,6 +1877,45 @@
               }
             ],
             "default": null
+          },
+          "ego_minimum_turning_radius_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ego Minimum Turning Radius M"
+          },
+          "ego_wheelbase_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ego Wheelbase M"
+          },
+          "ego_wheel_tread_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ego Wheel Tread M"
           },
           "kerb_offset": {
             "default": false,
@@ -3162,11 +3201,14 @@
             },
             {
               "value": "opposite",
-              "label": "The opposite-traffic side"
+              "label": "The opposite-traffic side",
+              "aliases": [
+                "offside"
+              ]
             }
           ],
           "unit": "",
-          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite (or offside): the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -4152,11 +4194,14 @@
             },
             {
               "value": "opposite",
-              "label": "The opposite-traffic side"
+              "label": "The opposite-traffic side",
+              "aliases": [
+                "offside"
+              ]
             }
           ],
           "unit": "",
-          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite (or offside): the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -8104,6 +8149,127 @@
       "category": "Vehicle / Motion",
       "fields": [
         {
+          "name": "relative_to",
+          "label": "Relative to an entity",
+          "kind": "record",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "A place against where another entity is as the card fires, taking the place of lanelet, s, t, heading and route pose: dx, dy in its frame (m ahead, m to its left), or d_lane, ds, offset along its lane (lanes across, +1 left; m on along it; m left of that lane's centre) -- one form, not both. dyaw turns it from the entity's heading or the lane (rad, counter-clockwise). Not the entity placed.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [
+            {
+              "name": "entity",
+              "label": "Entity",
+              "kind": "entity",
+              "default": null,
+              "options": [],
+              "unit": "",
+              "help": "",
+              "required": true,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "dx",
+              "label": "Ahead",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "dy",
+              "label": "Left",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "d_lane",
+              "label": "Lanes across",
+              "kind": "int",
+              "default": null,
+              "options": [],
+              "unit": "",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "ds",
+              "label": "Along its lane",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "offset",
+              "label": "Offset",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "dyaw",
+              "label": "Turned",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "rad",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            }
+          ],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
           "name": "route_pose",
           "label": "Route pose",
           "kind": "route_trajectory",
@@ -8381,13 +8547,134 @@
       "category": "Vehicle / Motion",
       "fields": [
         {
+          "name": "relative_to",
+          "label": "Relative to an entity",
+          "kind": "record",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "A place against where another entity is as the card fires, taking the place of lanelet, s, t and heading: dx, dy in its frame (m ahead, m to its left), or d_lane, ds, offset along its lane (lanes across, +1 left; m on along it; m left of that lane's centre) -- one form, not both. dyaw turns it from the entity's heading or the lane (rad, counter-clockwise). Not the entity placed.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [
+            {
+              "name": "entity",
+              "label": "Entity",
+              "kind": "entity",
+              "default": null,
+              "options": [],
+              "unit": "",
+              "help": "",
+              "required": true,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "dx",
+              "label": "Ahead",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "dy",
+              "label": "Left",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "d_lane",
+              "label": "Lanes across",
+              "kind": "int",
+              "default": null,
+              "options": [],
+              "unit": "",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "ds",
+              "label": "Along its lane",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "offset",
+              "label": "Offset",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "m",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            },
+            {
+              "name": "dyaw",
+              "label": "Turned",
+              "kind": "number",
+              "default": null,
+              "options": [],
+              "unit": "rad",
+              "help": "",
+              "required": false,
+              "place": "watched",
+              "item_fields": [],
+              "minimum": null,
+              "exclusive_minimum": null,
+              "maximum": null
+            }
+          ],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
           "name": "lanelet_id",
           "label": "Lanelet",
           "kind": "lanelet",
           "default": 0,
           "options": [],
           "unit": "",
-          "help": "The lanelet the entity is put on.",
+          "help": "The lanelet the entity is put on; 0 with a place relative to an entity.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -14726,11 +15013,14 @@
             },
             {
               "value": "opposite",
-              "label": "The opposite-traffic side"
+              "label": "The opposite-traffic side",
+              "aliases": [
+                "offside"
+              ]
             }
           ],
           "unit": "",
-          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite (or offside): the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],

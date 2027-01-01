@@ -16,6 +16,20 @@ now imports as a condition that runs (#4524).
   combination was never accepted. Re-import an ssv2 scenario to gain the
   condition it lost.
 
+## A construction zone card's side takes offside
+
+A `construction_zone` or `urban_construction_zone` card's `side`, and the
+sweep's `adjacent` binding's, now take `offside` as another name for
+`opposite`, as every other placement's `side` does (#3783). Document
+validation used to refuse `side: offside` on these, in the framework and in
+the Scenario Editor, though `ConstructionSettings` read it as `opposite`. The
+card's select still offers `opposite`, and shows an `offside` the document
+holds as it; the editor schema lists it in the option's `aliases`.
+
+- **Nothing to migrate**: the new word is additive. Every value accepted
+  before (`left`, `right`, `kerb`, `opposite`) means what it did, and a
+  refused one is refused with the same message.
+
 ## An ssv2 import reads a walker's limits, a catalog's kind and a whole delay
 
 Three kinds of ssv2 scenario import differently (#4528):

@@ -14,6 +14,7 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING, Callable, Optional, Union
 
 from ..enum_settings import enum_setting
+from ..traffic_side import SideByTraffic
 from .vehicles import as_vehicle
 
 if TYPE_CHECKING:
@@ -77,10 +78,10 @@ _ASKED_AS_SHOWN: dict[TurnIndicatorState, RequestedIndicator] = {
     shown: asked for asked, shown in _SHOWN_AS_ASKED.items()
 }
 #: The members named by the traffic, each the side of the road it is
-#: (``route.model.TRAFFIC_NAMES``).
-_BY_TRAFFIC: dict[RequestedIndicator, str] = {
-    RequestedIndicator.KERB: "kerb",
-    RequestedIndicator.OFFSIDE: "offside",
+#: (:class:`~autoware_carla_scenario.traffic_side.SideByTraffic`).
+_BY_TRAFFIC: dict[RequestedIndicator, SideByTraffic] = {
+    RequestedIndicator.KERB: SideByTraffic.KERB,
+    RequestedIndicator.OFFSIDE: SideByTraffic.OFFSIDE,
 }
 #: The indicator towards each side of the road.
 _TOWARDS: dict[str, TurnIndicatorState] = {
@@ -102,8 +103,8 @@ def on_map(
 ) -> TurnIndicatorState:
     """The indicators *requested* shows where opposite traffic keeps to the
     side *traffic_side* returns, asked only for ``KERB`` and ``OFFSIDE``
-    (``route.model.by_traffic``; docs/logical_scenarios.md, "Sides named by
-    the traffic").
+    (:meth:`~autoware_carla_scenario.traffic_side.SideByTraffic.on_map`;
+    docs/logical_scenarios.md, "Sides named by the traffic").
 
     Raises:
         ValueError: *requested* is named by the traffic and *traffic_side*
@@ -112,12 +113,8 @@ def on_map(
     shown = _SHOWN_AS_ASKED.get(requested)
     if shown is not None:
         return shown
-    from ..route.model import by_traffic  # noqa: PLC0415
-
-    side = by_traffic(
-        _BY_TRAFFIC[requested],
-        traffic_side,
-        f"turn indicator state {requested.name}",
+    side = _BY_TRAFFIC[requested].on_map(
+        traffic_side, f"turn indicator state {requested.name}"
     )
     return _TOWARDS[side]
 
