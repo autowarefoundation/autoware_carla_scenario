@@ -2546,6 +2546,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The road ahead along the ego's lane ends at the horizon, one point more
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#driveractor_horizon_m-defaults-to-300-m" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3036,6 +3047,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The road ahead along the ego's lane ends at the horizon, one point more
       
     </span>
   </a>
@@ -3575,6 +3597,28 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   metrics, the SLURM panel's helpers, <code>slurm.queue.availability</code> and
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
+</ul>
+<h2 id="the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more">The road ahead along the ego's lane ends at the horizon, one point more<a class="headerlink" href="#the-road-ahead-along-the-egos-lane-ends-at-the-horizon-one-point-more" title="Permanent link">&para;</a></h2>
+<p>The route sent to the policy runs from level with the rig out to and
+including <code>driver.route_horizon_m</code>, a point every
+<code>driver.route_resolution_m</code>, however it is made, wherever the road goes
+that far (#3092; <a href="../driver_interface/">the driver interface</a>). Along a route
+line, and past its end, it mostly already did (but see below); the plain walk along the ego's lane, used without a
+<code>route_to</code> the map can draw, stopped a step short: at the defaults (80 m,
+2 m) it sent 40 points, the last at 78 m, and now sends 41, the last at
+80 m, as the other paths do.</p>
+<ul>
+<li><strong>Policies</strong>: one that reads the route by count (a fixed-size input) gets
+  one more point along the ego's lane; one that reads it as a polyline sees
+  one step more road. The STL driver reads it as a polyline.</li>
+<li><strong>Horizons that are not a whole number of steps</strong>: the road walked on past
+  a route line's end could end up to a step past the horizon (at 81 m, 2 m
+  steps: 82 m); it now ends at the last whole step within it (80 m), as the
+  lane walk does.</li>
+<li><strong>An ego within a step before a route line's end</strong>: the end was sent as a
+  point of its own, off the step grid, and the horizon walked from it (at
+  80 m, 2 m steps: 42 points, the last at 81 m); the points now keep the
+  grid from the rig, 41 to 80 m.</li>
 </ul>
 <h2 id="driveractor_horizon_m-defaults-to-300-m"><code>driver.actor_horizon_m</code> defaults to 300 m<a class="headerlink" href="#driveractor_horizon_m-defaults-to-300-m" title="Permanent link">&para;</a></h2>
 <p>The road users a policy is told of (<code>renderer_data.actors</code>) are now those
@@ -4254,7 +4298,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 09:10:00 UTC"><span class="timeago" datetime="2027-01-01T09:10:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 09:10:00 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 09:29:56 UTC"><span class="timeago" datetime="2027-01-01T09:29:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 09:29:56 UTC">2027-01-01</span>
   </span>
 
     
