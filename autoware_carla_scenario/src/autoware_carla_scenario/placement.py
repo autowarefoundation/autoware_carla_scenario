@@ -973,8 +973,9 @@ def place_at_stop_line_distance(
         ]
         if not others:
             raise
+        verb = "does" if len(others) == 1 else "do"
         raise ValueError(
             f"{error}; for part of that window it reads {' and '.join(others)}, "
-            "which does not count: only the spawn's own stop line does"
+            f"which {verb} not count: only the spawn's own stop line does"
         ) from error
     return _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)
