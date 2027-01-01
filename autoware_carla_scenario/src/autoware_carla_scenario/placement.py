@@ -965,15 +965,16 @@ def place_at_stop_line_distance(
             raise
         own = lines[spawn_line]
         others = [
-            f"{'a nearer stop line' if lines[i] < own else 'the next stop line'}"
-            f" ({_named(records[i])}) first"
+            f"a nearer stop line ({_named(records[i])}) first"
+            if lines[i] < own
+            else f"the next stop line ({_named(records[i])}) instead"
             for i in sorted(read_instead)
             if 0 <= i < len(records)
         ]
         if not others:
             raise
         raise ValueError(
-            f"{error}; there it reads {' and '.join(others)}, which does not "
-            "count: only the spawn's own stop line does"
+            f"{error}; for part of that window it reads {' and '.join(others)}, "
+            "which does not count: only the spawn's own stop line does"
         ) from error
     return _pose_on(lane, starts, lengths, u, spawn.t, spawn.heading)

@@ -765,8 +765,8 @@ def test_a_stop_line_distance_refused_says_a_nearer_stop_line_is_read_there(
     )
     assert "cannot read 10: " in message and "reads 5.00 to 7.84" in message
     assert (
-        "; there it reads a nearer stop line (line 1864, traffic_light, at "
-        "s=0.00) first, which does not count" in message
+        "; for part of that window it reads a nearer stop line (line 1864, "
+        "traffic_light, at s=0.00) first, which does not count" in message
     )
 
 
