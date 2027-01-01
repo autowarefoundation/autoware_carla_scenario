@@ -46,7 +46,7 @@ pub(crate) fn fmt_g(x: f64) -> String {
 /// worth what another is.
 const STOP_WEIGHT: f64 = 6.0;
 /// Their margin: small, or the rule pays the vehicle to stay away from the
-/// line.
+/// line. `time_headway`'s too, for the same reason.
 const STOP_MARGIN: f64 = 0.5;
 
 /// The driving specification (`build_rules`).
@@ -255,19 +255,22 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
     // Only with one to keep to: none by default. Its own priority level,
     // above `speed_zone`'s: its robustness is in metres, not m/s, and the two
     // only ever ask for less speed. Where the headway is out of reach (a
-    // cut-in), the column excuses the shortfall a comfortable slow-down
-    // still has, so slowing at least that fast keeps to it.
+    // cut-in), the column excuses the shortfall the plan braking as hard as
+    // the comfort envelope allows still has, so braking that hard keeps to
+    // it. Weighted as `speed_zone`, the other rule its priority keeps; its
+    // margin the stop rules' (`STOP_MARGIN`), for their reason: a distance
+    // to keep, where a larger margin pays the vehicle to hang back further.
     if let Some(headway) = limits.time_headway_s {
         rules.push(
             Rule::new(
                 "time_headway",
                 always(gt(col::TIME_HEADWAY_SLACK, 0.0), None),
                 1.0,
-                0.5,
+                STOP_MARGIN,
                 false,
                 format!(
                     "Keep at least {} s of time headway, centre to centre, behind the vehicle \
-                     ahead, or slow towards it at limits.pace_decel_mps2.",
+                     ahead, or brake towards it as hard as the comfort bounds allow.",
                     fmt_g(headway)
                 ),
             )

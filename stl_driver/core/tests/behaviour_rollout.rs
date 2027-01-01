@@ -2006,13 +2006,12 @@ fn a_time_headway_in_reach_is_the_centre_gap_less_the_headway() {
 }
 
 /// Short of the headway after a cut-in -- 0.9 s at 11 m/s behind a lead
-/// at 10 -- no plan has it at once. A plan braking at `pace_decel_mps2`
-/// (the hardest plan when the situation asks for no more braking than that,
-/// `braking_need_mps2`) keeps the rule all the same, and one braking harder
-/// keeps it with more room; holding the speed breaks it, and more the
-/// longer it holds.
+/// at 10 -- no plan has it at once. The plan braking as hard as the comfort
+/// envelope allows, ramped in at the jerk bound as the search's seeds are,
+/// keeps the rule; one braking at `pace_decel_mps2` breaks
+/// it, and holding the speed breaks it more, the longer it holds.
 #[test]
-fn short_of_a_time_headway_slowing_at_the_pace_keeps_it() {
+fn short_of_a_time_headway_braking_at_the_envelope_keeps_it() {
     let config = with_time_headway(1.5);
     let speed = 11.0;
     let centre = config.limits.ego_rear_axle_to_centre_m;
@@ -2022,25 +2021,55 @@ fn short_of_a_time_headway_slowing_at_the_pace_keeps_it() {
         lead_speed_mps: 10.0,
         ..Scenario::at(speed)
     };
-    let mut inputs = moving_lead(&scenario, &config);
+    let inputs = moving_lead(&scenario, &config);
     let rules = RuleSet::new(build_rules(&config).unwrap(), &DRIVING_COLUMNS).unwrap();
-    let robustness = |params: &Params, inputs: &RolloutInputs| {
-        let signal = rollout(params, inputs, &config);
+    let robustness = |params: &Params| {
+        let signal = rollout(params, &inputs, &config);
         let per_rule = rules.per_rule(&signal, Eval::Exact);
         let (_, r) = per_rule.iter().find(|(n, _)| n == "time_headway").unwrap();
         (*r, signal.column(col::TIME_HEADWAY_SLACK))
     };
-    let hardest = constant_accel(-2.0 * config.limits.max_decel_mps2, 0.0);
-    let (harder, harder_slack) = robustness(&hardest, &inputs);
+    // Every knot a whole step down from the last: ramped in at the jerk
+    // bound, clamped at the envelope's floor (`Optimizer::headway_params`).
+    let mut hardest = HOLD;
+    hardest[..4].fill((-rollout::MAX_PARAM_FRACTION).atanh());
+    let (braking, _) = robustness(&hardest);
     assert!(
-        harder >= 0.0,
-        "braking harder than the pace broke it: {harder}"
+        braking > -1e-9,
+        "braking at the envelope broke it: {braking}"
     );
-    let (holding, slack) = robustness(&HOLD, &inputs);
-    assert!(holding < -1.0, "holding the speed kept it: {holding}");
+    let (paced, _) = robustness(&constant_accel(-config.limits.pace_decel_mps2, 0.0));
+    assert!(paced < -0.1, "braking at the pace kept it: {paced}");
+    let (holding, slack) = robustness(&HOLD);
+    assert!(holding < paced, "holding the speed: {holding}");
     assert!(slack.last().unwrap() < &slack[0]);
-    inputs.braking_need_mps2 = Some(config.limits.pace_decel_mps2);
-    let (paced, paced_slack) = robustness(&hardest, &inputs);
-    assert!(paced >= 0.0, "braking at the pace broke it: {paced}");
-    assert!(harder_slack.last().unwrap() > paced_slack.last().unwrap());
+}
+
+/// While the headway is out of reach, a comfortable plan may brake as hard
+/// as the envelope allows (`braking_need_mps2`); in reach, the need is what
+/// it was.
+#[test]
+fn a_time_headway_out_of_reach_lets_a_plan_brake_at_the_envelope() {
+    let config = with_time_headway(1.5);
+    let floor = -config.limits.plan_accel_envelope().0;
+    let at = |ahead_s: f64| {
+        let centre = config.limits.ego_rear_axle_to_centre_m;
+        let scenario = Scenario {
+            lead_station_m: centre + ahead_s * 11.0 - 2.25,
+            lead_speed_mps: 11.0,
+            ..Scenario::at(11.0)
+        };
+        let inputs = moving_lead(&scenario, &config);
+        let mut free = config.clone();
+        free.limits.time_headway_s = None;
+        (
+            braking_need_mps2(&inputs, &config),
+            braking_need_mps2(&inputs, &free),
+        )
+    };
+    let (short, _) = at(0.9);
+    assert!(short >= floor, "{short} for {floor}");
+    let (kept, free) = at(3.0);
+    assert_eq!(kept, free);
+    assert!(kept < floor);
 }

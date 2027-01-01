@@ -101,8 +101,8 @@ class Col(IntEnum):
     LEAD_ROOM = 19
     #: Centre-to-centre gap to the lead along the route less
     #: ``limits.time_headway_s`` times the planned speed, m -- or, where the
-    #: plan braking at ``limits.pace_decel_mps2`` is short of that too, less
-    #: that plan's shortfall (``time_headway``, docs/RULES.md); the
+    #: plan braking as hard as the comfort envelope allows is short of that
+    #: too, less that plan's shortfall (``time_headway``, docs/RULES.md); the
     #: saturation with no lead or no such requirement.
     TIME_HEADWAY_SLACK = 20
 

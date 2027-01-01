@@ -393,8 +393,8 @@ at 10 km/h (off by default; needs the map; [docs/RULES.md](docs/RULES.md),
 
 `{"config": {"limits": {"time_headway_s": 2.0}}}` keeps at least 2 s of
 time headway, centre to centre, behind the vehicle ahead, as a scenario's
-`time_headway` condition measures it, and slows towards it at
-`limits.pace_decel_mps2` where a cut-in leaves it short (off by default;
+`time_headway` condition measures it, and brakes towards it as hard as the
+comfort bounds allow where a cut-in leaves it short (off by default;
 [docs/RULES.md](docs/RULES.md), `time_headway`).
 
 `{"config": {"driving_side": "left"}}` drives as traffic keeping left: a right

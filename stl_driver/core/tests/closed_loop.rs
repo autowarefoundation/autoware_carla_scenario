@@ -1841,8 +1841,8 @@ fn recovered_by_s(run: &CutIn, headway_s: f64) -> Option<f64> {
 }
 
 /// Right after a cut-in a requirement's 1.5 s of time headway is out of
-/// reach; the ego brakes towards it within the comfort bounds and keeps it
-/// from a few seconds on (2.3 s, braking at `pace_decel_mps2`).
+/// reach; the ego brakes towards it as hard as the comfort envelope allows
+/// and keeps it within a scenario's usual 2 s of grace (from 1.4 s on).
 /// Without the requirement `safe_headway` alone asks for the gap, and the
 /// RSS distance is as far out of reach: the soft rule traded off, the ego
 /// barely braked and the headway stayed at 0.7-0.9 s for the 10 s.
@@ -1855,7 +1855,7 @@ fn recovers_a_time_headway_after_a_cut_in() {
     let free_by = recovered_by_s(&free, headway_s);
     assert_eq!(kept.fallbacks, 0);
     let by = by.expect("never kept the headway");
-    assert!(by <= 3.0, "kept the headway only from {by} s");
+    assert!(by <= 2.0, "kept the headway only from {by} s");
     let decel = StlDriverConfig::default().limits.max_decel_mps2;
     let hardest = kept.accels.iter().copied().fold(f64::INFINITY, f64::min);
     assert!(hardest > -decel, "braked at {hardest} m/s²");

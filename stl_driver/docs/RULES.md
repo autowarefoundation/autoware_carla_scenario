@@ -911,7 +911,7 @@ front of the other vehicle's box -- the same box its rear is taken from --
 that has to be past it: a vehicle cutting in level with our front half is
 followed, its gap reads negative and the policy drops back to let it in.
 
-### `time_headway` — soft, priority 2, weight 1, margin 0.5
+### `time_headway` — soft, priority 2, weight 1, margin 0.5 (`STOP_MARGIN`)
 ```
 □ (time_headway_slack > 0)
 ```
@@ -953,30 +953,48 @@ not `hard`: short of the headway the emergency stop is no remedy a
 requirement asks for.
 
 And a priority alone would ask the impossible right after a cut-in: no plan
-has the headway at once, the least violation is the plan braking hardest,
-and the ego would stand on the brakes.  The column is shaped the way
-`speed_zone`'s is where the zone is out of reach: on a row where the plan
-braking at `limits.pace_decel_mps2` from the measured state -- eased in at
-half the plan's jerk limit -- still falls short of the headway, the row asks
-only that the plan fall no further short than that one
-(`rollout::time_headway_allowance_m`):
+has the headway at once.  The column is shaped the way `speed_zone`'s is
+where the zone is out of reach: on a row where the plan braking as hard as
+a comfortable plan may -- the floor of `Limits::plan_accel_envelope`,
+`max_decel_mps2` less the acceleration tracking band -- from the measured
+state, ramped in at the plan's jerk bound, still falls short of the
+headway, the row asks only that the plan fall no further short than that
+one (`rollout::time_headway_allowance_m`):
 
 ```
-time_headway_slack = raw(plan) − min(0, raw(slowing at the pace))
+time_headway_slack = raw(plan) − min(0, raw(braking at the envelope's floor))
 ```
 
-A plan slowing at least that fast keeps the rule, and braking harder earns
-it nothing but the margin; where the stand-in has the headway, the headway
-itself is asked for.  The stand-in eases in at half the jerk limit because
-at the whole of it only the one plan ramping in exactly that hard kept the
-rule, and the search's knots never quite reach the limit: every plan broke
-it by millimetres on its first row.  A lead pulling away from a short
-headway is braked for too: the requirement is broken while the headway is
-short, however fast it grows.  In a closed loop after a cut-in at 0.9 s
-(11 m/s behind a lead at 10), the ego held 1.5 s from 2.3 s on, braking at
-the pace; without the rule it stayed at 0.7--0.9 s.  How soon the headway
-comes back is the pace's to set: a requirement that allows harder braking,
-and wants the headway back sooner, sets `pace_decel_mps2` with it.
+Where that plan has the headway, the headway itself is asked for.
+
+Why the envelope's floor, and not the comfortable `pace_decel_mps2` that
+`speed_zone` slows at: the requirement is broken for as long as the
+headway is short, and the scenario's grace -- how long it may be -- is
+not the driver's to know.  The quickest recovery a lawful ego can make is
+the one that meets every grace that can be met; a scenario generator that
+draws only cut-ins such an ego recovers from in time is then always met.
+Against the pace, after a cut-in at 0.9 s (11 m/s behind a lead at
+10 m/s), the ego was back at 1.5 s only after 2.3 s, past a 2 s grace; against
+the floor, after 1.4 s, braking at up to 3.95 m/s^2.  The price is that any
+shortfall, however small, is recovered at that braking: a small one is back
+within a fraction of a second.  While the stand-in is short, the braking a
+comfortable plan may make is the envelope's (`braking_need_mps2`), or no
+plan could follow it.
+
+The ramp is the plan's own: its jerk bound (`Limits::plan_jerk_limit`,
+`max_jerk_mps3` less `plan_bound_inset`), as far of it as a plan's knots
+are laid out at (`rollout::MAX_PARAM_FRACTION`).  The search is seeded with
+that very plan while the stand-in is short (`Optimizer::headway_params`):
+every knot a whole step down from the last, the profile clamped at the
+floor.  The sweep's knots, like `knot_params`', stop at the floor, so a
+knot a quarter of the horizon in ramped in more slowly than the jerk
+bound, and no plan kept the rule.  Ramped in at the whole of the bound,
+which no seed reaches, the plan braking hardest still broke it by 5 mm.
+
+The margin is the stop rules' (`STOP_MARGIN`, 0.5 m), for their reason: a
+distance to keep, where a larger margin pays the vehicle to hang back
+further than asked.  Its weight is `speed_zone`'s, the other rule its
+priority, not its weight, keeps.
 
 ### `stay_on_route` — hard, weight 4, margin 5.0
 ```

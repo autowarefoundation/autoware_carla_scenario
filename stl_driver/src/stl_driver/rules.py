@@ -96,7 +96,7 @@ __all__ = ["Rule", "RuleSet", "build_passing_rules", "build_rules", "build_signa
 #: `stop_on_red`, `stop_at_stop_line` and `yield_at_crosswalk`: one stop is
 #: worth what another is.
 _STOP_WEIGHT = 6.0
-#: Their margin (`stop_on_red` says why it is small).
+#: Their margin (`stop_on_red` says why it is small), and `time_headway`'s.
 _STOP_MARGIN = 0.5
 
 
@@ -432,20 +432,23 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     # Only with one to keep to: none by default. Its own priority level, above
     # `speed_zone`'s: its robustness is in metres, not m/s, and the two only
     # ever ask for less speed. Where the headway is out of reach (a cut-in),
-    # the column excuses the shortfall a comfortable slow-down still has, so
-    # slowing at least that fast keeps to it (docs/RULES.md, `time_headway`).
+    # the column excuses the shortfall the plan braking as hard as the
+    # comfort envelope allows still has, so braking that hard keeps to it
+    # (docs/RULES.md, `time_headway`). Weighted as `speed_zone`, the other
+    # rule its priority keeps; its margin the stop rules', for their reason: a
+    # distance to keep, where a larger margin pays the vehicle to hang back.
     if limits.time_headway_s is not None:
         rules += (
             Rule(
                 "time_headway",
                 Always(time_headway > 0.0),
                 weight=1.0,
-                margin=0.5,
+                margin=_STOP_MARGIN,
                 priority=2,
                 description=(
                     f"Keep at least {limits.time_headway_s:g} s of time headway, centre to"
-                    " centre, behind the vehicle ahead, or slow towards it at"
-                    " limits.pace_decel_mps2."
+                    " centre, behind the vehicle ahead, or brake towards it as hard as the"
+                    " comfort bounds allow."
                 ),
             ),
         )

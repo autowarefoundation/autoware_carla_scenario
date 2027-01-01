@@ -413,9 +413,16 @@ impl Envelope {
     }
 }
 
+/// The largest fraction of its bound a parameter is laid out at
+/// ([`atanh_clamped`]): a knot a plan is seeded with walks at most this
+/// much of a step from the last.
+pub const MAX_PARAM_FRACTION: f64 = 0.999;
+
 /// `atanh`, kept off the asymptote where it is infinite.
 pub(crate) fn atanh_clamped(fraction: f64) -> f64 {
-    fraction.clamp(-0.999, 0.999).atanh()
+    fraction
+        .clamp(-MAX_PARAM_FRACTION, MAX_PARAM_FRACTION)
+        .atanh()
 }
 
 /// Parameters whose acceleration knots walk towards `knots`, each as far
@@ -1648,7 +1655,7 @@ pub fn turnable_rollout<R: Real>(
         .then(|| pace_braking_speeds(inputs, config));
     let mut followers = Followers::new(inputs, limits);
     // What `time_headway` asks of each row short of the headway itself: the
-    // shortfall the plan braking at `pace_decel_mps2` still has there
+    // shortfall the plan braking at the envelope's floor still has there
     // (`docs/RULES.md`, `time_headway`).
     let headway_allowance = limits
         .time_headway_s
@@ -1822,7 +1829,10 @@ fn headroom<R: Real>(raw: R, scale: f64) -> R {
 ///   a stop takes: `v^2 / (2 * (distance - v * ramp))`, the ramp the
 ///   braking builds up over (`Limits::stopping_terms`);
 /// * slowing to the lead's speed, as it is forecast, at the standstill gap
-///   behind it, the same way.
+///   behind it, the same way;
+/// * with a time headway to keep (`limits.time_headway_s`), the envelope's
+///   braking while the plan braking that hard is still short of it
+///   ([`time_headway_allowance_m`]): what `time_headway` asks for then.
 ///
 /// The envelope's braking or more, where nothing in the envelope is held
 /// back. A collision is not in it: `collision_free` is hard, and ranked
@@ -1883,6 +1893,14 @@ pub fn braking_need_mps2(inputs: &RolloutInputs, config: &StlDriverConfig) -> f6
     let behind = limits.ego_front_m() + limits.standstill_gap_m;
     for (lead, lead_speed) in inputs.lead_station_m.iter().zip(&inputs.lead_speed_mps) {
         need = need.max(to_slow(lead - behind, lead_speed.max(0.0)));
+    }
+    if let Some(headway) = limits.time_headway_s {
+        if time_headway_allowance_m(inputs, config, headway)
+            .iter()
+            .any(|a| *a < 0.0)
+        {
+            need = need.max(-limits.plan_accel_envelope().0);
+        }
     }
     need
 }
@@ -1973,17 +1991,24 @@ fn lead_centre_at(inputs: &RolloutInputs, t: usize) -> Option<f64> {
 }
 
 /// Per row, the time headway shortfall `time_headway` excuses, m (0 or
-/// less): that of the plan braking at `pace_decel_mps2` (no harder than
-/// the envelope) from the measured state, the braking eased in at half the
-/// plan's jerk limit -- `min(0, gap - headway_s * v)` along it, the gap
-/// centre to centre to the lead as forecast. A plan falling no further
-/// short than that, row by row, keeps the rule: short of the headway after
-/// a cut-in, it asks for a comfortable slow-down towards it, not for the
-/// headway at once. Eased in at the whole jerk limit, only the one plan
-/// ramping in exactly that hard kept it, and the search's knots never
-/// quite reach the limit: every plan broke the rule by a few millimetres
-/// on its first row. Row `t` is the state at `(t + 1) * step_s`, its
-/// station at the mean of the step's speeds, as [`kinematics`] integrates.
+/// less): that of the plan braking as hard as a comfortable plan may (the
+/// floor of [`Limits::plan_accel_envelope`]: `max_decel_mps2` less the
+/// acceleration tracking band) from the measured state, the braking ramped
+/// in at the plan's own jerk bound ([`Limits::plan_jerk_limit`]), as far of
+/// it as a plan's knots are laid out at ([`MAX_PARAM_FRACTION`]) --
+/// `min(0, gap - headway_s * v)` along it, the gap centre to centre to the
+/// lead as forecast. A plan falling no further short than that, row by
+/// row, keeps the rule: short of the headway after a cut-in, it asks for the
+/// quickest comfortable recovery, not for the headway at once. The
+/// requirement is broken for as long as the headway is short, and a
+/// scenario's grace (how long it may be short) is not the driver's to
+/// know: the quickest recovery a lawful ego can make is the one that meets
+/// any grace that can be met. Row `t` is the state at `(t + 1) * step_s`,
+/// its station at the mean of the step's speeds, as [`kinematics`]
+/// integrates: it is the plan the search is seeded with while the headway
+/// is out of reach (`Optimizer::headway_params`), so that one plan keeps
+/// the rule exactly. Ramped in at the whole jerk bound, which no seeded
+/// plan reaches, the plan braking hardest broke the rule by 5 mm.
 pub fn time_headway_allowance_m(
     inputs: &RolloutInputs,
     config: &StlDriverConfig,
@@ -1991,9 +2016,9 @@ pub fn time_headway_allowance_m(
 ) -> Vec<f64> {
     let limits = &config.limits;
     let dt = config.horizon.step_s;
-    let jerk = 0.5 * limits.plan_jerk_limit();
+    let jerk = limits.plan_jerk_limit() * MAX_PARAM_FRACTION;
     let (lowest, highest) = limits.plan_accel_envelope();
-    let brake = limits.pace_decel_mps2.min(-lowest);
+    let brake = -lowest;
     let mut speed = inputs.speed0_mps.max(0.0);
     let mut accel = if inputs.accel0_mps2.is_finite() {
         inputs.accel0_mps2.clamp(lowest, highest)
