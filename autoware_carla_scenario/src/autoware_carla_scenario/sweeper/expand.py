@@ -19,7 +19,10 @@ and the match itself (``scenario.route.*``) as overrides
 sun, scenario parameters -- from the ODD, aimed at what earlier runs left
 uncovered when asked to (:mod:`autoware_carla_scenario.odd.sampler`); with
 constraints or a route search too, each drawn case takes one of their cases
--- in turn, unless the map decides some of the ODD's attributes (below).
+-- in turn, in a canonical order (each case's overrides sorted by key and
+value), so a case gets the same draw whatever order the sweep writes its
+keys in (#4623), unless the map decides some of the ODD's attributes
+(below).
 The run's own overrides may not set what a drawn case sets
 (:func:`expand_sweep`).
 A batch expanding several scenarios hands each the cases the earlier ones
@@ -1705,6 +1708,29 @@ def _sweep_set_keys(
     return keys
 
 
+def _override_order(override: str) -> tuple[str, int, float, str]:
+    """Where *override* sorts among a case's overrides: by its key, then its
+    value -- a finite number by its value (``9`` before ``10``), before any
+    other value, by its text."""
+    key, _, value = override.partition("=")
+    try:
+        number = float(value)
+    except ValueError:
+        number = math.nan
+    if math.isfinite(number):
+        return key, 0, number, value
+    return key, 1, 0.0, value
+
+
+def _canonical_order(base_cases: Sequence[Sequence[str]]) -> list[int]:
+    """The indices of *base_cases* sorted by their overrides, each case's
+    sorted (:func:`_override_order`): an order that does not depend on the
+    order a sweep writes its keys in, nor its overrides within a case
+    (#4623).  Equal cases keep their order."""
+    keys = [sorted(_override_order(o) for o in case) for case in base_cases]
+    return sorted(range(len(base_cases)), key=keys.__getitem__)
+
+
 def _with_odd_samples(
     base_cases: list[list[str]],
     odd_sample: Mapping[Any, Any],
@@ -1728,7 +1754,11 @@ def _with_odd_samples(
     With *lanelet_map*, the attributes the map decides are drawn as well and
     each case is put on a base case in the buckets drawn (the module
     docstring), so a base case may run more than once, or not at all; without
-    it, the base cases are taken in turn.  The map reads each base case's
+    it, the base cases are taken in turn.  Either way the samples go with the
+    base cases in their canonical order (:func:`_canonical_order`), so a base
+    case gets the same sample whatever order the sweep writes its keys in
+    (#4623); taken in turn, the cases run as *base_cases* orders them, round
+    by round.  The map reads each base case's
     lanelet, one of *lanelets* (the constraints' pick, not the lanelet a
     walk-back moved its spawn to), or, without them, its
     ``ego.spawn_lanelet_id``, else its first ``*lanelet_id`` override
@@ -1781,6 +1811,15 @@ def _with_odd_samples(
             )
         ):
             raw[name] = False
+    # The base cases in a canonical order, whatever order the sweep writes
+    # its keys or their overrides in: the samples are paired with them in
+    # this order, so a combination keeps its ODD sample when the grid's keys
+    # are swapped (#4623).  *written* is each one's position as the sweep
+    # wrote it, which the runs keep.
+    written = _canonical_order(base_cases)
+    base_cases = [base_cases[j] for j in written]
+    if lanelets is not None:
+        lanelets = [lanelets[j] for j in written]
     readings: list[dict[str, tuple[str, Any]]] = []
     buckets: list[dict[str, str]] = []
     map_attributes: list[str] = []
@@ -1884,9 +1923,20 @@ def _with_odd_samples(
         )
     # Each run gets its case, to record with its outcome in its coverage file:
     # as it runs it, on the lanelet it is put on.
-    return [
+    runs = [
         [*case, *sample.overrides, odd_case]
         for case, sample, odd_case in zip(cases, samples, odd_cases)
+    ]
+    if map_attributes:
+        return runs
+    # Taken in turn, the base cases run in the order the sweep wrote them,
+    # each round of them as the one before: only which sample each gets
+    # follows the canonical order.  A last round short of a sample for every
+    # base case runs those first in the canonical order.
+    n = len(base_cases)
+    return [
+        runs[i]
+        for i in sorted(range(len(runs)), key=lambda i: (i // n, written[i % n]))
     ]
 
 

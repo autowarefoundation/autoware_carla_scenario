@@ -86,6 +86,28 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## A sweep's ODD samples go with the same cases whatever order its keys are in
+
+`sweep.odd_sample` gave its drawn cases the sweep's other cases -- a grid's
+combinations, lanelet cases, route matches -- in turn, in the order the sweep
+wrote them, so the same sweep with two grid keys swapped gave some
+combinations another ODD sample (#4623). The samples now go with the cases in
+a canonical order: each case's overrides sorted by key, then value (a number
+by its value), and the cases sorted by them ([Sampling scenarios from the
+ODD](odd.md#sampling-scenarios-from-the-odd)). So a case gets the same sample
+whatever order the sweep's keys are in. The samples drawn for a seed are as
+before, and so is the order the cases run in (a `sweep.case_index` still
+picks the same case), but a sweep whose cases are not written in that order
+-- a grid whose first key is not the first in sorted order, or whose values
+are not ascending -- pairs them otherwise.
+
+- **`count` short of the cases**: the cases that run are the first in the
+  canonical order, in the order the sweep writes them.
+- **Where the map decides some of the ODD's attributes**: a drawn case that
+  fits several cases equally well takes the first of them in the canonical
+  order.
+- Re-run a sweep whose pairs you compare with earlier results.
+
 ## The road ahead along the ego's lane ends at the horizon, one point more
 
 The route sent to the policy runs from level with the rig out to and
