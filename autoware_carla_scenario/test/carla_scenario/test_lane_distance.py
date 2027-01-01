@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 from unittest.mock import MagicMock
 
 import typesafe_carla.carla as carla
@@ -44,6 +44,7 @@ from autoware_carla_scenario.coordinate.poses import (
 )
 from autoware_carla_scenario.coordinate.transform import (
     lanelet_length,
+    project_onto_lanelet,
     roads_holding,
     to_carla_world,
     to_opendrive,
@@ -627,22 +628,19 @@ class TestRefusedCombinations:
 
         assert condition.get_details()["vertical"] is True
 
-    def test_a_lane_distance_cannot_also_be_lateral(self) -> None:
-        """The two frames arrived in separate PRs and meet here.
+    def test_a_lateral_lane_distance_is_accepted(self) -> None:
+        """Across the source's lane (#4524), where it used to be refused."""
+        condition = EntityDistanceCondition(
+            source="a",
+            target="b",
+            value=1.0,
+            distance_type=RelativeDistanceType.LATERAL,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="across",
+        )
 
-        ``distance_type`` picks a component of the straight line; the lane
-        frame is along the road by construction, so there is no across-it to
-        report and no reading of the pair that keeps both.
-        """
-        with pytest.raises(ValueError, match="no lateral component"):
-            EntityDistanceCondition(
-                source="a",
-                target="b",
-                value=1.0,
-                distance_type=RelativeDistanceType.LATERAL,
-                coordinate_system=DistanceCoordinateSystem.LANE,
-                label="both",
-            )
+        assert condition.get_details()["distance_type"] == "LATERAL"
+        assert condition.get_details()["coordinate_system"] == "LANE"
 
     def test_a_longitudinal_lane_distance_is_accepted(self) -> None:
         """Saying it twice is redundant, not contradictory."""
@@ -765,6 +763,236 @@ class TestBetweenTheBoxesAlongTheRoad:
         world = _world(_boxed("Ego", 10.0), _boxed("npc1", 13.0))
 
         assert self._distance(world, edge_to_edge=True) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Across the source's lane
+# ---------------------------------------------------------------------------
+
+#: A lanelet of the fixture with the lane to its left running the same way
+#: (both 128 m long), and the lanelets each continues onto.  The lanes to its
+#: right, 28 and 27, run the other way: the fixture drives on the left.
+LANE, LANE_LEFT = 20, 19
+LANE_NEXT, LANE_LEFT_NEXT = 22, 21
+ONCOMING = 28
+
+#: A lanelet that turns about 87 degrees over its 46.5 m: a junction's turn.
+TURN = 318
+
+
+def _on_lanelet(
+    role: str,
+    lanelet_id: int,
+    s: float,
+    t: float = 0.0,
+    *,
+    half_width: "float | None" = None,
+) -> MagicMock:
+    """A vehicle *t* m left of *lanelet_id*'s centreline at *s*, facing the
+    way the lanelet runs, with a box 4 m long and *half_width* m either side
+    of its middle (no box without one)."""
+    pose = to_carla_world(Lanelet2Pose(lanelet_id=lanelet_id, s=s, t=t))
+    actor = _actor(role, pose)
+    actor.get_transform.return_value = carla.Transform(
+        carla.Location(pose.x, pose.y, pose.z), carla.Rotation(yaw=pose.yaw)
+    )
+    if half_width is None:
+        actor.bounding_box = None
+    else:
+        actor.bounding_box = carla.BoundingBox(
+            carla.Location(0.0, 0.0, 0.0), carla.Vector3D(2.0, half_width, 0.75)
+        )
+    return actor
+
+
+def _t_on(actor: MagicMock, lanelet_id: int) -> float:
+    """*actor*'s offset from *lanelet_id*'s centreline, as the map reads it."""
+    location = actor.get_location()
+    return project_onto_lanelet(
+        CarlaWorldPose(x=location.x, y=location.y, z=location.z), lanelet_id
+    ).t
+
+
+class TestAcrossTheLane:
+    """#4524: an ssv2 lateral distance in the ``lane`` coordinate system.
+
+    To a millimetre: a CARLA location is single precision."""
+
+    @staticmethod
+    def _condition(value: float = 0.0, **kwargs: Any) -> EntityDistanceCondition:
+        return EntityDistanceCondition(
+            source="Ego",
+            target="npc1",
+            value=value,
+            distance_type=RelativeDistanceType.LATERAL,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="across",
+            **kwargs,
+        )
+
+    def _distance(self, world: MagicMock, **kwargs: Any) -> "float | None":
+        return self._condition(**kwargs)._measure(world)
+
+    def test_a_vehicle_abreast_in_the_lane_beside_is_a_lane_width_across(
+        self, loaded_map: MapManager
+    ) -> None:
+        source = _on_lanelet("Ego", LANE, 50.0)
+        target = _on_lanelet("npc1", LANE_LEFT, 50.0)
+        world = _world(source, target)
+
+        across = self._distance(world)
+
+        assert across == pytest.approx(_t_on(target, LANE), abs=1e-3)
+        assert across == pytest.approx(3.0, abs=0.1)
+
+    def test_it_is_the_difference_of_the_two_offsets(
+        self, loaded_map: MapManager
+    ) -> None:
+        world = _world(
+            _on_lanelet("Ego", LANE, 50.0, t=-0.3),
+            _on_lanelet("npc1", LANE, 80.0, t=0.5),
+        )
+
+        assert self._distance(world) == pytest.approx(0.8, abs=1e-3)
+        assert self._distance(world, signed=True) == pytest.approx(0.8, abs=1e-3)
+
+    def test_signed_the_lane_s_left_is_positive(self, loaded_map: MapManager) -> None:
+        left = _world(
+            _on_lanelet("Ego", LANE, 50.0), _on_lanelet("npc1", LANE_LEFT, 50.0)
+        )
+        right = _world(
+            _on_lanelet("Ego", LANE_LEFT, 50.0), _on_lanelet("npc1", LANE, 50.0)
+        )
+
+        to_the_left = self._distance(left, signed=True)
+        to_the_right = self._distance(right, signed=True)
+
+        assert to_the_left is not None and to_the_left > 2.5
+        assert to_the_right == pytest.approx(-to_the_left, abs=1e-3)
+        assert self._distance(right) == pytest.approx(to_the_left, abs=1e-3)
+
+    def test_a_target_on_the_next_lanelet_is_projected_onto_the_lane(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Ahead of the source's lanelet, the target is read against the
+        lanelet its lane continues onto, not the end of the source's."""
+        ahead = _world(
+            _on_lanelet("Ego", LANE, 100.0), _on_lanelet("npc1", LANE_NEXT, 10.0)
+        )
+        beside_ahead = _world(
+            _on_lanelet("Ego", LANE, 100.0),
+            target := _on_lanelet("npc1", LANE_LEFT_NEXT, 10.0),
+        )
+
+        assert self._distance(ahead) == pytest.approx(0.0, abs=1e-3)
+        assert self._distance(beside_ahead) == pytest.approx(
+            _t_on(target, LANE_NEXT), abs=1e-3
+        )
+
+    def test_it_follows_a_turn_where_the_entity_frame_does_not(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Two in one lane round a bend are nothing apart across it, and far
+        apart across the source's heading."""
+        world = _world(_on_lanelet("Ego", TURN, 5.0), _on_lanelet("npc1", TURN, 35.0))
+        entity_frame = EntityDistanceCondition(
+            source="Ego",
+            target="npc1",
+            value=0.0,
+            distance_type=RelativeDistanceType.LATERAL,
+            label="entity",
+        )
+
+        assert self._distance(world) == pytest.approx(0.0, abs=1e-3)
+        entity = entity_frame._measure(world)
+        assert entity is not None and entity > 10.0
+
+    def test_between_the_boxes_each_half_width_comes_off(
+        self, loaded_map: MapManager
+    ) -> None:
+        world = _world(
+            _on_lanelet("Ego", LANE, 50.0, half_width=1.0),
+            _on_lanelet("npc1", LANE_LEFT, 50.0, half_width=0.9),
+        )
+
+        centres = self._distance(world)
+        boxes = self._distance(world, edge_to_edge=True)
+        signed = self._distance(
+            _world(
+                _on_lanelet("Ego", LANE_LEFT, 50.0, half_width=1.0),
+                _on_lanelet("npc1", LANE, 50.0, half_width=0.9),
+            ),
+            edge_to_edge=True,
+            signed=True,
+        )
+
+        assert centres is not None and boxes is not None
+        assert boxes == pytest.approx(centres - 1.9, abs=1e-3)
+        assert signed == pytest.approx(-boxes, abs=1e-3)
+
+    def test_overlapping_boxes_are_nothing_apart(self, loaded_map: MapManager) -> None:
+        world = _world(
+            _on_lanelet("Ego", LANE, 50.0, half_width=1.0),
+            _on_lanelet("npc1", LANE, 60.0, t=1.5, half_width=1.0),
+        )
+
+        assert self._distance(world, edge_to_edge=True) == 0.0
+
+    def test_the_condition_fires_on_it(self, loaded_map: MapManager) -> None:
+        """ "Beside, within half a lane": the issue's example."""
+        beside = _world(
+            _on_lanelet("Ego", LANE, 50.0), _on_lanelet("npc1", LANE, 55.0, t=1.0)
+        )
+        a_lane_over = _world(
+            _on_lanelet("Ego", LANE, 50.0), _on_lanelet("npc1", LANE_LEFT, 50.0)
+        )
+        condition = self._condition(value=1.75, rule=ComparisonRule.LESS_THAN)
+
+        result = condition.check(beside, 1.0)
+
+        assert result is not None and result.passed
+        assert "across lane" in result.message
+        assert self._condition(value=1.75).check(a_lane_over, 1.0) is None
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            pytest.param((ONCOMING, 30.0), id="the-lane-the-other-way"),
+            pytest.param((36, 100.0), id="another-road"),
+            pytest.param((4, 100.0), id="far-away"),
+        ],
+    )
+    def test_a_target_in_no_lane_beside_is_not_measured(
+        self, loaded_map: MapManager, where: "tuple[int, float]"
+    ) -> None:
+        """As along the road for two no chain of roads joins: no answer, so
+        the condition does not hold, rather than a number from elsewhere."""
+        lanelet_id, s = where
+        world = _world(
+            _on_lanelet("Ego", LANE, 50.0), _on_lanelet("npc1", lanelet_id, s)
+        )
+
+        assert self._distance(world) is None
+        assert (
+            self._condition(value=1000.0, rule=ComparisonRule.LESS_THAN).check(
+                world, 1.0
+            )
+            is None
+        )
+
+    def test_past_where_the_lane_is_followed_is_not_measured(
+        self, loaded_map: MapManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A target in the lane further ahead than a lane is followed is not
+        read against the end of the last lanelet reached."""
+        source = to_carla_world(Lanelet2Pose(lanelet_id=LANE, s=100.0))
+        target = to_carla_world(Lanelet2Pose(lanelet_id=LANE_NEXT, s=10.0))
+        assert lane_distance.lane_lateral(source, target) is not None
+
+        monkeypatch.setattr(lane_distance, "_MAX_CHAIN_METRES", 0.0)
+        monkeypatch.setattr(lane_distance, "_lanelet_caches_for", None)
+
+        assert lane_distance.lane_lateral(source, target) is None
 
 
 # ---------------------------------------------------------------------------

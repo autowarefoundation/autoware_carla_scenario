@@ -631,20 +631,7 @@ def test_validator_refuses_an_action_on_lanelet_0(
             },
             "stop_lanelets",
         ),
-        # Along the road is one-dimensional (#1097); a TTC there is between
-        # centres.
-        (
-            {
-                "type": "entity_distance",
-                "params": {
-                    "source": "car",
-                    "target": "ped",
-                    "measure": "lane",
-                    "distance_type": "LATERAL",
-                },
-            },
-            "distance_type",
-        ),
+        # A TTC along the road is between centres (#1097).
         (
             {
                 "type": "ttc",
@@ -738,13 +725,14 @@ def test_a_signed_component_in_the_entity_or_route_frame_is_accepted_and_builds(
     instantiate_condition(compiled.pass_conditions[0], BuildContext(scenario=None))
 
 
+@pytest.mark.parametrize("distance_type", ["LONGITUDINAL", "LATERAL"])
 @pytest.mark.parametrize("signed", [False, True])
 @pytest.mark.usefixtures("unchecked")
 def test_an_entity_distance_between_boxes_along_the_road_is_accepted_and_builds(
-    signed: bool,
+    signed: bool, distance_type: str
 ) -> None:
     # What an ssv2 free-space RelativeDistanceCondition in the lane frame
-    # imports as (#4661).
+    # imports as (#4661), along the lane or across it (#4524).
     document = _document(
         trigger={
             "type": "entity_distance",
@@ -752,7 +740,7 @@ def test_an_entity_distance_between_boxes_along_the_road_is_accepted_and_builds(
                 "source": "car",
                 "target": "ped",
                 "measure": "lane",
-                "distance_type": "LONGITUDINAL",
+                "distance_type": distance_type,
                 "edge_to_edge": True,
                 "signed": signed,
                 "rule": "less_than",

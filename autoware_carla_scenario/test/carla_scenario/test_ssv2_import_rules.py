@@ -1285,6 +1285,39 @@ def test_a_free_space_distance_along_the_lane_imports_as_a_valid_card() -> None:
     assert validate_document(c.document).errors == ()
 
 
+@pytest.mark.parametrize("freespace", [False, True])
+def test_a_lateral_distance_along_the_lane_is_measured_across_it(
+    freespace: bool,
+) -> None:
+    """#4524: a lateral RelativeDistanceCondition in the lane frame is measured
+    across the triggering entity's lane, not left out as unsupported."""
+    c = _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "RelativeDistanceCondition": {
+                        "entityRef": "npc",
+                        "freespace": freespace,
+                        "relativeDistanceType": "lateral",
+                        "coordinateSystem": "lane",
+                        "rule": "lessThan",
+                        "value": 1.75,
+                    }
+                },
+            )
+        )
+    )
+    assert _errors(c) == []
+    assert not any("lateral distance" in str(d) for d in c.diagnostics)
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["measure"] == "lane"
+    assert node.params["distance_type"] == "LATERAL"
+    assert node.params["edge_to_edge"] is freespace
+    assert node.params["distance"] == pytest.approx(1.75)
+    assert validate_document(c.document).errors == ()
+
+
 def test_the_distance_to_a_misc_object_is_measured() -> None:
     tree = _with_failure(
         _entity_condition(

@@ -1152,7 +1152,29 @@ subject along the road, the way the subject faces, negative behind it
 is moving or stopped. With `edge_to_edge` there, each box's reach along the
 way the subject faces comes off (a half length, or a half width for one
 square across), as `relative_clearance`'s `free_space` takes it, zero while
-the two overlap and keeping its side. In the entity frame it keeps the side of a
+the two overlap and keeping its side.
+
+`distance_type: LATERAL` in the lane frame measures across the subject's lane
+(`coordinate.lane_distance.lane_lateral`): both are located on the lanelet
+map, and the target -- in the subject's lane or a lane beside it -- is
+projected onto the lanelets the subject follows, ahead and behind it; the
+distance is the difference of their offsets from that lane's centreline,
+`signed` to the lane's left positive, the way it runs. It follows the lane
+round a bend, where the entity frame's lateral, across the subject's heading,
+counts how far ahead the target is. With `edge_to_edge` each box's reach
+across the lane (a half width) comes off, zero while the two overlap across
+it. A target in no lane beside the subject's (the lane the other way,
+another road, a crossing), or further along than the lane is followed
+(200 m), is not measured, as along the road for two no chain of roads joins,
+and the condition does not hold. "npc1 beside the ego, within half a lane" is
+
+```yaml
+- type: entity_distance
+  params: {source: ego, target: npc1, measure: lane, distance_type: LATERAL,
+           rule: less_than, distance: 1.75}
+```
+
+In the entity frame `signed` keeps the side of a
 `LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)
 positive, behind it (or to its right) negative; with `edge_to_edge`, the gap
 between the boxes keeps that side and is zero while they overlap along the
