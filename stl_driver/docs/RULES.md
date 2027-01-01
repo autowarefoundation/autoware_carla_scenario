@@ -1201,7 +1201,16 @@ constant velocity until the ego is back in its lane, on the far side of the
 ego's own footprint and within the clearance of the band the ego
 sweeps moving out, anywhere from beside the ego to as far as it can have
 got by then -- a car coming up behind in that lane, or one coming the other
-way (`pass_way_blocked`).
+way (`pass_way_blocked`).  One coming the other way counts within
+`passing.oncoming_gap_m` (3 m, about a lane's width) further of the band
+as well: it is in the lane the pass moves into, and a stack goes round only
+into a lane clear of oncoming traffic, not into one where a metre would be
+left abreast of it.  Judged on the clearance alone, an ego waiting behind a
+parked car on a road whose lanes left a little more than a metre beside an
+oncoming car set out each time the forecast put that car just outside the
+band -- on a bend, it moves across the band's edge as it comes -- and
+stopped again when it was back inside: it crept up on the parked car
+while the oncoming car went by.
 
 How long the ego is out of its lane follows from the pass itself
 (`PassSweep`), not from a fixed time.  The pass lets go of the vehicle once
