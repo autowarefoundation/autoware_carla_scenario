@@ -353,6 +353,50 @@ fn a_turn_deep_in_a_long_junction_is_signalled_from_before_its_entry() {
 }
 
 #[test]
+fn the_turn_lead_is_counted_from_the_ego_front() {
+    // The front reaches 30 m before the junction first: a long ego's rear
+    // axle is still more than 30 m short of it (v37.20, Odaiba AXFTR-NEAR-1:
+    // the rule, read at the ego's centre, found the indicator off there).
+    let route = turn_route(200.0, 0.0, 12.0, 5.0);
+    let signalling = config().signalling;
+    let right = Some(JunctionTurn::Right);
+    let front_m = config().limits.ego_front_m();
+    assert!(front_m > 1.0, "{front_m}");
+    let entry_m = signalling.turn_lead_m + front_m - 0.5;
+    let junction = Some((entry_m, entry_m + 70.0));
+    let from_axle =
+        Situation::read_tagged(&route, 0.0, Some(entry_m), junction, right, &signalling);
+    assert_eq!(from_axle.turn_start_m, [None, None]);
+    let from_front = Situation::read_from(
+        &route,
+        0.0,
+        Some(entry_m),
+        junction,
+        right,
+        front_m,
+        &signalling,
+    );
+    assert_eq!(from_front.turn_start_m, [None, Some(entry_m)]);
+    assert!((from_front.lead_m(entry_m) - (signalling.turn_lead_m - 0.5)).abs() < 1e-9);
+    // The policy counts from the front.
+    let mut input = context(&with_z(&route), 8.0, TIME_NOW_US);
+    input.junction_ahead_m = Some(entry_m);
+    input.junction_exit_m = Some(entry_m + 70.0);
+    input.junction_turn = right;
+    let mut driver = StlDriver::new(config()).unwrap();
+    assert_eq!(
+        driver.step(&input).turn_indicator,
+        TurnIndicator::EnableRight
+    );
+    // Not while the front is still short of it.
+    let far_m = signalling.turn_lead_m + front_m + 0.5;
+    input.junction_ahead_m = Some(far_m);
+    input.junction_exit_m = Some(far_m + 70.0);
+    let mut driver = StlDriver::new(config()).unwrap();
+    assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
+}
+
+#[test]
 fn a_turn_the_map_tags_is_signalled_however_little_the_route_swings() {
     // Odaiba: a lane tagged `right` that only bears off to the lane beside,
     // a few degrees across a junction 70 m long. Autoware signals it from
