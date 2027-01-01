@@ -4121,8 +4121,9 @@ is refused when the action is made, a pedestrian with one warning). Its run
 is paced by its speed, so a <strong>Change Path Speed</strong> or an <strong>Arrive Together</strong>
 card retimes it, as it retimes a Reverse card's.</p>
 <h3 id="turning-round-in-a-junction-turn-at-junction-u_turn">Turning round in a junction: Turn at Junction <code>u_turn</code><a class="headerlink" href="#turning-round-in-a-junction-turn-at-junction-u_turn" title="Permanent link">&para;</a></h3>
-<p>A vehicle that turns round in the junction in front of the ego -- back onto
-the road it came in on, the other way -- is a <strong>Turn at Junction</strong> card with
+<p>A vehicle that turns round in the junction in front of the ego -- its
+heading turning by 165 degrees or more, whichever road that leads it onto --
+is a <strong>Turn at Junction</strong> card with
 <code>direction: u_turn</code> (<code>TurnAction(entity_name, TurnDirection.U_TURN, ...)</code>,
 which makes a <code>JunctionUTurnAction</code>; #3608). No traffic backend is asked, as
 it is for <code>left</code>, <code>right</code> and <code>straight</code>: the card lays the path itself when
@@ -4148,17 +4149,30 @@ condition).</p>
   (default 200): the U-turn starts there;</li>
 <li>then <strong>through the map's U-turn lanelets</strong> there, where it has them: a
   run of junction lanelets from the approach lane that turns round
-  (<code>MapFeatures.u_turn_paths</code>; the shortest of several). A path turns round
-  when its heading turns by at least 165 degrees (<code>U_TURN_MIN_DEG</code>) from
-  the end of the approach lane, along the chords of its junction lanelets,
-  to the start of the lane it leads onto (<code>path_heading_change</code>). Nothing
-  else counts: not its <code>turn_direction</code> tags, not which road it leads onto,
-  not what lies beside it. So a U-turn lanelet round a median of any width,
-  onto a staggered lane, from a shifted approach or at a narrowing median
-  is a U-turn; so is a hairpin onto a frontage road, and a side road forking
-  back by 165 degrees or more (the vehicle does turn round: the plan takes
-  it, and the ego is kept off it). A road forking back less sharply is a
-  left or right turn. A route search asks for a junction with one with
+  (<code>MapFeatures.u_turn_paths</code>). A path turns round when its heading turns
+  by at least 165 degrees (<code>U_TURN_MIN_DEG</code>) from the end of the approach
+  lane, along the chords of its junction lanelets, to the start of the lane
+  it leads onto (<code>path_heading_change</code>), and by at least 150 degrees net --
+  straight from the one heading to the other, in [-180, 180]
+  (<code>path_net_heading_change</code>; 165 less <code>U_TURN_NET_TOLERANCE_DEG</code>, 15): it
+  ends within 30 degrees of antiparallel, so a summed turn of up to 210
+  degrees (a U-turn curling back in) counts, and a loop does not -- a
+  270-degree cloverleaf ramp ends 90 degrees round, a whole turn, or a
+  centreline backtracking along itself, where it began. A loop is classed
+  by its <code>turn_direction</code> tags, as any path that does not turn round.
+  Nothing else counts: not its tags, not which road it leads onto, not what
+  lies beside it. So a U-turn lanelet round a median of any width, onto a
+  staggered lane, from a shifted approach or at a narrowing median is a
+  U-turn; so is a hairpin onto a frontage road, and a side road forking
+  back by 165 degrees or more (the vehicle does turn round, and the ego is
+  kept off it). A road forking back less sharply is a left or right turn.
+  Of several paths that turn round, the plan takes one onto the road's own
+  other way: onto a lane running back beside the approach lane (as a laid
+  turn's must, below) on the side its opposite traffic keeps to, the
+  nearest across, then the shortest -- so a U-turn lanelet onto the other
+  way wins over a shorter side road forking back on the kerb side; only
+  when none runs back beside it, the shortest of them all. A route search
+  asks for a junction with one with
   <code>paths: [{approach: ..., turn: u_turn}]</code>
   (<a href="../logical_scenarios/">Logical scenarios</a>);</li>
 <li><strong>else along a laid turn</strong>: from the approach lane's end, facing the way
@@ -4190,15 +4204,18 @@ that is no road, in a junction already, or not running along its lane
 (more than 45 degrees off it); with no junction within <code>search_distance</code>
 (or the lane ending first); and -- where the map has no U-turn lanelet from
 that approach lane, which the message says too, naming a junction lanelet
-that turns back by 135 degrees or more but short of a U-turn -- with no
-lane running the other way next to the approach lane: the message names
-the lane beyond the median when one runs back within 30 m, says no lane
-runs back within 30 m (naming the nearest) when one does further off, up
-to 60 m (<code>U_TURN_FAR_M</code>), names the nearest lane running the other way and
-the check it fails otherwise, and calls it a one-way road only when no lane
-runs the other way within 60 m; with a lane next to it that runs about the
-same way or fails a check above, saying which (staggered or tapering away,
-not antiparallel, overlapping, too far across), no room for the vehicle (the opposite lane's centreline less than
+that turns back by 135 degrees or more but short of a U-turn, or one that
+loops round -- with no lane running the other way next to the approach
+lane: the message names the lane beyond the median when one runs back
+within 30 m, says no lane runs back within 30 m (naming the nearest) when
+one does further off, up to 60 m (<code>U_TURN_FAR_M</code>), names the nearest lane
+running the other way (more than 90 degrees off, measured as the checks
+above measure it) and the check it fails otherwise, and calls it a one-way
+road only when no lane runs the other way within 60 m; with a lane next to
+it that fails a check above, saying which (staggered or tapering away,
+not antiparallel -- "a road forking back" when it is 135 degrees or more
+off, turning back, but short of antiparallel -- overlapping, too far
+across), no room for the vehicle (the opposite lane's centreline less than
 its width, or 2 m, across), a <code>radius_m</code> that does not fit, or a turn that
 would leave the road or cross a barrier; or an exit lane that ends before
 <code>distance_after_m</code>.</p>
@@ -4208,7 +4225,9 @@ end, retimed by a <strong>Change Path Speed</strong> or an <strong>Arrive Togeth
 for another vehicle: the ego is a document error (and refused when the
 action is made), and a route search never gives the ego a way through a
 junction that turns round (as above, whatever the median, stagger, taper
-or approach length), whatever its lanelets' <code>turn_direction</code> tags (a U-turn lanelet tagged <code>left</code> matches no
+or approach length) onto the lane the route goes on along -- onto any lane
+after it, for a route that ends in the junction -- whatever its lanelets'
+<code>turn_direction</code> tags (a U-turn lanelet tagged <code>left</code> matches no
 <code>turn: left</code>). <code>speed_ms</code>, <code>radius_m</code> and <code>distance_after_m</code> are read by a
 U-turn only: a <code>left</code>, <code>right</code> or <code>straight</code> card ignores them, and only
 their types are checked there, not their bounds.</p>
@@ -4822,7 +4841,7 @@ built, naming the file and the row or object (#4157).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 22:19:10 UTC"><span class="timeago" datetime="2027-01-01T22:19:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 22:19:10 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 23:32:49 UTC"><span class="timeago" datetime="2027-01-01T23:32:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 23:32:49 UTC">2027-01-01</span>
   </span>
 
     
