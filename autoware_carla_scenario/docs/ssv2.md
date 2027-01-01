@@ -176,6 +176,10 @@ Where the frameworks differ, the document does what ssv2 does:
 * A `SpeedAction` at a `rate` is driven at the rate's size: ssv2 takes the
   absolute value as the vehicle's acceleration and deceleration limit, and a
   deceleration is often written negative.
+* An initial speed given with a change over time (a `linear` `rate`, for
+  example) starts from rest: ssv2 runs it from the entity's speed as the run
+  begins, so the vehicle pulls away at the rate. Spawned at the target, it
+  was at speed at once.
 * ssv2 places an entity by its reference point (a vehicle's rear axle), its
   box offset from it by the `BoundingBox` `Center`; the framework places an
   entity by its box centre. A teleport, in the init phase or during the run,

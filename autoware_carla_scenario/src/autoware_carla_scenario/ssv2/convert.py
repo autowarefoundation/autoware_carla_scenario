@@ -1729,14 +1729,21 @@ class _Translation:
             target_kind, target = choice(child(inner, "SpeedActionTarget"))
             if target_kind != "AbsoluteTargetSpeed":
                 raise Unsupported("an initial speed relative to another entity")
-            if entity.kind == "pedestrian":
+            dynamics = child(inner, "SpeedActionDynamics")
+            shape = self._safe_text(attr(dynamics, "dynamicsShape")) or "step"
+            driven = entity.kind == "ego" and entity.autoware
+            if entity.kind == "pedestrian" or (shape != "step" and not driven):
+                # A change over time starts from rest: ssv2 runs it from the
+                # entity's speed as the run begins, as it does any speed
+                # action's dynamics; spawned at the target, the vehicle would
+                # be at it at once and the change would have nothing to do.
                 model.initial_speed_kmh = 0.0
             else:
                 model.initial_speed_kmh = self.values.quantity(
                     attr(target, "value"), scale=3.6
                 )
             self._speeded.add(name)
-            if not (entity.kind == "ego" and entity.autoware):
+            if not driven:
                 # ssv2 holds the speed after the init phase too; spawned at it,
                 # a vehicle would be driven at its driver's own speed after.
                 self._add(action, name, None, path, "initial speed", phase="init")
