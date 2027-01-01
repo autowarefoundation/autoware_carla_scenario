@@ -30,6 +30,7 @@ from autoware_carla_scenario.driver.observation import (
     to_local_pose,
     to_local_pose_3d,
     to_local_vector,
+    _walked_on,
 )
 
 
@@ -1046,8 +1047,10 @@ def test_walked_on_from_a_route_line_s_end_the_road_ahead_never_overshoots(
     step_m: float, horizon_m: float
 ) -> None:
     """#3092: whatever the line's length, the ego's place on it and where its
-    end's lane point lies, no more points than one every step out to the
-    horizon, none past it, and none back or on another."""
+    end's lane point lies, no more points than one every step out to a
+    horizon that is a whole number of steps, none past it, and none back or
+    on another.  (Past a horizon that is not, the walk on may end less than a
+    step past it, as it always has.)"""
     most = round(horizon_m / step_m) + 1
     rng = np.random.default_rng(3092)
     for _ in range(300):
@@ -1078,6 +1081,18 @@ def test_an_end_past_the_route_line_s_end_is_walked_on_in_whole_steps(
         assert np.all(gaps > 1e-6)
         assert np.allclose(gaps / 2.0, np.round(gaps / 2.0))
         assert len(route) <= 41 and route[-1, 0] <= 80.0 + 1e-6
+
+
+@pytest.mark.parametrize(
+    ("length_m", "step_m", "expected"), [(14.5, 2.9, 5), (0.6, 0.3, 2)]
+)
+def test_the_road_walked_on_by_default_adds_up_its_steps_as_before(
+    length_m: float, step_m: float, expected: int
+) -> None:
+    """The walk on from a lane point (``_rolled_on``'s) counts what it has
+    walked from 0 up: 14.5 m is five steps of 2.9 m, not six, though
+    ``fl(fl(t + step) - step)`` is not ``t`` (#3092)."""
+    assert len(_walked_on(_AlongX(0.0), length_m, step_m, None)) == expected
 
 
 class _CountedLane:

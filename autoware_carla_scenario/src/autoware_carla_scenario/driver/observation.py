@@ -1264,14 +1264,16 @@ def _walked_on(
     points: List[npt.NDArray[np.float64]] = []
     current = start
     stride = step if first_m is None else first_m
-    at_m = step if first_at_m is None else first_at_m
-    while at_m - step < length_m:
+    # How far past the last point sent the point before the next one is: 0.0
+    # exactly by default, so the default walk adds up as it always has.
+    before = (step if first_at_m is None else first_at_m) - step
+    while before < length_m:
         if stride > _SEAM_EPS_M:
             ahead = _next_on(current, stride, route_roads, length_m, probe_m=step)
             if ahead is None:
                 break
             current = ahead
-        at_m += step
+        before += step
         stride = step
         location = current.transform.location
         points.append(to_local_vector(location.x, location.y, location.z))
