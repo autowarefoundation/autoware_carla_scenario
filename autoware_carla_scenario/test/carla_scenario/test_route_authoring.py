@@ -1129,6 +1129,44 @@ class TestBuild:
         assert details["partner"] == "npc2"  # its role name
         assert details["anchor"] == "start"  # none given: the partner's place
 
+    def test_a_route_arrival_time_speeding_up_builds(self) -> None:
+        raw = _raw()
+        raw["parameters"] = [{"name": "a", "default": 1.0, "min": 0.5, "max": 2.0}]
+        raw["assertions"]["pass"][0] = {
+            "type": "route_arrival_time",
+            "params": {
+                "seconds": 1.5,
+                "partner": "walker",
+                "partner_speed_ms": 1.4,
+                "acceleration_mps2": "${a}",
+                "max_speed_ms": 11.111,
+            },
+        }
+        document = ScenarioDocument.model_validate(raw)
+        assert validate_document(document).ok
+        condition = instantiate_condition(
+            compile_document(document).pass_conditions[0], BuildContext(scenario=None)
+        )
+        details = condition.get_details()
+        assert (details["acceleration_mps2"], details["max_speed_ms"]) == (
+            1.0,
+            11.111,
+        )
+
+    def test_a_route_arrival_time_without_them_builds_as_before(self) -> None:
+        raw = _raw()
+        raw["assertions"]["pass"][0] = {
+            "type": "route_arrival_time",
+            "params": {"seconds": 4.0, "anchor": "junction:0:entry"},
+        }
+        condition = instantiate_condition(
+            compile_document(ScenarioDocument.model_validate(raw)).pass_conditions[0],
+            BuildContext(scenario=None),
+        )
+        details = condition.get_details()
+        assert details["acceleration_mps2"] is None
+        assert details["max_speed_ms"] is None
+
     def test_a_route_arrival_time_needs_a_route_and_an_anchor_it_has(self) -> None:
         raw = _raw()
         raw["assertions"]["pass"][0] = {
@@ -1201,9 +1239,55 @@ class TestBuild:
             RouteArrivalTimeCondition(**params, label="arrival")
 
     @pytest.mark.parametrize(
+        ("params", "path"),
+        [
+            pytest.param(
+                {"acceleration_mps2": 1.0},
+                "assertions.pass[0].max_speed_ms",
+                id="acceleration-alone",
+            ),
+            pytest.param(
+                {"max_speed_ms": 11.1, "acceleration_mps2": None},
+                "assertions.pass[0].acceleration_mps2",
+                id="top-speed-alone",
+            ),
+            pytest.param(
+                {"acceleration_mps2": 0, "max_speed_ms": 11.1},
+                "assertions.pass[0].acceleration_mps2",
+                id="acceleration-0",
+            ),
+            pytest.param(
+                {"acceleration_mps2": 1.0, "max_speed_ms": -1},
+                "assertions.pass[0].max_speed_ms",
+                id="negative-top-speed",
+            ),
+        ],
+    )
+    def test_a_speeding_up_the_condition_refuses_is_an_error(
+        self, params: dict[str, Any], path: str
+    ) -> None:
+        issues = self._arrival_issues({"seconds": 1.5, **params})
+        assert path in [p for p, _ in issues], issues
+        with pytest.raises(ValueError):
+            RouteArrivalTimeCondition(seconds=1.5, **params, label="arrival")
+
+    @pytest.mark.parametrize(
         "params",
         [
             pytest.param({"partner": "walker", "partner_speed_ms": 1.4}, id="partner"),
+            pytest.param(
+                {
+                    "partner": "walker",
+                    "partner_speed_ms": 1.4,
+                    "acceleration_mps2": 1.0,
+                    "max_speed_ms": 11.111,
+                },
+                id="partner-speeding-up",
+            ),
+            pytest.param(
+                {"acceleration_mps2": None, "max_speed_ms": None},
+                id="no-speeding-up",
+            ),
             pytest.param(
                 {"partner": "walker", "partner_speed_ms": 1.4, "anchor": ""},
                 id="partner-blank-anchor",

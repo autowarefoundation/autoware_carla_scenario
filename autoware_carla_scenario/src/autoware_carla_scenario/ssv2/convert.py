@@ -65,6 +65,7 @@ from ..authoring.road_user_bounds import (
     EGO_DECEL_PARAMETER,
     EGO_PACE_DECEL_PARAMETER,
 )
+from ..authoring.vehicle_info import turning_radius_m
 from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
@@ -1269,13 +1270,7 @@ class _Translation:
                 )
                 if wheelbase > 0:
                     fields["wheelbase_m"] = wheelbase
-                    fields["wheel_tread_m"] = values.number(attr(front, "trackWidth"))
-                    steering = values.number(attr(front, "maxSteering"))
-                    if 0 < steering < math.pi / 2:
-                        # The outer front wheel's centre, at full lock.
-                        fields["minimum_turning_radius_m"] = round(
-                            wheelbase / math.sin(steering), 3
-                        )
+                    fields.update(self._axles_turning(front, wheelbase, values, path))
             info = self.options.get("vehicle_info")
             if autoware and info is not None:
                 axles = _vehicle_info_axles(info)
@@ -1289,6 +1284,39 @@ class _Translation:
         except (Unsupported, ValueError) as why:
             self.warn(path, f"the ego's specification is not carried over: {why}")
             return None
+
+    def _axles_turning(
+        self, front: Node, wheelbase: float, values: Values, path: str
+    ) -> dict[str, float]:
+        """The track and turning radius the front axle gives, as
+        :class:`~..authoring.models.SpecifiedVehicle` fields.
+
+        ``maxSteering`` is taken as the bicycle model's angle, as a
+        ``vehicle_info``'s ``max_steer_angle`` is: the rear axle's centre
+        draws a circle of ``wheelbase / tan(maxSteering)``, and the radius
+        kept is the outer front wheel's centre's, half the axle's
+        ``trackWidth`` further out (:func:`turning_radius_m`), so a preview
+        turns as tight as the axles say and no tighter (#4671). Without a
+        usable track the outer wheel's circle is unknown, so no radius is
+        given, as a ``vehicle_info`` without a ``wheel_tread`` gives none."""
+        try:
+            track = values.number(attr(front, "trackWidth"))
+        except Unsupported:
+            track = math.nan
+        if not (math.isfinite(track) and track > 0):
+            self.warn(
+                path,
+                "the front axle has no usable trackWidth: the ego's track and "
+                "how tight it turns are not carried over",
+            )
+            return {}
+        fields = {"wheel_tread_m": track}
+        steering = values.number(attr(front, "maxSteering"))
+        if 0 < steering < math.pi / 2:
+            fields["minimum_turning_radius_m"] = round(
+                turning_radius_m(wheelbase, track, steering), 3
+            )
+        return fields
 
     def _guess_kind(self, reference: Node, path: str) -> str:
         words = f"{attr(reference, 'catalogName', '')} {attr(reference, 'entryName', '')}".lower()
