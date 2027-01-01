@@ -1102,6 +1102,40 @@ def _actor_lanes(
     return found if any(found) else []
 
 
+def _lane_change_offsets(
+    ctx: DriveContext, route: np.ndarray, anchor: Pose | None
+) -> list[float] | None:
+    """Where the route changes lanes ahead, as the core's
+    ``lane_change_offsets_m`` reads it (:meth:`LanePaths.lane_change_offsets`):
+    how far off the lane it sets out on it is at each waypoint, when
+    ``ctx.map`` is a Lanelet2 map that says it moves onto the lane beside;
+    ``None`` otherwise.
+
+    An ego that tracks its route never finds itself off it, so the route's
+    own lane change -- drawn moving across from one lanelet onto the one
+    beside it -- would be driven as a bend, unsignalled; with this the core
+    signals it and waits as for a lane change it measures.
+
+    A map that cannot be read is logged once and then left alone.
+    """
+    road = ctx.map
+    path = getattr(road, "path", None)
+    if road is None or anchor is None or path is None or route.size == 0:
+        return None
+    if getattr(road, "format", "lanelet2") != "lanelet2":
+        return None
+    try:
+        lanes = _lane_paths_of(str(path))
+    except (OSError, ET.ParseError, ValueError):
+        key = f"{path} lanes"
+        if key not in _UNREADABLE_MAPS:
+            _UNREADABLE_MAPS.add(key)
+            logger.warning("cannot read the lanes of %s", path, exc_info=True)
+        return None
+    ego = anchor.position[:2]
+    return lanes.lane_change_offsets(_route_local(route, anchor), (float(ego[0]), float(ego[1])))
+
+
 #: The side traffic keeps to on an OpenDRIVE road, by its ``rule``.
 _RULE_SIDES = {"RHT": "right", "LHT": "left"}
 
@@ -1549,6 +1583,9 @@ class EgoPolicy(BaseDriver):
         crosswalks = _crosswalks_ahead(ctx, route, anchor, half_width_m)
         if crosswalks:
             step_input["crosswalks"] = crosswalks
+        lane_change_offsets = _lane_change_offsets(ctx, route, anchor)
+        if lane_change_offsets is not None:
+            step_input["lane_change_offsets_m"] = lane_change_offsets
         actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
         if actor_lanes:
             step_input["actor_lanes"] = actor_lanes
