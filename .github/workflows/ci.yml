@@ -24,7 +24,9 @@ concurrency:
 
 # A pull request runs the test suite in one leg: Python 3.10 on x86_64, the
 # floor of the range and Autoware's own interpreter, the static check included
-# (#457). All the organisation's repositories share 20 runners. The nightly
+# (#457), and of the suite only the tests its change can break
+# (autoware_carla_scenario/test/select_tests.py), by what the nightly run recorded
+# each test to reach. All the organisation's repositories share 20 runners. The nightly
 # run on master runs the fast test matrices on every interpreter of the range,
 # on x86_64 and on aarch64: it catches what only another interpreter or the
 # other architecture breaks. The other jobs run on pull requests only: on
@@ -45,6 +47,8 @@ jobs:
     # A hung test fails the job here instead of holding the runner for
     # GitHub's default six hours.
     timeout-minutes: 60
+    env:
+      TEST_RECORD: ${{ github.workspace }}/.test-record
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +61,9 @@ jobs:
     - uses: actions/checkout@v4
       with:
         persist-credentials: false
+        # The merge commit and its parents: the first is what the pull
+        # request's change is taken against.
+        fetch-depth: 2
 
     - name: Setup environment
       uses: ./.github/actions/setup-env
@@ -65,13 +72,61 @@ jobs:
         install-dev-deps: "true"
         run-precommit: "false"
 
+    # The record is a new one every night. Its key holds the major version, so
+    # after a major release every test runs until the next night's record.
+    - name: Name the test record
+      id: record
+      run: |
+        set -euo pipefail
+        major=$(uv version --short --frozen --package autoware-carla-scenario | cut -d. -f1)
+        echo "key=test-record-${{ matrix.python-version }}-v${major}-" >> "${GITHUB_OUTPUT}"
+
+    - name: Restore the last night's test record
+      if: github.event_name == 'pull_request'
+      uses: actions/cache/restore@v4
+      with:
+        path: .test-record
+        key: ${{ steps.record.outputs.key }}none
+        restore-keys: ${{ steps.record.outputs.key }}
+
+    # Without a record it leaves out nothing, and every test runs.
+    - name: Select the tests the change can break
+      if: github.event_name == 'pull_request'
+      run: |
+        set -euo pipefail
+        selection="${RUNNER_TEMP}/left-out.json"
+        uv run python autoware_carla_scenario/test/select_tests.py \
+          "${TEST_RECORD}" HEAD^1 "${selection}" | tee -a "${GITHUB_STEP_SUMMARY}"
+        echo "AUTOWARE_CARLA_SCENARIO_TEST_SELECTION=${selection}" >> "${GITHUB_ENV}"
+
     # The slow tests are the 'slow-tests' job below: they export a package and
     # build a ~160 MB wheelhouse over the network, which is not something to do
     # in every leg of this matrix.
     # -n logical: one worker a vCPU. `auto` counts physical cores, two on the
     # x86_64 runner (four vCPUs), so the leg ran on half the machine.
     - name: Run tests
+      if: github.event_name == 'pull_request' || matrix.python-version != '3.10'
       run: uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m "not slow"
+
+    # The nightly run on the interpreter of the pull requests records what each
+    # test reaches, for them to select by.
+    - name: Run tests, recording what each reaches
+      id: recording
+      if: github.event_name != 'pull_request' && matrix.python-version == '3.10'
+      env:
+        AUTOWARE_CARLA_SCENARIO_TEST_RECORD: ${{ env.TEST_RECORD }}
+        TESTMON_DATAFILE: ${{ env.TEST_RECORD }}/testmondata
+      run: |
+        mkdir -p "${TEST_RECORD}"
+        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m "not slow" --testmon-noselect
+
+    # A failed test is recorded as one, which every pull request then runs.
+    - name: Save the test record
+      if: (success() || failure()) && steps.recording.outcome != 'skipped'
+      uses: actions/cache/save@v4
+      with:
+        path: .test-record
+        key: ${{ steps.record.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
 
     # The lock pins one sentry-sdk, but an install that resolves on its own
     # gets any in `sentry-sdk>=2.20,<4`, and crash reporting runs on every

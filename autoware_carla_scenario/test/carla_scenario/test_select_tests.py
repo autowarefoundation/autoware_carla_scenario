@@ -1,0 +1,197 @@
+"""The choice of the tests a pull request runs (``test/select_tests.py``)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import select_tests
+import pytest
+
+SRC = "autoware_carla_scenario/src/pkg"
+TESTS = "autoware_carla_scenario/test"
+
+FILES = {
+    f"{SRC}/__init__.py": "from pkg.settings import LIMIT, Settings\n",
+    f"{SRC}/settings.py": (
+        "from dataclasses import dataclass\n\n"
+        "LIMIT = 1\n_SCALE = 2\n\n\n"
+        "@dataclass\nclass Settings:\n    speed: int = 3\n"
+    ),
+    f"{SRC}/derived.py": (
+        "from pkg.settings import LIMIT as BOUND\n\n_SCALE = 5\nDOUBLE = BOUND * 2\n"
+    ),
+    f"{SRC}/code.py": (
+        "import pkg.derived\n\n\n"
+        "def double():\n    return pkg.derived.DOUBLE\n\n\n"
+        "def inner():\n    return 1\n\n\n"
+        "def outer():\n    return inner()\n"
+    ),
+    f"{SRC}/worker.py": "print('worker')\n",
+    f"{TESTS}/test_limit.py": (
+        "from pkg import LIMIT\n\n\ndef test_limit():\n    assert LIMIT\n\n\n"
+        "def test_nothing():\n    pass\n"
+    ),
+    f"{TESTS}/test_settings.py": (
+        "import pkg\n\n\ndef test_settings():\n    assert pkg.Settings().speed\n"
+    ),
+    f"{TESTS}/test_scale.py": (
+        "from pkg import settings\n\n_SCALE = 2\n\n\n"
+        "def test_scale():\n    assert settings._SCALE\n"
+    ),
+    f"{TESTS}/test_code.py": (
+        "from pkg import code\n\n\n"
+        "def test_double():\n    assert code.double()\n\n\n"
+        "def test_outer():\n    assert code.outer()\n"
+    ),
+    f"{TESTS}/test_process.py": (
+        "import subprocess\nimport sys\n\n\n"
+        "def test_process():\n    subprocess.run([sys.executable, '-c', ''])\n"
+    ),
+    f"{TESTS}/test_docs.py": (
+        "from pathlib import Path\n\n\n"
+        "def test_docs():\n    assert Path('docs/page.md').read_text()\n"
+    ),
+    "docs/page.md": "A page.\n",
+    "docs/other.md": "Another.\n",
+    "data/map.osm": "<osm/>\n",
+    "uv.lock": "\n",
+}
+PROCESS = {"test_process"}
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """A repository of ``FILES`` and the record of a run of its tests."""
+    root = tmp_path_factory.mktemp("repository")
+    for name, content in FILES.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(content)
+    (root / "conftest.py").write_text(
+        "import os\nfrom pathlib import Path\n\nimport select_tests\n\n\n"
+        "def pytest_configure(config):\n"
+        "    record = Path(os.environ[select_tests.RECORD_ENV])\n"
+        "    config.pluginmanager.register(\n"
+        "        select_tests.Recorder(Path(__file__).parent, record)\n"
+        "    )\n"
+    )
+    (root / "pytest.ini").write_text("[pytest]\n")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    record = tmp_path_factory.mktemp("record")
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("PYTEST_", "TESTMON_"))
+    }
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--testmon-noselect", TESTS],
+        cwd=root,
+        env={
+            **environment,
+            "PYTHONPATH": os.pathsep.join(
+                [
+                    str(root / SRC).rpartition("/")[0],
+                    str(Path(select_tests.__file__).parent),
+                ]
+            ),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "TESTMON_DATAFILE": str(record / select_tests.TESTMON_FILE),
+            select_tests.RECORD_ENV: str(record),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    return root, record
+
+
+@pytest.fixture
+def repository(recorded: tuple[Path, Path]) -> tuple[Path, Path]:
+    """The recorded repository, without what another test changed in it."""
+    _git(recorded[0], "reset", "-q", "--hard")
+    return recorded
+
+
+def _affected(repository: tuple[Path, Path]) -> set[str] | str:
+    root, record = repository
+    found = select_tests.affected_tests(root, select_tests.Record(record), "HEAD")
+    return found if isinstance(found, str) else {t.split("::")[1] for t in found}
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "tests"),
+    [
+        # A function, through its caller; what testmon records.
+        (f"{SRC}/code.py", "return 1", "return 2", {"test_outer"}),
+        # Nothing a test depends on.
+        (f"{SRC}/code.py", "return 1", "return 1  # one", set()),
+        # A constant: re-exported, and renamed on import into another's value.
+        (f"{SRC}/settings.py", "LIMIT = 1", "LIMIT = 4", {"test_limit", "test_double"}),
+        # A dataclass's default.
+        (f"{SRC}/settings.py", "int = 3", "int = 4", {"test_settings"}),
+        # A private one, which two modules and a test each have their own of.
+        (f"{SRC}/settings.py", "_SCALE = 2", "_SCALE = 3", {"test_scale"}),
+        (f"{SRC}/derived.py", "_SCALE = 5", "_SCALE = 6", {"test_scale"}),
+        ("docs/page.md", "A page", "The page", {"test_docs"}),
+        ("docs/other.md", "Another", "The other", set()),
+        (
+            f"{TESTS}/test_limit.py",
+            "    pass",
+            "    assert True",
+            {"test_limit", "test_nothing"},
+        ),
+    ],
+)
+def test_a_change_selects_the_tests_it_reaches(
+    repository: tuple[Path, Path], file: str, old: str, new: str, tests: set[str]
+) -> None:
+    path = repository[0] / file
+    assert old in path.read_text()
+    path.write_text(path.read_text().replace(old, new))
+    # Those that start a process always run: what it executes is not recorded.
+    assert _affected(repository) == tests | PROCESS
+
+
+@pytest.mark.parametrize(
+    "file", ["uv.lock", "data/map.osm", "conftest.py", f"{SRC}/new.yaml"]
+)
+def test_a_change_of_unknown_reach_runs_everything(
+    repository: tuple[Path, Path], file: str
+) -> None:
+    (repository[0] / file).write_text("# changed\n")
+    _git(repository[0], "add", "-A")
+    reason = _affected(repository)
+    assert isinstance(reason, str) and file in reason
+
+
+def test_the_selection_names_the_tests_to_leave_out(
+    repository: tuple[Path, Path], tmp_path: Path
+) -> None:
+    root, record = repository
+    output = tmp_path / "left_out.json"
+    summary = select_tests.write_selection(root, record, "HEAD", output)
+    assert summary.startswith("Running 1 of the 8 recorded tests")
+    left_out = json.loads(output.read_text())
+    assert len(left_out) == 7
+    assert not any("test_process" in test for test in left_out)
+
+
+def test_without_a_record_every_test_runs(tmp_path: Path) -> None:
+    output = tmp_path / "left_out.json"
+    summary = select_tests.write_selection(tmp_path, tmp_path / "none", "HEAD", output)
+    assert summary.startswith("Running every test: no usable record")
+    assert json.loads(output.read_text()) == []

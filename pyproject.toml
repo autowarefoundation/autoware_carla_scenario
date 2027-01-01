@@ -132,7 +132,8 @@ testpaths = [
     "autoware_carla_scenario/test",
 ]
 # testmon is opt-in (`uv run pytest --testmon`): it never re-selects tests that
-# depend on the set of files or on docs text, which CI (no testmon) runs.
+# depend on the set of files, on docs text or on a changed constant. CI selects
+# with testmon's record but covers those (autoware_carla_scenario/test/select_tests.py).
 addopts = "-n auto"
 # A parametrize over an empty list is a test that never runs; make it an error.
 empty_parameter_set_mark = "fail_at_collect"
