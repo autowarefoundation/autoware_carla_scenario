@@ -95,6 +95,8 @@ class _FakeDriverClient(BaseEgoDriverClient):
         self.vehicle_types: List[Tuple[str, str]] = []
         #: The session timing lent (``lend_session_timing``).
         self.timings: List[Tuple[str, float, float]] = []
+        #: The actor range lent (``lend_actor_range``).
+        self.actor_ranges: List[Tuple[str, float]] = []
         #: The ego steering each start_session was given.
         self.steerings: List[object] = []
         self._terminate_after = terminate_after
@@ -109,6 +111,9 @@ class _FakeDriverClient(BaseEgoDriverClient):
         self, session_uuid: str, replan_period_s: float, tick_s: float
     ) -> None:
         self.timings.append((session_uuid, replan_period_s, tick_s))
+
+    def lend_actor_range(self, session_uuid: str, range_m: float) -> None:
+        self.actor_ranges.append((session_uuid, range_m))
 
     def start_session(
         self,
@@ -318,6 +323,26 @@ def test_start_opens_a_session_and_sends_a_route() -> None:
     # Waypoints are in the rig frame, so they start just ahead of the rear-axle origin.
     assert route[0][0] == pytest.approx(1.4, abs=1e-6)
     assert np.allclose(route[:, 1], 0.0, atol=1e-6)
+
+
+def test_the_actor_range_is_lent_before_the_session_opens() -> None:
+    """How far ahead road users are reported (``actor_range_m``) is lent
+    for the session, as its timing is (#3721); a run that sends the policy
+    no report of the world lends none."""
+    entity, client = _entity(
+        send_renderer_data=True, policy_timestep_s=0.05, actor_horizon_m=180.0
+    )
+    world = _world_with_route()
+    world.get_actors.return_value = _EmptyActors()
+    world.get_snapshot.return_value.frame = 1
+    world.get_weather.return_value = SimpleNamespace(cloudiness=0.0)
+    entity.on_scenario_start(world)
+    session_uuid, _ = client.started[0]
+    assert client.actor_ranges == [(session_uuid, 180.0)]
+
+    entity, client = _entity()
+    entity.on_scenario_start(_world_with_route())
+    assert client.started and client.actor_ranges == []
 
 
 def test_ground_truth_reaches_the_policy() -> None:

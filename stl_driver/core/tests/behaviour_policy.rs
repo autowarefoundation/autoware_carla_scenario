@@ -12,7 +12,8 @@ use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
     find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, taper_m,
-    way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, VehicleBox,
+    way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, Sight, VehicleBox,
+    UNSEEN_HALF_LENGTH_M,
 };
 use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
 use stl_driver_core::road::{offsets_on_road, PrecomputedExtents, RoadMap};
@@ -74,6 +75,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         crosswalks: Vec::new(),
         actor_lanes: Vec::new(),
         driving_side: None,
+        actor_range_m: None,
     }
 }
 
@@ -1107,6 +1109,17 @@ fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
 
 /// [`way_round_clear_of`], under `config`.
 fn way_round_clear_of_under(config: &StlDriverConfig, x: f64, y: f64, velocity: P2) -> bool {
+    way_round_clear_seen(config, &[(x, y, velocity)], None)
+}
+
+/// The way round a car parked 0.9 m left of the route, 10 m ahead, on the
+/// right, under `config`: is it clear of the cars at `(x, y)` moving at
+/// `velocity`, the road seen as far as `sight` says?
+fn way_round_clear_seen(
+    config: &StlDriverConfig,
+    cars: &[(f64, f64, P2)],
+    sight: Option<&Sight>,
+) -> bool {
     let config = config.clone();
     let geometry = PassGeometry::new(&config);
     let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
@@ -1116,15 +1129,19 @@ fn way_round_clear_of_under(config: &StlDriverConfig, x: f64, y: f64, velocity: 
     };
     let shift = pass_shift(&parked, &geometry, 0.0, &config.passing);
     assert!(shift < -1.5, "{shift}");
-    let car = VehicleBox {
-        heading: [velocity[0].signum(), 0.0],
-        ..vehicle([x, y], velocity[0].hypot(velocity[1]))
-    };
+    let boxes: Vec<VehicleBox> = cars
+        .iter()
+        .map(|&(x, y, velocity)| VehicleBox {
+            heading: [velocity[0].signum(), 0.0],
+            ..vehicle([x, y], velocity[0].hypot(velocity[1]))
+        })
+        .collect();
+    let velocities: Vec<P2> = cars.iter().map(|c| c.2).collect();
     // From rest, the target speed the cruise speed.
     let sweep = pass_sweep_from(&config, 0.0, 14.0);
     way_round_is_clear(
-        &[car],
-        &[velocity],
+        &boxes,
+        &velocities,
         &table,
         0.0,
         Some(&parked),
@@ -1132,6 +1149,7 @@ fn way_round_clear_of_under(config: &StlDriverConfig, x: f64, y: f64, velocity: 
         &sweep,
         &geometry,
         &config.passing,
+        sight,
     )
 }
 
@@ -1247,6 +1265,254 @@ fn traffic_further_off_than_a_plan_horizon_can_still_block_the_way_round() {
     // The same for a car coming up behind in the lane the pass moves into.
     assert!(!way_round_clear_of(-100.0, -3.2, [13.9, 0.0]));
     assert!(way_round_clear_of(-200.0, -3.2, [13.9, 0.0]));
+}
+
+/// How far ahead the way round a car parked from 10 m ahead has to be
+/// seen, from rest (#3721): its band's far end, half an unseen car and the
+/// clearance, and as far as a car at `unseen_speed_mps` comes over the
+/// sweep.
+#[test]
+fn the_sight_a_pass_needs_is_its_band_and_how_far_unseen_traffic_comes() {
+    let config = config();
+    let geometry = PassGeometry::new(&config);
+    let sweep = pass_sweep_from(&config, 0.0, 14.0);
+    let band_m = sweep.reach_m(sweep.horizon_s) + geometry.ego_ahead_m;
+    close(
+        sweep.sight_needed_m(&geometry, 0.0),
+        band_m + geometry.collision_margin_m + UNSEEN_HALF_LENGTH_M,
+        1e-12,
+    );
+    close(
+        sweep.sight_needed_m(&geometry, 10.0) - sweep.sight_needed_m(&geometry, 0.0),
+        10.0 * sweep.horizon_s,
+        1e-9,
+    );
+    // The numbers `docs/RULES.md` quotes: about 228 m at 13.9 m/s, within
+    // the default `actor_horizon_m` of 300 m and beyond the 150 m it was;
+    // about 158 m at 8.33 m/s (30 km/h), beyond 150 m too.
+    let at_50_kmh = sweep.sight_needed_m(&geometry, 13.9);
+    close(at_50_kmh, 228.0, 1.0);
+    assert!(at_50_kmh < 300.0 && at_50_kmh > 150.0, "{at_50_kmh}");
+    let at_30_kmh = sweep.sight_needed_m(&geometry, 8.33);
+    close(at_30_kmh, 158.0, 1.0);
+    assert!(at_30_kmh > 150.0, "{at_30_kmh}");
+    // Waiting where a pass from rest still takes its whole shift on
+    // (`hold_back_m`, about 24 m behind a 4.6 m car's rear with the
+    // default settings), the ego has farther to go: about 268 m at
+    // 13.9 m/s, beyond 250 m but within the 300 m default, and 189 m at
+    // 8.33 m/s. Rolling up
+    // at the cruise speed, it is out of the lane for less: about 231 m at
+    // 13.9 m/s.
+    let defaults = common::ego_config();
+    let geometry = PassGeometry::new(&defaults);
+    let car = Obstacle {
+        boxes: vec![([32.3, 0.9], [1.0, 0.0], 4.6, 1.8)],
+        ..obstacle(30.0, 34.6, 0.9, 0.9, 1.0)
+    };
+    let station0 = car.rear_m - geometry.hold_back_m(&car, &defaults.passing);
+    close(car.rear_m - station0, 23.7, 0.1);
+    let back = pass_back_m(&defaults, &geometry, station0, &car);
+    let cruise = defaults.cruise_speed_mps;
+    let waiting = PassSweep::new(&defaults, station0, back, 0.0, cruise);
+    let waiting_50_kmh = waiting.sight_needed_m(&geometry, 13.9);
+    close(waiting_50_kmh, 268.0, 1.0);
+    assert!(
+        waiting_50_kmh > 250.0 && waiting_50_kmh < 300.0,
+        "{waiting_50_kmh}"
+    );
+    close(waiting.sight_needed_m(&geometry, 8.33), 188.6, 1.0);
+    let rolling = PassSweep::new(&defaults, station0, back, cruise, cruise);
+    let at_speed = rolling.sight_needed_m(&geometry, 13.9);
+    close(at_speed, 231.3, 1.0);
+    assert!(at_speed < 300.0, "{at_speed}");
+}
+
+/// Waiting where a pass from rest still takes its whole shift on, with
+/// the default settings, on a 50 km/h road and nothing reported: the
+/// default `actor_horizon_m` of 300 m covers the way round and the pass
+/// sets out; 250 m would not, and it would wait for good (#3721).
+#[test]
+fn the_default_actor_range_covers_a_pass_from_where_the_ego_waits() {
+    let defaults = common::ego_config();
+    let geometry = PassGeometry::new(&defaults);
+    let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
+    let car = Obstacle {
+        boxes: vec![([32.3, 0.9], [1.0, 0.0], 4.6, 1.8)],
+        ..obstacle(30.0, 34.6, 0.9, 0.9, 1.0)
+    };
+    let station0 = car.rear_m - geometry.hold_back_m(&car, &defaults.passing);
+    let back = pass_back_m(&defaults, &geometry, station0, &car);
+    let limit = 13.9;
+    let target = defaults.target_speed_mps(limit, None);
+    let sweep = PassSweep::new(&defaults, station0, back, 0.0, target);
+    let shift = pass_shift(&car, &geometry, 0.0, &defaults.passing);
+    let clear = |range_m: f64| {
+        let sight = Sight {
+            range_m,
+            unseen_speed_mps: defaults.unseen_traffic_speed_mps(limit),
+        };
+        way_round_is_clear(
+            &[],
+            &[],
+            &table,
+            0.0,
+            Some(&car),
+            shift,
+            &sweep,
+            &geometry,
+            &defaults.passing,
+            Some(&sight),
+        )
+    };
+    assert!(clear(300.0));
+    assert!(!clear(250.0));
+}
+
+/// Unseen traffic comes at the posted limit; where the road gives none
+/// (0), as fast as the driver itself would go without one.
+#[test]
+fn unseen_traffic_comes_at_the_limit_or_the_fastest_the_ego_would_go() {
+    let mut config = config();
+    close(config.unseen_traffic_speed_mps(8.33), 8.33, 1e-12);
+    let fallback = config
+        .cruise_speed_mps
+        .max(config.limits.default_speed_limit_mps);
+    close(config.unseen_traffic_speed_mps(0.0), fallback, 1e-12);
+    close(config.unseen_traffic_speed_mps(f64::NAN), fallback, 1e-12);
+    close(config.unseen_traffic_speed_mps(-3.0), fallback, 1e-12);
+    close(config.unseen_traffic_speed_mps(0.0), 13.9, 1e-12);
+    config.cruise_speed_mps = 20.0;
+    close(config.unseen_traffic_speed_mps(0.0), 20.0, 1e-12);
+}
+
+/// The issue's case (#3721): an oncoming car at 13.9 m/s from 200 m, the
+/// runtime reporting road users within 150 m. The car is not reported,
+/// and the road beyond 150 m is not known to be empty: the pass waits.
+/// Seeing 250 m (the issue's figure), the car is reported, and holds the pass as any oncoming
+/// car does; gone, the way round is clear. Told no range, the driver
+/// counts the unseen road as empty, as it did before.
+#[test]
+fn a_pass_waits_while_the_road_it_needs_is_beyond_the_actor_range() {
+    let config = config();
+    let limit = 13.9;
+    let seen = |range_m: f64| Sight {
+        range_m,
+        unseen_speed_mps: config.unseen_traffic_speed_mps(limit),
+    };
+    let oncoming = (200.0, -3.2, [-13.9, 0.0]);
+    // Within 150 m nothing is reported: held for the unseen road.
+    assert!(!way_round_clear_seen(&config, &[], Some(&seen(150.0))));
+    // Told no range, the same empty report reads as a clear way round.
+    assert!(way_round_clear_seen(&config, &[], None));
+    // Within 250 m the car is reported and holds the pass itself: the
+    // range alone would not.
+    assert!(way_round_clear_seen(&config, &[], Some(&seen(250.0))));
+    assert!(!way_round_clear_seen(
+        &config,
+        &[oncoming],
+        Some(&seen(250.0))
+    ));
+    assert!(!way_round_clear_seen(&config, &[oncoming], None));
+    // A speed limit of 0 (unknown) assumes the driver's own fallback, 13.9
+    // m/s by default: held within 150 m as well.
+    let unknown = Sight {
+        range_m: 150.0,
+        unseen_speed_mps: config.unseen_traffic_speed_mps(0.0),
+    };
+    assert!(!way_round_clear_seen(&config, &[], Some(&unknown)));
+    // On a 30 km/h road the 158 m needed is beyond 150 m, within 160 m;
+    // on a 20 km/h one, within 150 m.
+    let slow = |range_m: f64, limit_mps: f64| Sight {
+        range_m,
+        unseen_speed_mps: config.unseen_traffic_speed_mps(limit_mps),
+    };
+    assert!(!way_round_clear_seen(
+        &config,
+        &[],
+        Some(&slow(150.0, 8.33))
+    ));
+    assert!(way_round_clear_seen(&config, &[], Some(&slow(160.0, 8.33))));
+    assert!(way_round_clear_seen(&config, &[], Some(&slow(150.0, 5.56))));
+}
+
+/// A parked car the passing rules call for going round, nothing else
+/// reported, the runtime saying it reports road users within `range_m`
+/// (`None`: says nothing), driven from rest for longer than the wait.
+fn pass_with_actor_range(range_m: Option<f64>, speed_limit_mps: f64) -> StepOutput {
+    let mut driver = StlDriver::new(config()).unwrap();
+    let route = with_z(&straight_route(300.0, 2.0));
+    let seconds = config().passing.wait_s + 0.3;
+    let mut output = None;
+    for step in 0..=((seconds / 0.1).round() as i64) {
+        let mut input = context(&route, 0.0, TIME_NOW_US + step * 100_000);
+        input.actors = vec![stopped_car(ahead_of_bumper(), 0.9, 0.0)];
+        input.speed_limit_mps = speed_limit_mps;
+        input.actor_range_m = range_m;
+        output = Some(driver.step(&input));
+    }
+    output.unwrap()
+}
+
+/// Through a whole policy step: a pass the reported range does not cover
+/// waits, reporting how far it needs to see and how far it does; one it
+/// covers sets out, and so does one the runtime gives no range for, or an
+/// infinite one.
+#[test]
+fn a_policy_pass_waits_for_the_sight_it_needs() {
+    let held = pass_with_actor_range(Some(150.0), 13.9);
+    assert_eq!(scalar(&held, "passing"), 0.0);
+    assert_eq!(scalar(&held, "pass_way_blocked"), 1.0);
+    assert_eq!(scalar(&held, "pass_sight_range_m"), 150.0);
+    let needed = scalar(&held, "pass_sight_needed_m");
+    assert!(needed > 150.0, "{needed}");
+    // Next to how long and how far the way round is looked over.
+    let horizon_s = scalar(&held, "pass_horizon_s");
+    assert!(needed > 13.9 * horizon_s, "{needed} {horizon_s}");
+    // Seeing as far as it needs, it sets out.
+    let going = pass_with_actor_range(Some(needed + 1.0), 13.9);
+    assert_eq!(scalar(&going, "passing"), 1.0);
+    assert!(going.scalar("pass_sight_needed_m").is_none());
+    // Told no range, or an unbounded one, it sets out as it always did.
+    for range_m in [None, Some(f64::INFINITY), Some(f64::NAN)] {
+        let output = pass_with_actor_range(range_m, 13.9);
+        assert_eq!(scalar(&output, "passing"), 1.0, "{range_m:?}");
+        assert!(output.scalar("pass_way_blocked").is_none());
+    }
+    // A speed limit of 0 reckons unseen traffic at the fallback.
+    let unknown = pass_with_actor_range(Some(150.0), 0.0);
+    assert_eq!(scalar(&unknown, "passing"), 0.0);
+    close(scalar(&unknown, "pass_sight_needed_m"), needed, 1e-9);
+}
+
+/// `actor_range_m` is read from the step's JSON, as `"inf"` too, and is
+/// optional.
+#[test]
+fn the_actor_range_is_read_from_the_step_input() {
+    let base = serde_json::json!({"time_now_us": 0});
+    let read = |extra: serde_json::Value| -> StepInput {
+        let mut value = base.clone();
+        if let serde_json::Value::Object(fields) = extra {
+            value.as_object_mut().unwrap().extend(fields);
+        }
+        serde_json::from_value(value).unwrap()
+    };
+    assert_eq!(read(serde_json::json!({})).actor_range(), None);
+    assert_eq!(
+        read(serde_json::json!({"actor_range_m": null})).actor_range(),
+        None
+    );
+    assert_eq!(
+        read(serde_json::json!({"actor_range_m": 250.0})).actor_range(),
+        Some(250.0)
+    );
+    assert_eq!(
+        read(serde_json::json!({"actor_range_m": "inf"})).actor_range(),
+        None
+    );
+    assert_eq!(
+        read(serde_json::json!({"actor_range_m": -1.0})).actor_range(),
+        Some(0.0)
+    );
 }
 
 /// A pedestrian-sized obstacle standing still `offset_m` left of the

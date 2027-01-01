@@ -106,6 +106,7 @@ impl World {
             crosswalks: Vec::new(),
             actor_lanes: Vec::new(),
             driving_side: None,
+            actor_range_m: None,
         }
     }
 
