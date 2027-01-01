@@ -2219,8 +2219,7 @@ of `expected_route_lanelet_ids` (`true` would name lanelet 1). The switches
 `nade_challenge_npcs` -- must be `true` or `false`: a quoted `'false'` is
 text, which would read as true (#2672). The scenario's word settings are checked too: `cut_in`'s `side`
 must be `left` or `right`, and `intersection_passing`'s `turn_direction`
-`left`, `right`, `straight` or `null` (straight through, with no turn
-action). The check builds the scenario's config class with the keys it
+`left`, `right`, `straight` or `null` (no movement named). The check builds the scenario's config class with the keys it
 defines; a key it does not define is left to the build, which refuses it.
 
 #### Intersection Passing
@@ -2233,7 +2232,7 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `intersection_passing/left_turn` | `left` | `20.0` | `null` | Left turn at intersection |
 | `intersection_passing/right_turn` | `right` | `20.0` | `null` | Right turn at intersection |
 | `intersection_passing/right_turn_sweep` | `right` | `60.0` | `null` | Right turn from a standstill; its sweep takes right turns behind a traffic-light stop line |
-| `intersection_passing/straight_3npc` | `null` | `25.0` | `null` | Straight with 3 NPC vehicles, no `TurnAction` |
+| `intersection_passing/straight_3npc` | `null` | `25.0` | `null` | Straight with 3 NPC vehicles, no movement named |
 
 **Scenario-specific parameters:**
 
@@ -2244,8 +2243,8 @@ Tests ego vehicle traversal through an intersection. Verifies that the ego passe
 | `scenario.timeout_seconds` | float | `5.0` | per config (above) | Maximum scenario duration |
 | `scenario.min_speed_kmh` | float \| null | null | per config (above) | Minimum ego speed (fail if below; positive). `null` disables check |
 | `scenario.speed_check_delay_seconds` | float | `0.3` | `0.3` | Grace period before speed check starts |
-| `scenario.turn_direction` | str \| null | null | per config (above) | `"left"`, `"right"` or `"straight"` registers a `TurnAction` for that direction; `null` registers none |
-| `scenario.turn_indicator_before_m` | float \| null | null | null | From this many metres before the junction (the stop line at the start of the route's first lanelet) until it is on that lanelet, the ego must show the indicator of `turn_direction` (`left` or `right`); it fails once it has not for `turn_indicator_grace_seconds`. Must be finite and positive. `null` disables the check |
+| `scenario.turn_direction` | str \| null | null | per config (above) | The movement through the junction, `"left"`, `"right"` or `"straight"`, which the indicator checks judge; it steers nothing (the ego follows `expected_route_lanelet_ids`). It must be the movement of the route's first junction -- its first run of consecutive lanelets tagged `turn_direction` on the map: `straight` when every lanelet of the run is, else the run's one non-straight tag -- and one that is not is refused, naming the lanelets and their tags; a run that turns both ways (`mixed`) is refused whatever is set. `null` names none and is not checked |
+| `scenario.turn_indicator_before_m` | float \| null | null | null | From this many metres before the junction (the stop line at the start of the route's first junction lanelet -- its first lanelet tagged `turn_direction`; the route's first lanelet when none is) until it is on that lanelet, the ego must show the indicator of `turn_direction` (`left` or `right`); it fails once it has not for `turn_indicator_grace_seconds`. Must be finite and positive. `null` disables the check |
 | `scenario.turn_indicator_grace_seconds` | float | `0.5` | `0.5` | How long the indicator may be wrong before the run fails |
 | `scenario.max_steering_reversals` | int \| null | null | null | Fail once the steering has turned back this many times since the start (the `steering_reversals` metric, [metrics.md](metrics.md#weaving)). `null` disables the check |
 | `scenario.max_turn_indicator_changes` | int \| null | null | null | Fail once the turn indicators have changed this many times since the start, counted apart from the steering (the `turn_indicator_changes` metric). `null` disables the check |
@@ -2272,7 +2271,8 @@ finite and at least 0, got nan`).
 
 **Behavior:**
 - Sets all traffic lights to GREEN
-- Registers a TurnAction when `turn_direction` is set -- `left`, `right` or `straight` (sets the ego's path through the junction via the TrafficManager); none when it is `null`
+- Routes the ego along `expected_route_lanelet_ids`: its lanelets after the spawn's are the route's waypoints and the last one the goal (unless `ego.goal_lanelet_id` or `ego.waypoint_lanelet_ids` is set), so the ego comes out of the junction on the route's exit road -- an Autoware ego plans the route, a TrafficManager ego is handed it as its path and picks the connector inside the junction itself (#4617)
+- Refuses a `turn_direction` that is not the movement of the route's first run of tagged lanelets (`straight` when all of them are, else their one non-straight tag), and a run that turns both ways
 - Pass condition: the ego has been on every OpenDRIVE road of the route's lanelets that are not in a junction, any lane of each (a StickyCondition per road, under an AndCondition when there are several)
 - Fail conditions: timeout; speed below `min_speed_kmh` (after `speed_check_delay_seconds`); with `turn_indicator_before_m` and a `turn_direction` of `left` or `right`, the indicator of the turn not shown near the junction for `turn_indicator_grace_seconds`, or not shown at all before entering it; the `steering_reversals` metric reaching `max_steering_reversals`, and the `turn_indicator_changes` metric reaching `max_turn_indicator_changes`; with `opposite_turn_indicator_fails`, the other side's indicator shown for `turn_indicator_grace_seconds` before the ego is on the road the route ends on
 

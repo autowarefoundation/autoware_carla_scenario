@@ -690,13 +690,21 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
     the poses a run hands the ego (``scenario-odd route``, docs/odd.md).
 
     A scenario may derive its goal and waypoints in ``setup()``, which needs
-    CARLA.  The one way a built-in scenario does -- the goal from
+    CARLA.  The one way a built-in scenario does -- both from
     ``scenario.expected_route_lanelet_ids``, with
-    :meth:`~autoware_carla_scenario.BaseScenario.derive_goal_from_route` --
-    is followed here with the same rule (a configured goal wins, and a route
-    that ends on the spawn lanelet, coming nowhere else to it, is refused:
-    its goal would be behind the spawn).  Any other is not known before the
-    run: the route then has no goal.
+    :meth:`~autoware_carla_scenario.BaseScenario.derive_goal_from_route` and
+    :meth:`~autoware_carla_scenario.BaseScenario.derive_waypoints_from_route`
+    -- is followed here with the same rules (a configured goal or waypoints
+    win; a route that ends on the spawn lanelet, coming nowhere else to it,
+    is refused: its goal would be behind the spawn; the waypoints are the
+    route's lanelets after the spawn's, less the goal's).  Any other is not
+    known before the run: the route then has no goal.
+
+    These rules are assumed for *every* scenario whose config has
+    ``scenario.expected_route_lanelet_ids``, not only ``intersection_passing``:
+    a scenario that reads that key some other way in ``setup()`` (as a check
+    alone, or with waypoints of its own) is checked here along a route it does
+    not drive.
     """
     ego_cfg = cfg.get("ego") or {}
     if ego_cfg.get("spawn_lanelet_id") is None:
@@ -727,6 +735,18 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
                 "behind the spawn (derive_goal_from_route() refuses it)"
             )
     via = build_waypoint_poses(cfg)
+    if not via and expected:
+        # derive_waypoints_from_route()'s rule: the route's lanelets after the
+        # spawn's, the last dropped when it is the goal (#4617).
+        route = [
+            _lanelet_id(f"scenario.expected_route_lanelet_ids[{i}]", lanelet_id)
+            for i, lanelet_id in enumerate(expected)
+        ]
+        if start.lanelet_id in route:
+            route = route[route.index(start.lanelet_id) + 1 :]
+        if route and (goal is None or goal.lanelet_id == route[-1]):
+            route = route[:-1]
+        via = [Lanelet2Pose(lanelet_id=lanelet_id, s=0.0) for lanelet_id in route]
     return PlannedRoute(start=start, goal=goal, via=tuple(via), name=name)
 
 
