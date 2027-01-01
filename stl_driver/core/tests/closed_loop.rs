@@ -1953,3 +1953,126 @@ fn recovers_a_time_headway_after_a_cut_in() {
         "free by {free_by:?}"
     );
 }
+
+/// How a pass from rest round a pedestrian under a reported range went
+/// ([`pass_a_pedestrian_from_rest_seen_to`]).
+#[derive(Debug)]
+struct SeenPass {
+    final_x: f64,
+    /// Where along the road the ego's rear got past the pedestrian's
+    /// front, and its speed then.
+    let_go: Option<(f64, f64)>,
+    /// Where it was back within `lane_change_settled_m` of its lane's
+    /// centre after that.
+    back_x: Option<f64>,
+    /// The sight the way round was last reckoned to need while held.
+    sight_needed: Option<f64>,
+}
+
+/// An ego at rest on an empty straight road posted at `limit_mps`, a
+/// pedestrian standing still `ped_x` ahead of its rig and `ped_y` left of
+/// the lane's centre, the runtime reporting road users as far as
+/// `range_m`; driven for `steps` policy steps as [`pass_a_pedestrian`]
+/// drives it.
+fn pass_a_pedestrian_from_rest_seen_to(
+    config: StlDriverConfig,
+    ped_x: f64,
+    ped_y: f64,
+    limit_mps: f64,
+    range_m: f64,
+    steps: usize,
+) -> SeenPass {
+    let limits = config.limits.clone();
+    let settled = config.signalling.lane_change_settled_m;
+    let ego_rear = limits.ego_length_m / 2.0 - limits.ego_rear_axle_to_centre_m;
+    let ped_size = [0.33, 0.33];
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 0.0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = limit_mps;
+    let (mut y, mut yaw) = (0.0f64, 0.0f64);
+    let mut run = SeenPass {
+        final_x: 0.0,
+        let_go: None,
+        back_x: None,
+        sight_needed: None,
+    };
+    for _ in 0..steps {
+        let mut input = world.input();
+        input.actor_range_m = Some(range_m);
+        let (sin, cos) = yaw.sin_cos();
+        let to_rig = |px: f64, py: f64| {
+            let (dx, dy) = (px - world.x, py - y);
+            [cos * dx + sin * dy, -sin * dx + cos * dy]
+        };
+        input.route = (0..80)
+            .map(|i| {
+                let r = to_rig(world.x + i as f64 * 2.0, 0.0);
+                [r[0], r[1], 0.0]
+            })
+            .collect();
+        input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(ped_x, ped_y, 0.0, 0.0),
+            velocity_mps: [0.0, 0.0, 0.0],
+            size_m: ped_size,
+            heading_unknown: false,
+            pedestrian: true,
+            two_wheeler: false,
+            static_object: false,
+        }];
+        let output = driver.step(&input);
+        if let Some(needed) = output.scalar("pass_sight_needed_m") {
+            run.sight_needed = Some(needed);
+        }
+        let first = output.trajectory[0];
+        let x0 = world.x;
+        world.advance(&output);
+        world.x = x0 + cos * first.x - sin * first.y;
+        y += sin * first.x + cos * first.y;
+        yaw += first.yaw;
+        if run.let_go.is_none() && world.x - ego_rear > ped_x + ped_size[0] / 2.0 {
+            run.let_go = Some((world.x, world.speed));
+        }
+        if run.let_go.is_some() && run.back_x.is_none() && y.abs() < settled {
+            run.back_x = Some(world.x);
+        }
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// From rest 10 m behind a pedestrian at the lane's edge on a 60 km/h
+/// road, road users reported as far as 300 m (the runtime's default
+/// `actor_horizon_m`): the pass is let go of at the speed the ego has
+/// got to by then, and the plans settle it back onto the route over as
+/// far as a plan does at that speed, not the cruise speed's 44 m. The way
+/// round, reckoned so, needs less than the range, and the ego goes round
+/// -- back in its lane by then. (Reckoned at the cruise speed, it needed
+/// more than 300 m of sight, and the ego waited behind the pedestrian for
+/// good.)
+#[test]
+fn goes_round_a_pedestrian_from_rest_with_the_sight_the_runtime_gives() {
+    let mut config = bus();
+    config.limits.max_accel_mps2 = 1.0;
+    config.limits.pace_accel_mps2 = 1.0;
+    let (ped_x, limit, range) = (10.0, 16.7, 300.0);
+    let run = pass_a_pedestrian_from_rest_seen_to(config.clone(), ped_x, 1.7, limit, range, 400);
+    assert!(
+        run.final_x > ped_x + 40.0,
+        "stuck behind the pedestrian: {run:?}"
+    );
+    let (let_go_x, speed) = run.let_go.expect("never got past the pedestrian");
+    let back_x = run.back_x.expect("never got back into its lane");
+    let settle = stl_driver_core::rollout::offset_settle_at_m(&config, speed);
+    assert!(
+        back_x <= let_go_x + settle,
+        "back in its lane later than reckoned: {run:?}, settle {settle}"
+    );
+    if let Some(needed) = run.sight_needed {
+        assert!(needed <= range, "held for sight: {run:?}");
+    }
+}

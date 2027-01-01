@@ -1452,19 +1452,26 @@ while the oncoming car went by.
 How long the ego is out of its lane follows from the pass itself
 (`PassSweep`), not from a fixed time.  The pass lets go of the vehicle once
 the ego's rear is past its front, and the plans then bring the ego back onto
-the route over `max(8 m, cruise_speed_mps x horizon)` (32 m by default, how
-far a plan's lateral offset takes to settle).  The time to cover that from
+the route over as far as a plan's lateral offset takes to settle at the
+speed the ego can have there, speeding up as fast as a plan may go:
+`max(8 m, speed x horizon)`, and no more than `cruise_speed_mps x horizon`
+(32 m by default).  The time to cover that from
 where the ego is, at the pace `makes_progress` expects (speeding up at
 `pace_accel_mps2` to the target speed, never reckoned below
 `creep_speed_mps`), is the time looked over, plus one plan horizon: until
 then the plans see whatever comes within that horizon, and an ego still
-out of its lane stops for it there rather than get back.  How far the ego
+out of its lane stops for it there rather than get back.  Reckoned at
+the cruise speed whatever the speed, a pass from rest round a pedestrian --
+let go of at little more than walking pace, back in its lane a few metres
+on -- was taken to keep the ego out of it seconds longer than it does, and
+waited for good for a sight of the road beyond what the runtime reports
+(below).  How far the ego
 can have got by a time is reckoned as fast as a plan may go (the envelope's
 highest acceleration, to `speed_tolerance_mps` over the target).  With the
 default settings, from rest just behind a parked car, the time is about
-12.5 s and the band reaches about 51 m ahead, so an oncoming car holds the
-pass while its centre is within about `54 m + 12.5 s x its speed`: 154 m at
-8 m/s, 228 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
+12.3 s and the band reaches about 50 m ahead, so an oncoming car holds the
+pass while its centre is within about `53 m + 12.3 s x its speed`: 151 m at
+8 m/s, 225 m at 13.9 m/s (`the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane`
 asserts these).  A blocked pass reports the time as `pass_horizon_s` and
 how far ahead the ego is back in its lane as `pass_back_m`.
 
@@ -1479,8 +1486,8 @@ the range -- its centre there, 5 m long -- coming at the posted speed limit
 would come within the clearance of the band's far end before the time
 looked over is up.  That is the band's reach, the clearance and half the
 car, plus the time looked over times the limit: from rest just behind a
-parked car, with the default settings, about `54 m + 12.5 s x limit`, 228 m
-at 13.9 m/s and 158 m at 8.33 m/s.  Where the road gives no limit (0,
+parked car, with the default settings, about `53 m + 12.3 s x limit`, 225 m
+at 13.9 m/s and 156 m at 8.33 m/s.  Where the road gives no limit (0,
 unknown), unseen traffic is reckoned at the fastest the driver would itself
 go without one, its cruise speed or `default_speed_limit_mps` (13.9 m/s),
 whichever is faster: it gives traffic no less than it gives itself, and
@@ -1496,7 +1503,7 @@ range (and the 150 m it was):
 
 | Where the ego sets out from | 13.9 m/s | 8.33 m/s |
 |---|---|---|
-| At rest just behind the parked car | 228 m | 158 m |
+| At rest just behind the parked car | 225 m | 156 m |
 | Rolling up at the cruise speed | 231 m | -- |
 | At rest where it waits (`hold_back_m`, about 24 m behind the car's rear) | 268 m | 189 m |
 

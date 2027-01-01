@@ -1683,8 +1683,16 @@ fn parked_from_10_m(front_m: f64) -> Obstacle {
 /// speed `config`'s cruise speed.
 fn pass_sweep_from(config: &StlDriverConfig, speed: f64, front_m: f64) -> PassSweep {
     let geometry = PassGeometry::new(config);
-    let back = pass_back_m(config, &geometry, 0.0, &parked_from_10_m(front_m));
-    PassSweep::new(config, 0.0, back, speed, config.cruise_speed_mps)
+    let target = config.cruise_speed_mps;
+    let back = pass_back_m(
+        config,
+        &geometry,
+        0.0,
+        &parked_from_10_m(front_m),
+        speed,
+        target,
+    );
+    PassSweep::new(config, 0.0, back, speed, target)
 }
 
 #[test]
@@ -1693,12 +1701,23 @@ fn the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane() {
     let geometry = PassGeometry::new(&config);
     let plan_s = config.horizon.duration_s();
     // From rest: back in its lane once its rear is past the car and its
-    // plans have settled back onto the route, 32 m on (8 m/s x 4 s); got
-    // to speeding up at the pace to the cruise speed; and a plan horizon
-    // on, as far as its plans see.
+    // plans have settled back onto the route, as far on as a plan settles
+    // at the speed the ego can have there -- speeding up as fast as a plan
+    // may -- in a plan horizon: short of the 32 m (8 m/s x 4 s) it settles
+    // over at the cruise speed. Got to speeding up at the pace to the
+    // cruise speed; and a plan horizon on, as far as its plans see.
     let sweep = pass_sweep_from(&config, 0.0, 14.0);
-    let back = 14.0 + geometry.ego_rear_m + 32.0;
+    let let_go = 14.0 + geometry.ego_rear_m;
+    let there = (2.0 * config.limits.plan_accel_envelope().1 * let_go).sqrt();
+    assert!(there < config.cruise_speed_mps, "{there}");
+    let back = let_go + there * plan_s;
     close(sweep.back_m, back, 1e-12);
+    // Rolling up at the cruise speed, it settles over the 32 m.
+    close(
+        pass_sweep_from(&config, 8.0, 14.0).back_m,
+        let_go + 32.0,
+        1e-12,
+    );
     let pace = config.limits.pace_accel_mps2;
     let ramp_s = 8.0 / pace;
     let ramp_m = 0.5 * pace * ramp_s * ramp_s;
@@ -1724,14 +1743,14 @@ fn the_way_round_is_looked_over_until_the_ego_is_back_in_its_lane() {
     assert!(sweep.reach_m(2.0) > 0.0 && sweep.reach_m(2.0) < 4.0 + 1e-9);
     close(sweep.reach_m(sweep.horizon_s), back, 1e-12);
     // The numbers `docs/RULES.md` quotes, with the default settings: about
-    // 12.5 s looked over, and a 4.6 m car's centre held within about 54 m
-    // ahead (the band's 51.3 m -- to the ego's front bumper and
+    // 12.3 s looked over, and a 4.6 m car's centre held within about 53 m
+    // ahead (the band's 49.8 m -- to the ego's front bumper and
     // `collision_margin_m` -- half the car and `collision_margin_m`).
-    close(sweep.horizon_s, 12.5, 0.05);
-    close(back + geometry.ego_ahead_m, 51.3, 0.1);
+    close(sweep.horizon_s, 12.35, 0.05);
+    close(back + geometry.ego_ahead_m, 49.8, 0.1);
     close(
         back + geometry.ego_ahead_m + 2.3 + config.limits.clearance_m(),
-        54.2,
+        52.7,
         0.1,
     );
 }
@@ -1769,14 +1788,14 @@ fn the_sight_a_pass_needs_is_its_band_and_how_far_unseen_traffic_comes() {
         10.0 * sweep.horizon_s,
         1e-9,
     );
-    // The numbers `docs/RULES.md` quotes: about 228 m at 13.9 m/s, within
+    // The numbers `docs/RULES.md` quotes: about 225 m at 13.9 m/s, within
     // the default `actor_horizon_m` of 300 m and beyond the 150 m it was;
-    // about 158 m at 8.33 m/s (30 km/h), beyond 150 m too.
+    // about 156 m at 8.33 m/s (30 km/h), beyond 150 m too.
     let at_50_kmh = sweep.sight_needed_m(&geometry, 13.9);
-    close(at_50_kmh, 228.0, 1.0);
+    close(at_50_kmh, 224.6, 1.0);
     assert!(at_50_kmh < 300.0 && at_50_kmh > 150.0, "{at_50_kmh}");
     let at_30_kmh = sweep.sight_needed_m(&geometry, 8.33);
-    close(at_30_kmh, 158.0, 1.0);
+    close(at_30_kmh, 155.8, 1.0);
     assert!(at_30_kmh > 150.0, "{at_30_kmh}");
     // Waiting where a pass from rest still takes its whole shift on
     // (`hold_back_m`, about 24 m behind a 4.6 m car's rear with the
@@ -1793,8 +1812,8 @@ fn the_sight_a_pass_needs_is_its_band_and_how_far_unseen_traffic_comes() {
     };
     let station0 = car.rear_m - geometry.hold_back_m(&car, &defaults.passing);
     close(car.rear_m - station0, 23.7, 0.1);
-    let back = pass_back_m(&defaults, &geometry, station0, &car);
     let cruise = defaults.cruise_speed_mps;
+    let back = pass_back_m(&defaults, &geometry, station0, &car, 0.0, cruise);
     let waiting = PassSweep::new(&defaults, station0, back, 0.0, cruise);
     let waiting_50_kmh = waiting.sight_needed_m(&geometry, 13.9);
     close(waiting_50_kmh, 268.0, 1.0);
@@ -1803,6 +1822,7 @@ fn the_sight_a_pass_needs_is_its_band_and_how_far_unseen_traffic_comes() {
         "{waiting_50_kmh}"
     );
     close(waiting.sight_needed_m(&geometry, 8.33), 188.6, 1.0);
+    let back = pass_back_m(&defaults, &geometry, station0, &car, cruise, cruise);
     let rolling = PassSweep::new(&defaults, station0, back, cruise, cruise);
     let at_speed = rolling.sight_needed_m(&geometry, 13.9);
     close(at_speed, 231.3, 1.0);
@@ -1823,9 +1843,9 @@ fn the_default_actor_range_covers_a_pass_from_where_the_ego_waits() {
         ..obstacle(30.0, 34.6, 0.9, 0.9, 1.0)
     };
     let station0 = car.rear_m - geometry.hold_back_m(&car, &defaults.passing);
-    let back = pass_back_m(&defaults, &geometry, station0, &car);
     let limit = 13.9;
     let target = defaults.target_speed_mps(limit, None);
+    let back = pass_back_m(&defaults, &geometry, station0, &car, 0.0, target);
     let sweep = PassSweep::new(&defaults, station0, back, 0.0, target);
     let shift = pass_shift(&car, &geometry, 0.0, &defaults.passing);
     let clear = |range_m: f64| {
@@ -1902,7 +1922,7 @@ fn a_pass_waits_while_the_road_it_needs_is_beyond_the_actor_range() {
         unseen_speed_mps: config.unseen_traffic_speed_mps(0.0),
     };
     assert!(!way_round_clear_seen(&config, &[], Some(&unknown)));
-    // On a 30 km/h road the 158 m needed is beyond 150 m, within 160 m;
+    // On a 30 km/h road the 156 m needed is beyond 150 m, within 160 m;
     // on a 20 km/h one, within 150 m.
     let slow = |range_m: f64, limit_mps: f64| Sight {
         range_m,
