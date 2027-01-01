@@ -52,6 +52,7 @@ from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # 
 import lanelet2.core
 import lanelet2.geometry
 
+from ..coordinate.map_cache import loaded_maps
 from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
@@ -1836,8 +1837,8 @@ class MapFeatures:
         return sorted(found.values(), key=lambda c: (c[1], int(c[0].id)))
 
 
-#: The last map's :class:`MapFeatures` (one slot, keyed by the map):
-#: :func:`map_features`.
+#: The :class:`MapFeatures` of the last map that is not a shared one (one
+#: slot, keyed by the map): :func:`map_features`.
 _FEATURES: list[MapFeatures] = []
 
 
@@ -1850,17 +1851,29 @@ def map_features(
     constraints, the loaded map's ``MapManager.features`` -- so its stop
     lines, traffic side and per-lanelet caches are read once.
 
-    One map at a time: asking for another lets the last one's go.  Its
+    Kept with a map this process shares
+    (:mod:`~..coordinate.map_cache`), for as long as it does.  Of other
+    maps, one at a time: asking for another lets the last one's go.  Its
     routing graph is *routing_graph*, or one made only when the features
     are (:func:`~..coordinate.map_manager.create_routing_graph`).
     """
+
+    def build() -> MapFeatures:
+        graph = routing_graph
+        if graph is None:
+            from ..coordinate.map_manager import (  # noqa: PLC0415
+                create_routing_graph,
+            )
+
+            graph = create_routing_graph(lanelet_map)
+        return MapFeatures(lanelet_map, graph)
+
+    shared = loaded_maps.derived(lanelet_map, "features", build)
+    if shared is not None:
+        return shared
     if _FEATURES and _FEATURES[0].map is lanelet_map:
         return _FEATURES[0]
-    if routing_graph is None:
-        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
-
-        routing_graph = create_routing_graph(lanelet_map)
-    held = MapFeatures(lanelet_map, routing_graph)
+    held = build()
     _FEATURES[:] = [held]
     return held
 

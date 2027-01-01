@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 # ``_parse_geo_reference`` moved to `projection`, beside `map_origin`, which is
 # the only thing that consults it now.  Re-exported because it is the
 # geoReference parser this package has always offered under this name.
+from .map_cache import loaded_maps
 from .projection import (
     LOCAL_XY,
     PROJECTOR_INFO_FILENAME,
@@ -747,14 +748,24 @@ def build_routing_graph(
     lanelet_map: lanelet2.core.LaneletMap, participant: str
 ) -> lanelet2.routing.RoutingGraph:
     """A routing graph of *lanelet_map* for *participant*
-    (``lanelet2.traffic_rules.Participants``), by German traffic rules."""
+    (``lanelet2.traffic_rules.Participants``), by German traffic rules.
+
+    Built once per participant for a map this process shares
+    (:mod:`.map_cache`), and then shared as the map is; built anew for any
+    other."""
     import lanelet2.routing
     import lanelet2.traffic_rules
 
-    rules = lanelet2.traffic_rules.create(
-        lanelet2.traffic_rules.Locations.Germany, participant
+    def build() -> lanelet2.routing.RoutingGraph:
+        rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany, participant
+        )
+        return lanelet2.routing.RoutingGraph(lanelet_map, rules)
+
+    shared = loaded_maps.derived(
+        lanelet_map, ("routing_graph", str(participant)), build
     )
-    return lanelet2.routing.RoutingGraph(lanelet_map, rules)
+    return build() if shared is None else shared
 
 
 def create_routing_graph(

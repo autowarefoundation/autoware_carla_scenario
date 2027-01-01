@@ -322,7 +322,6 @@ def _route(spec: str, items: Sequence[str], as_json: bool) -> int:
         print("scenario-odd: route: name a scenario config", file=sys.stderr)  # noqa: T201
         return 2
 
-    maps: dict[Any, tuple[Any, Any]] = {}
     routes = []
     failed: list[tuple[str, str]] = []
     for name in names:
@@ -340,11 +339,9 @@ def _route(spec: str, items: Sequence[str], as_json: bool) -> int:
             run._check_scenario_config(cfg)
             route = run.build_planned_route(cfg, name)
             paths = resolve_map_paths(cfg.map)
-            key = (paths.lanelet2_path, paths.xodr_path, paths.projector_type)
-            if key not in maps:
-                lanelet_map = load_map(paths)
-                maps[key] = (lanelet_map, create_routing_graph(lanelet_map))
-            lanelet_map, graph = maps[key]
+            # Both are kept for the next scenario on the same map.
+            lanelet_map = load_map(paths)
+            graph = create_routing_graph(lanelet_map)
             routes.append(
                 plan_route_coverage(
                     odd, route, lanelet_map=lanelet_map, routing_graph=graph
