@@ -1475,3 +1475,111 @@ class TestTheRoadsAreChosenTogether:
 
         assert to_opendrive(point).road_id == "657"
         assert set(roads_holding(point)) == {"655", "656", "657"}
+
+    @staticmethod
+    def _driving(
+        lanelet_id: int, speed: float
+    ) -> "tuple[CarlaWorldPose, float, float]":
+        """Return a lanelet's midpoint and a velocity along the lanelet."""
+        at = _midpoint(lanelet_id)
+        heading = math.radians(at.yaw)
+        return at, speed * math.cos(heading), speed * math.sin(heading)
+
+    @pytest.mark.parametrize(
+        ("follower", "leader", "expected"),
+        [
+            # Read 194 s and 181 s when the rate was read on the nearest road,
+            # which crosses the follower's way, and the gap on the other.
+            (412, 180, 4.04),
+            (401, 195, 7.85),
+        ],
+    )
+    def test_a_headway_covers_the_gap_at_the_rate_on_the_road_chosen(
+        self, loaded_map: MapManager, follower: int, leader: int, expected: float
+    ) -> None:
+        at, vx, vy = self._driving(follower, 10.0)
+        world = _world(
+            _actor("Ego", at, velocity=(vx, vy)), _actor("npc1", _midpoint(leader))
+        )
+        headway = TimeHeadwayCondition(
+            source="Ego",
+            target="npc1",
+            value=1.0,
+            rule=ComparisonRule.LESS_THAN,
+            coordinate_system=DistanceCoordinateSystem.LANE,
+            label="lane",
+        )
+
+        assert headway._measure(world, 1.0) == pytest.approx(expected, abs=0.05)
+
+    def test_a_pedestrian_s_threat_is_measured_on_the_roads_chosen(
+        self, loaded_map: MapManager
+    ) -> None:
+        """``road_threat`` answers as ``lane_separation`` and
+        ``lane_closing_speed`` do: on the nearest roads, a vehicle inside the
+        junction and a pedestrian beyond it were joined by no chain."""
+        from autoware_carla_scenario.actions._road_threat import road_threat
+
+        at, vx, vy = self._driving(412, 10.0)
+        walker = _midpoint(180)
+        vehicle = MagicMock()
+        vehicle.id = 7
+        vehicle.get_location.return_value = carla.Location(at.x, at.y, at.z)
+        vehicle.get_velocity.return_value = carla.Vector3D(vx, vy, 0.0)
+        world = MagicMock()
+        world.get_actors.return_value.filter.side_effect = (
+            lambda pattern: [vehicle] if pattern == "vehicle.*" else []
+        )
+        location = carla.Location(walker.x, walker.y, walker.z)
+        source = CarlaWorldPose(x=at.x, y=at.y, z=at.z, yaw=0.0)
+        target = CarlaWorldPose(x=walker.x, y=walker.y, z=walker.z, yaw=0.0)
+        separation = lane_separation(source, target)
+        closing = lane_closing_speed(source, vx, vy, target, 0.0, 0.0)
+        assert separation is not None and closing is not None
+        assert separation == pytest.approx(40.40, abs=0.05)
+        assert closing > 0.0
+
+        assert road_threat(world, location, 0.0, 0.0, 45.0, None) == (
+            f"vehicle 7 {separation:.1f} m away along the road"
+        )
+        assert road_threat(world, location, 0.0, 0.0, 10.0, 5.0) == (
+            f"vehicle 7 {separation / closing:.1f} s away along the road"
+        )
+
+    @pytest.mark.parametrize(("follower", "leader"), [(302, 299), (305, 294)])
+    def test_pairs_that_disagree_which_way_the_leader_lies_do_not_measure(
+        self, loaded_map: MapManager, follower: int, leader: int
+    ) -> None:
+        """The best pair ran backwards through the junction, and read the
+        leader as about 40 m behind; a pair about as good reads it ahead.
+        Which is right the points cannot say, so neither answers."""
+        source, target = _midpoint(follower), _midpoint(leader)
+
+        assert lane_offset(source, target) is None
+        assert lane_offset(target, source) is None
+
+    def test_a_refused_junction_crossing_leaves_the_pairs_that_cross_none(
+        self, loaded_map: MapManager
+    ) -> None:
+        """With ``across_junctions=False`` the pair is chosen among those
+        whose chain crosses no junction, not refused because a pair that
+        does was shorter."""
+        source, target = _midpoint(564), _midpoint(3001276)
+        placed = lane_distance._placed(source, target)
+        # The best pair of all crosses a junction.
+        assert placed is not None and placed[2].through_junction
+        sources = lane_distance._placements(source)
+        targets = lane_distance._placements(target)
+        crossing_none = [
+            found.distance
+            for s in sources
+            for t in targets
+            for found in [lane_distance._reach(s, t)]
+            if found is not None and not found.through_junction
+        ]
+        # Otherwise this proves nothing.
+        assert crossing_none
+
+        assert lane_separation(source, target, across_junctions=False) == (
+            pytest.approx(min(crossing_none), abs=1e-6)
+        )

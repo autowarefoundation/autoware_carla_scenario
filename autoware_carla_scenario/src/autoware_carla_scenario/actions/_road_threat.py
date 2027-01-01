@@ -20,8 +20,8 @@ from ..coordinate.lane_distance import (
     _MIN_STRETCH,
     _NEAR_ZERO,
     _along_s,
-    _project,
-    _reach,
+    _choose,
+    _placements,
 )
 from ..coordinate.poses import CarlaWorldPose, OpenDrivePose
 from ..utils.clearance import HIDDEN_BELOW_M
@@ -81,21 +81,20 @@ def road_threat(
     :func:`~..coordinate.lane_distance.lane_separation`'s and
     :func:`~..coordinate.lane_distance.lane_closing_speed`'s, worked out from
     their own steps so that what does not change between vehicles is done
-    once a call (#2336): the pedestrian is projected onto the road once, and
-    its speed along the road read once, not for every vehicle; each vehicle
-    is projected once, and the chain between the two walked once, for both
-    the separation and the closing speed.  Every step is deterministic, so
-    the answers are the same.
+    once a call (#2336): the pedestrian is placed on the roads it could be on
+    once, and its speed along each road read once, not for every vehicle;
+    each vehicle is placed once, and the two roads chosen together once
+    (:func:`~..coordinate.lane_distance._choose`, #2908), for both the
+    separation and the closing speed.  Every step is deterministic, so the
+    answers are the same.
     """
     if distance_m is None and ttc_s is None:
         return None
     target = CarlaWorldPose(x=location.x, y=location.y, z=location.z, yaw=0.0)
-    # The pedestrian's projection and speed along the road, each worked out
-    # the first time a vehicle needs it.
-    target_projected = False
-    target_od: Optional[OpenDrivePose] = None
-    target_read = False
-    target_along: Optional[float] = None
+    # The roads the pedestrian could be on, and its speed along each, worked
+    # out the first time a vehicle needs them.
+    target_placements: Optional[list[OpenDrivePose]] = None
+    target_along: dict[str, Optional[float]] = {}
     # A bound on how fast any vehicle can close on it, for the TTC: a speed
     # along the road is the rate of ``s``, ``speed * cos(angle) / (1 -
     # curvature * t)`` (``_along_s``), and ``_along_s`` reads none where that
@@ -129,19 +128,15 @@ def road_threat(
             )
         if distance_m is None and not can_close:
             continue  # nothing it could threaten by
-        if not target_projected:
-            target_od = _project(target)
-            target_projected = True
-        if target_od is None:
+        if target_placements is None:
+            target_placements = _placements(target)
+        if not target_placements:
             continue  # lane_separation: no measurement
-        on_road: OpenDrivePose = target_od
         source = CarlaWorldPose(x=at.x, y=at.y, z=at.z, yaw=0.0)
-        source_od = _project(source)
-        if source_od is None:
+        placed = _choose(_placements(source), target_placements)
+        if placed is None:
             continue
-        found = _reach(source_od, on_road)
-        if found is None:
-            continue
+        source_od, target_od, found = placed
         separation = found.distance
         if distance_m is not None and separation <= distance_m:
             return f"vehicle {vehicle.id} {separation:.1f} m away along the road"
@@ -150,18 +145,21 @@ def road_threat(
         if not can_close:
             continue
         threshold: float = ttc_s
-        # lane_closing_speed, from the same projections and chain.
+        # lane_closing_speed, from the same roads and chain: each speed on the
+        # road its entity was placed on.
         if found.distance < _NEAR_ZERO:
             continue
-        source_along = _along_s(source, driving_x, driving_y)
-        if not target_read:
-            target_along = _along_s(target, walking_x, walking_y)
-            target_read = True
-        if source_along is None or target_along is None:
+        source_along = _along_s(source, driving_x, driving_y, road_id=source_od.road_id)
+        if target_od.road_id not in target_along:
+            target_along[target_od.road_id] = _along_s(
+                target, walking_x, walking_y, road_id=target_od.road_id
+            )
+        walking_along = target_along[target_od.road_id]
+        if source_along is None or walking_along is None:
             continue
         source_sign = 1.0 if found.forward else -1.0
         target_sign = 1.0 if found.target_forward else -1.0
-        closing = source_sign * source_along - target_sign * target_along
+        closing = source_sign * source_along - target_sign * walking_along
         if closing < _CLOSING_SPEED_EPSILON:
             continue
         ttc = separation / closing

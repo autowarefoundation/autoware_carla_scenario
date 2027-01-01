@@ -126,12 +126,10 @@ def lane_separation(
         Metres along the road, or ``None`` when there is no such measurement
         (see :func:`lane_gap` for what those cases are).
     """
-    placed = _placed(source, target)
+    placed = _placed(source, target, across_junctions=across_junctions)
     if placed is None:
         return None
     _source_od, _target_od, reach = placed
-    if reach.through_junction and not across_junctions:
-        return None
     return reach.distance
 
 
@@ -181,9 +179,30 @@ def lane_gap(
     Returns:
         The signed along-road distance in metres, or ``None``.
     """
+    found = _gap_on_road(
+        source, travel_x, travel_y, target, across_junctions=across_junctions
+    )
+    return None if found is None else found[0]
+
+
+def _gap_on_road(
+    source: CarlaWorldPose,
+    travel_x: float,
+    travel_y: float,
+    target: CarlaWorldPose,
+    *,
+    across_junctions: bool = True,
+) -> "Optional[tuple[float, OpenDrivePose]]":
+    """Return :func:`lane_gap`, and the road the source was placed on for it.
+
+    A caller that goes on to read the source's motion along the road -- a
+    headway covers the gap at the rate the source's ``s`` changes -- must
+    read it on that road (``_along_s(..., road_id=...)``): the roads are
+    chosen together (:func:`_placed`), so the nearest road may be another.
+    """
     if math.hypot(travel_x, travel_y) < _NEAR_ZERO:
         return None
-    placed = _placed(source, target)
+    placed = _placed(source, target, across_junctions=across_junctions)
     if placed is None:
         return None
     source_od, _target_od, reach = placed
@@ -195,15 +214,13 @@ def lane_gap(
         # Moving, but square across the road: no progress along it to measure
         # a gap in front of.
         return None
-    if reach.through_junction and not across_junctions:
-        return None
 
     # `reach.forward` is where the target lies in the source road's own `s`;
     # `along` is which way the source is driving in it.  Ahead is when the two
     # agree.
     driving_forward = along > 0
     sign = 1.0 if reach.forward == driving_forward else -1.0
-    return sign * reach.distance
+    return sign * reach.distance, source_od
 
 
 def lane_offset(
@@ -279,12 +296,10 @@ def lane_closing_speed(
         (:data:`_MIN_STRETCH`), or when they are level along it -- with no
         separation there is no direction to close along.
     """
-    placed = _placed(source, target)
+    placed = _placed(source, target, across_junctions=across_junctions)
     if placed is None:
         return None
     source_od, target_od, reach = placed
-    if reach.through_junction and not across_junctions:
-        return None
     if reach.distance < _NEAR_ZERO:
         # Level along the road: no separation, so no direction to close along.
         return None
@@ -404,21 +419,29 @@ def _placements(pose: CarlaWorldPose) -> "list[OpenDrivePose]":
 #: A point in a junction lies on several connecting roads, and most pairs of
 #: them are joined somehow; the nearest road is where the vehicle most likely
 #: is, so another has to earn its place by a chain shorter by more than this.
-#: Where the nearest roads are the wrong ones they are joined only the long
-#: way round -- around the block, or back through the junction -- and on this
-#: project's fixture the chain through the right road is at least 18 m
-#: shorter.  Where they are the right ones, a crossing or parallel connecting
-#: road, or the reversed road overlapping this one, can still cut the corner,
-#: by at most 7.4 m for one entity moved and 21.3 m for both.  Over the
-#: fixture's 2053 lanelet pairs (#2908) every cost from 11 m to 18 m makes the
-#: same choices, and this is the middle of that range.  It also keeps the
-#: nearest road on a seam, which the road on the far side holds as well, and
-#: where the chains differ by the centimetres their ends lie apart.
+#:
+#: The figures below come from this project's nishishinjuku fixture map
+#: (``data/nishishinjuku_carla.xodr``, #2908).  Where the nearest roads are
+#: the wrong ones they are joined only the long way round -- around the
+#: block, or back through the junction -- and the chain through the right
+#: road is at least 18 m shorter.  Where they are the right ones, a crossing
+#: or parallel connecting road, or the reversed road overlapping this one, can
+#: still cut the corner, by at most 7.4 m for one entity moved and 21.3 m for
+#: both.  Over the fixture's 2053 lanelet pairs every cost from 11 m to 18 m
+#: makes the same choices, and this is the middle of that range.  The value
+#: was checked on CARLA's Town10HD_Opt.xodr as well.
+#:
+#: It also keeps the nearest road on a seam, which the road on the far side
+#: holds as well, and where the chains differ by the centimetres their ends
+#: lie apart.
 _PLACEMENT_COST_M = 15.0
 
 
 def _placed(
-    source: CarlaWorldPose, target: CarlaWorldPose
+    source: CarlaWorldPose,
+    target: CarlaWorldPose,
+    *,
+    across_junctions: bool = True,
 ) -> "Optional[tuple[OpenDrivePose, OpenDrivePose, _Reach]]":
     """Place both entities on roads, choosing the two roads **together**.
 
@@ -433,38 +456,101 @@ def _placed(
     only guess -- but the link graph can: a route through a junction exists
     for only one of them.
 
-    So every pair of roads holding the two points (:func:`_placements`) is
-    measured, and the pair whose chain is **shortest** answers -- the rule
-    :func:`_reach` applies among the chains between two roads -- with
-    :data:`_PLACEMENT_COST_M` added for each entity placed off its nearest
-    road.  Where each point lies on one road, or the nearest pair is joined
-    and no other is much shorter, the answer is the nearest pair's, as it was
-    when the two were placed independently.
+    The choice itself is :func:`_choose`'s, over every road holding each point
+    (:func:`_placements`).
+
+    Args:
+        across_junctions: Whether a chain through a junction may answer.
+            ``False`` chooses among the pairs whose chain crosses none, so a
+            pair that does not is not refused because another that does was
+            shorter.
 
     Returns:
         ``(source on its road, target on its road, how one reaches the
-        other)``, or ``None`` when either cannot be placed or no pair of their
-        roads is joined within :data:`_MAX_CHAIN_METRES`.
+        other)``, or ``None`` when either cannot be placed, no pair of their
+        roads is joined within :data:`_MAX_CHAIN_METRES`, or the pairs that
+        are disagree about which way the target lies (:func:`_choose`).
     """
-    sources = _placements(source)
-    targets = _placements(target)
+    return _choose(
+        _placements(source), _placements(target), across_junctions=across_junctions
+    )
+
+
+def _choose(
+    sources: "list[OpenDrivePose]",
+    targets: "list[OpenDrivePose]",
+    *,
+    across_junctions: bool = True,
+) -> "Optional[tuple[OpenDrivePose, OpenDrivePose, _Reach]]":
+    """Choose the roads two entities are on, from where each could be.
+
+    *sources* and *targets* are :func:`_placements`: every road each point
+    lies on, its nearest first.  Every pair is measured, and the pair whose
+    chain is **shortest** answers -- the rule :func:`_reach` applies among the
+    chains between two roads -- with :data:`_PLACEMENT_COST_M` added for each
+    entity placed off its nearest road.  Where each point lies on one road, or
+    the nearest pair is joined and no other is much shorter, the answer is the
+    nearest pair's, as it was when the two were placed independently.
+
+    Where the pairs about as good as the best -- within
+    :data:`_PLACEMENT_COST_M` of its cost -- disagree about which way the
+    target lies from the source, there is no measurement: the point alone
+    cannot say which is right, and a number with the wrong sign is worse than
+    none, since a caller cannot tell it from the right one.  The direction is
+    the way the chain leaves the source, in the map's plane, so it needs no
+    heading and asks the same of every caller.  On the nishishinjuku fixture
+    it refuses the two junctions where the best pair ran backwards (lanelet
+    302 to 299 and 305 to 294, either way round); over its 2053 lanelet pairs
+    measured both ways, it also refuses one more wrong result and five right
+    ones.
+
+    A caller placing one entity against many -- a pedestrian against every
+    vehicle -- reads the one's placements once and passes them here.
+    """
     if not sources or not targets:
         return None
 
-    best: "Optional[tuple[OpenDrivePose, OpenDrivePose, _Reach]]" = None
-    best_cost = math.inf
+    measured: "list[tuple[float, OpenDrivePose, OpenDrivePose, _Reach]]" = []
     for source_index, source_od in enumerate(sources):
         for target_index, target_od in enumerate(targets):
             found = _reach(source_od, target_od)
-            if found is None:
+            if found is None or (found.through_junction and not across_junctions):
                 continue
             moved = (source_index > 0) + (target_index > 0)
-            cost = found.distance + _PLACEMENT_COST_M * moved
-            # Strictly less: the nearest pair is measured first, and so keeps
-            # a tie.
-            if cost < best_cost:
-                best, best_cost = (source_od, target_od, found), cost
-    return best
+            measured.append(
+                (
+                    found.distance + _PLACEMENT_COST_M * moved,
+                    source_od,
+                    target_od,
+                    found,
+                )
+            )
+    if not measured:
+        return None
+    # `min` keeps the first of equal costs: the nearest pair is measured first,
+    # and so keeps a tie.
+    best_cost, source_od, target_od, best = min(measured, key=lambda entry: entry[0])
+    way = _leaving(source_od, best)
+    for cost, other_source, _other_target, other in measured:
+        if other is best or cost > best_cost + _PLACEMENT_COST_M:
+            continue
+        other_way = _leaving(other_source, other)
+        if way[0] * other_way[0] + way[1] * other_way[1] < 0.0:
+            return None
+    return source_od, target_od, best
+
+
+def _leaving(source: OpenDrivePose, reach: _Reach) -> "tuple[float, float]":
+    """Return the unit direction, in the map's plane, the chain *reach* leaves
+    *source* in: along its road's ``s`` or against it, as the chain runs."""
+    try:
+        road = MapManager.get_instance().road_network.roads[str(source.road_id)]
+        heading = road.position(source.s)[3]
+    except Exception:
+        # Not a direction any other chain can disagree with.
+        return (0.0, 0.0)
+    sign = 1.0 if reach.forward else -1.0
+    return (sign * math.cos(heading), sign * math.sin(heading))
 
 
 def _travel_on_road(
