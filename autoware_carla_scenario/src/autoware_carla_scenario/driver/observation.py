@@ -1088,8 +1088,11 @@ def _along_the_route_line(
     # Past a line that ends inside the horizon the lane is walked on from its
     # end, the points spaced from the last one sent rather than from the end,
     # so the spacing stays *step* across the seam (#3092).
+    # With an end to walk on from, *start* is *here*: what is left is
+    # counted in whole steps, not from stations, whose round-off would leave
+    # a hair over a step multiple and take one step too many (#3092).
     last_m = start + step * (len(points) - 1)
-    left_m = horizon_m - (last_m - here)
+    left_m = horizon_m - step * (len(points) - 1)
     if (
         route_line.end is not None
         and points
@@ -1098,7 +1101,13 @@ def _along_the_route_line(
     ):
         behind_m = min(max(route_line.length_m - last_m, 0.0), step)
         points.extend(
-            _walked_on(route_line.end, left_m, step, route_roads, behind_m=behind_m)
+            _walked_on(
+                route_line.end,
+                left_m - _SEAM_EPS_M,
+                step,
+                route_roads,
+                behind_m=behind_m,
+            )
         )
     if not points:
         return np.zeros((0, 3))
