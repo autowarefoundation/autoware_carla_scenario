@@ -233,6 +233,8 @@ class IntersectionPassingScenario(BaseScenario):
        (:func:`check_turn_matches_route`).
     4. Registers a pass condition: an :class:`AndCondition` of sticky
        :class:`EntityLanePositionCondition` instances, one per expected road.
+       The road the route ends on counts once the ego's front bumper is on
+       it: an ego sent to the start of it may stop a little short.
     5. If ``min_speed_kmh`` is set, registers a :class:`SpeedCondition` that
        fails the scenario when the ego drops below the threshold.
     6. If ``turn_indicator_before_m`` is set, fails the scenario once the ego,
@@ -334,11 +336,17 @@ class IntersectionPassingScenario(BaseScenario):
         road_ids = route_road_ids(list(cfg.expected_route_lanelet_ids))
 
         # --- Register sticky lane-position conditions ---
+        # The goal is the start of the last lanelet, where the ego's centre
+        # stops, or a little short of it: its front bumper is on the road the
+        # route ends on by then, its centre may never be (#4377).
         sticky_conditions = [
             StickyCondition(
                 EntityLanePositionCondition.anywhere_on_road(
                     EGO_ROLE_NAME,
                     rid,
+                    reference_point=(
+                        "front_bumper" if rid == road_ids[-1] else "origin"
+                    ),
                     label=f"ego_on_road_{rid}",
                 )
             )
@@ -354,6 +362,7 @@ class IntersectionPassingScenario(BaseScenario):
                     EntityLanePositionCondition(
                         EGO_ROLE_NAME,
                         Lanelet2Pose(lanelet_id=last, s=0.0),
+                        reference_point="front_bumper",
                         label=f"ego_on_lanelet_{last}",
                     )
                 )

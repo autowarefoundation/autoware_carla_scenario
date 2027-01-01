@@ -3,9 +3,11 @@ the indicator it must show near the junction, and how often it may steer back.""
 
 from __future__ import annotations
 
+import math
 import unittest.mock
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -360,6 +362,70 @@ def test_a_turn_can_be_passed_on_its_last_lanelet_alone(
     assert turn.passes() == ["ego_on_road_road207_sticky AND ego_on_lanelet_207_sticky"]
     assert turn.inside is not None
     assert turn.inside.args[1] == Lanelet2Pose(lanelet_id=207, s=0.0)
+
+
+@pytest.fixture(scope="module")
+def loaded_map() -> Iterator[None]:
+    from autoware_carla_scenario.coordinate.map_manager import MapManager
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    saved = MapManager._instance
+    MapManager.reset()
+    MapManager.get_instance().initialize(
+        data / "nishishinjuku_carla.xodr", data / "nishishinjuku.osm"
+    )
+    yield
+    MapManager._instance = saved
+
+
+@pytest.mark.parametrize("route", [(411, 207), (460, 265)])
+@pytest.mark.parametrize("short_m", [-0.5, 0.0, 0.05, 0.5, 1.5])
+@pytest.mark.usefixtures("loaded_map")
+def test_an_ego_that_stops_short_of_its_goal_passes(
+    monkeypatch: pytest.MonkeyPatch, route: tuple[int, int], short_m: float
+) -> None:
+    """The goal is the start of the last lanelet, where the ego's centre is
+    sent to stop: one that stops a little short of it has arrived (#4377)."""
+    from autoware_carla_scenario.coordinate.transform import to_carla_world
+
+    monkeypatch.setattr(module, "check_turn_matches_route", lambda *_, **__: None)
+    scenario = IntersectionPassingScenario(
+        EgoConfig(
+            spawn_location=SpawnTransform(carla.Transform(carla.Location())),
+            vehicle_type="vehicle.mini.cooper",
+        ),
+        spawn_pose=Lanelet2Pose(lanelet_id=1, s=5.0),
+        config=IntersectionPassingConfig(
+            expected_route_lanelet_ids=list(route), pass_on_last_lanelet=True
+        ),
+    )
+    scenario.set_client(MagicMock(), 8000)
+    with unittest.mock.patch.object(scenario, "_setup_ego_spawn"):
+        scenario.setup()
+    (passing,) = scenario._pass_conditions
+
+    def stands(pose: Lanelet2Pose, back_m: float = 0.0) -> bool:
+        at = to_carla_world(pose)
+        yaw = math.radians(at.yaw)
+        ego = MagicMock()
+        ego.attributes = {"role_name": "Ego"}
+        location = carla.Location(
+            at.x - back_m * math.cos(yaw), at.y - back_m * math.sin(yaw), at.z
+        )
+        ego.get_location.return_value = location
+        ego.get_transform.return_value = carla.Transform(
+            location, carla.Rotation(yaw=at.yaw)
+        )
+        ego.bounding_box = carla.BoundingBox(
+            carla.Location(0.0, 0.0, 0.7), carla.Vector3D(2.2, 0.9, 0.7)
+        )
+        world = MagicMock()
+        world.get_actors.return_value = [ego]
+        return passing.check(world, 1.0) is not None
+
+    assert not stands(Lanelet2Pose(lanelet_id=route[0], s=1.0))
+    assert scenario.goal_pose is not None
+    assert stands(scenario.goal_pose, short_m)
 
 
 #: Each lanelet's road: 208 continues 207's.
