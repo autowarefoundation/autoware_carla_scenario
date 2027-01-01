@@ -110,8 +110,8 @@ Where the frameworks differ, the document does what ssv2 does:
   offset (`lane_offset_m`; 0 for one that kept an offset). A road user keeps
   an offset from its spawn, and from any action that gives it one: a lane
   change's `targetLaneOffset` or a teleport off the centre, which the
-  TrafficManager keeps until it is given another. An ego no Autoware drives keeps one only along a
-  route; an ego Autoware drives and pedestrians are given none.
+  TrafficManager keeps until it is given another. An ego no Autoware drives
+  keeps one only along a route; an ego Autoware drives and pedestrians are given none.
 * A `ReachPositionCondition` at a `LanePosition` off the centreline (`offset`)
   is a `distance` to that point (its `t`), the straight-line distance ssv2
   measures: not whether the entity is on that lanelet near it, which an entity

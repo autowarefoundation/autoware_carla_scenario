@@ -676,7 +676,7 @@ _LANE_OFFSET_PARAMS = {
 
 def _sets_lane_offset(action_type: str, params: dict[str, Any]) -> bool:
     """Whether an action of *action_type* with *params* leaves its road user
-    off its lane's centre: a non-zero offset, or an expression."""
+    off its lane's centre: a non-zero offset."""
     name = _LANE_OFFSET_PARAMS.get(action_type)
     if name is None:
         return False
@@ -1858,8 +1858,9 @@ class _Translation:
         separately.  ssv2 ends a lane change at its ``targetLaneOffset`` (0
         unless given) and a teleport at the place's offset: not at the
         spawn's, nor at one an earlier action gave, which the traffic backend
-        keeps until given another.  An ego Autoware drives keeps its own place in the lane, and
-        one no Autoware drives keeps a lane offset only along a route."""
+        keeps until given another.  An ego Autoware drives keeps its own
+        place in the lane, and one no Autoware drives keeps a lane offset
+        only along a route."""
         from ..authoring.models import ActionNode  # noqa: PLC0415
 
         kept: set[str] = set()
