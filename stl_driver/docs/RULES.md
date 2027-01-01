@@ -930,7 +930,11 @@ takes its tracking error, and a run driving another vehicle sets the value
 measured on that vehicle in `limits.accel_tracking_error_mps2` (#4321), or
 is refused: the excess of its acceleration over
 the plan's own ceiling (not over the requirement's bound), largest over runs
-that reach that ceiling.
+that reach that ceiling.  `tools/measure_errors.py accel` reads each tick's
+acceleration at the far end of what the trajectory log's rounding allows
+(the log keeps the components and the yaw to the thousandth): a band
+measured finer than the log can be cleared in the log by less than the
+rounding while the unrounded acceleration a requirement checks broke it.
 
 A plan keeps inside them unless no plan that does keeps
 the hard rules over the horizon: the search then tries plans braking down to

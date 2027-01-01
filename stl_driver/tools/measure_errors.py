@@ -779,6 +779,35 @@ def summarise_prediction(rows: list[dict[str, Any]], step_s: float) -> dict[str,
 #: The ticks a 0.5 s persistence spans at 0.05 s a tick.
 PERSISTENCE_TICKS = 11
 
+#: The decimals the trajectory log keeps an actor's state to -- the ego's
+#: acceleration components and its yaw in degrees
+#: (``TrajectoryRecorder._state_value``: to the thousandth).
+LOGGED_DECIMALS = 3
+
+
+def logged_along_bound(ax: float, ay: float, yaw_deg: float) -> float:
+    """How far the acceleration along the heading, read from a log that keeps
+    ``ax``, ``ay`` and the yaw to `LOGGED_DECIMALS`, may lie from the value
+    the run's conditions read (the same CARLA acceleration, unrounded).
+
+    Each logged value is within half a unit ``h`` in its last place of the
+    true one (``h_yaw`` for the yaw, in radians); ``ax cos(yaw) + ay
+    sin(yaw)`` then moves by at most ``h (|cos| + |sin| + 2 h_yaw) +
+    |ay cos - ax sin| h_yaw + (|ax| + |ay|) h_yaw² / 2`` (the heading's
+    cosine and sine each move by at most ``h_yaw``, and by their second order
+    along themselves).
+    A band read to less than that is finer than the log: a run it clears by
+    less can still have broken the requirement it is meant to keep."""
+    half = 0.5 * 10.0**-LOGGED_DECIMALS
+    yaw = math.radians(yaw_deg)
+    c, s = math.cos(yaw), math.sin(yaw)
+    turn = math.radians(half)
+    return (
+        half * (abs(c) + abs(s) + 2.0 * turn)
+        + abs(ay * c - ax * s) * turn
+        + (abs(ax) + abs(ay)) * turn * turn / 2.0
+    )
+
 
 def accel_errors(args: tuple[str, float, float, float | None]) -> dict[str, Any] | None:
     """Per run, the most the acceleration CARLA reports (the ``acceleration``
@@ -787,7 +816,11 @@ def accel_errors(args: tuple[str, float, float, float | None]) -> dict[str, Any]
     ceiling (below its floor) for 0.5 s on end -- the rolling minimum
     (maximum) over the `PERSISTENCE_TICKS` ticks it spans -- leaving out the
     windows where a plan in force was the fallback plan or itself broke
-    ``comfort``. The plan's ceiling is ``max_accel - band``, its floor
+    ``comfort``. Each tick's value is taken at the far end of what the log's
+    rounding allows (`logged_along_bound`): above the ceiling it is read as
+    high as it may have been, below the floor as low, so the band measured
+    keeps the requirement on the unrounded acceleration the run's
+    conditions check. The plan's ceiling is ``max_accel - band``, its floor
     ``-(max_decel - band)`` (`Limits.plan_accel_envelope`), with the limits
     and the band the run was driven with: where its settings gave none, its
     vehicle's (``ACCEL_TRACKING_ERROR_MPS2``, what a session drives it by)."""
@@ -807,18 +840,22 @@ def accel_errors(args: tuple[str, float, float, float | None]) -> dict[str, Any]
                 "run's settings give none: give --band, the one it was driven with"
             )
     top, floor = max_accel - band, -(max_decel - band)
-    along = []
+    high = []
+    low = []
     keeps = []
     for _t, (ax, ay, _az), plan, yaw_deg, _v in run.accels:
         yaw = math.radians(yaw_deg)
-        along.append(ax * math.cos(yaw) + ay * math.sin(yaw))
+        along = ax * math.cos(yaw) + ay * math.sin(yaw)
+        slack = logged_along_bound(ax, ay, yaw_deg)
+        high.append(along + slack)
+        low.append(along - slack)
         scalars = (plan or {}).get("debug_scalars", {})
         kept = scalars.get("stl_rule_comfort", 1.0) >= 0.0 and not scalars.get("stl_fallback")
         keeps.append(kept)
-    window = np.lib.stride_tricks.sliding_window_view(np.array(along), PERSISTENCE_TICKS)
-    kept = np.lib.stride_tricks.sliding_window_view(np.array(keeps), PERSISTENCE_TICKS).all(1)
-    held_up = np.where(kept, window.min(1), -np.inf)
-    held_dn = np.where(kept, window.max(1), np.inf)
+    windows = np.lib.stride_tricks.sliding_window_view
+    kept = windows(np.array(keeps), PERSISTENCE_TICKS).all(1)
+    held_up = np.where(kept, windows(np.array(high), PERSISTENCE_TICKS).min(1), -np.inf)
+    held_dn = np.where(kept, windows(np.array(low), PERSISTENCE_TICKS).max(1), np.inf)
     return {
         "run": path,
         "vehicle": run.ego_type,
