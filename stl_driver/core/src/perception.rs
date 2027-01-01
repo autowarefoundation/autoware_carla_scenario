@@ -395,6 +395,10 @@ pub struct Actor {
     /// side of a turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub two_wheeler: bool,
+    /// `true` for an obstacle that does not move: a `static.` actor the
+    /// runtime reports (a prop: a cone, a barricade).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub static_object: bool,
 }
 
 impl Actor {
@@ -402,6 +406,9 @@ impl Actor {
     /// ([`crate::road_users::RoadUsers`]): a cyclist is a pedestrian and a
     /// two-wheeler, a motorcyclist a two-wheeler alone.
     pub fn kind(&self) -> RoadUserKind {
+        if self.static_object {
+            return RoadUserKind::Static;
+        }
         match (self.pedestrian, self.two_wheeler) {
             (true, true) => RoadUserKind::Bicycle,
             (false, true) => RoadUserKind::Motorcycle,

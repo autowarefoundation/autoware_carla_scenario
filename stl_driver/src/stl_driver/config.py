@@ -1190,11 +1190,14 @@ class RoadUsers:
     def check(self, kind: str) -> None:
         """Refuse a road user of *kind* (``vehicle``, ``bicycle``,
         ``motorcycle``, ``pedestrian``) whose bounds RSS needs and these do
-        not give.
+        not give.  A ``static`` obstacle (a prop) is never refused: it does
+        not move, and the core bounds it so (``RoadUsers::of``).
 
         Raises:
             ValueError: Naming the setting not given.
         """
+        if kind == "static":
+            return
         lateral = (
             getattr(self, f"{kind}_lateral_speed_max_mps"),
             getattr(self, f"{kind}_lateral_accel_max_mps2"),

@@ -280,6 +280,7 @@ mod tests {
             heading_unknown: false,
             pedestrian: true,
             two_wheeler: false,
+            static_object: false,
         }
     }
 

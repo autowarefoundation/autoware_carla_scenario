@@ -1720,13 +1720,20 @@ def _actor(actor: Any, notes: list[str] | None = None) -> dict[str, Any] | None:
     # whom the crosswalk does not (#4325).
     if type_id in CARLA_BICYCLE_BLUEPRINTS or type_id in CARLA_MOTORCYCLE_BLUEPRINTS:
         read["two_wheeler"] = True
+    # A prop (`static.prop.*`) is an obstacle that does not move: it needs no
+    # bounds from the scenario on how it may.
+    if type_id.startswith("static."):
+        read["static_object"] = True
     return read
 
 
 def road_user_kind(actor: Mapping[str, Any]) -> str:
     """The kind of road user an actor of the step input is, as `RoadUsers`
     bounds it (``perception::Actor::kind`` in the core): a cyclist is a
-    pedestrian and a two-wheeler, a motorcyclist a two-wheeler alone."""
+    pedestrian and a two-wheeler, a motorcyclist a two-wheeler alone, a prop
+    ``static``."""
+    if actor.get("static_object"):
+        return "static"
     pedestrian, two_wheeler = bool(actor.get("pedestrian")), bool(actor.get("two_wheeler"))
     if two_wheeler:
         return "bicycle" if pedestrian else "motorcycle"
