@@ -3006,7 +3006,9 @@ kerb past the lanes beside the route; `opposite` past the opposite road), a
 `crosswalk` vertex's `side` (read on the leg's road lanelet), a
 `construction_zone` / `urban_construction_zone` card's `side` (read where
 the zone starts, as it is placed), and the sweep's `adjacent` binding's
-`side` (read at the pick's middle):
+`side` (read at the pick's middle). Each also takes `offside` for
+`opposite` (see the table below); a card's select offers `opposite`, and
+shows an `offside` the document holds as it:
 
 ```yaml
 route_vertices: |

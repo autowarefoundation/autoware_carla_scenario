@@ -1574,6 +1574,28 @@ def test_a_zone_card_takes_a_side_the_traffic_names(card: str, side: str) -> Non
     assert action._settings.side == side
 
 
+@pytest.mark.parametrize("card", ["construction_zone", "urban_construction_zone"])
+def test_a_zone_card_takes_offside_for_opposite(card: str) -> None:
+    """``offside`` is an alias of ``opposite`` on a zone card, as it is for
+    every placement (#3783): validated, compiled and read as ``opposite``."""
+    document, errors = _zone_card(type=card, side="offside")
+    assert errors == []
+    built = compile_document(document)
+    action = instantiate_action(built.actions[0], BuildContext(scenario=None))
+    assert isinstance(action, ConstructionZoneAction)
+    assert action._settings.side == "opposite"
+
+
+def test_a_zone_card_refusal_lists_the_canonical_sides() -> None:
+    """The refusal names the words the select offers, not the alias: the
+    message is what it was before ``offside`` was taken."""
+    _document, errors = _zone_card(side="verge")
+    assert (
+        "actions[0].side: Closed from must be one of "
+        "['kerb', 'left', 'opposite', 'right'], got 'verge'." in errors
+    ), errors
+
+
 def test_a_zone_card_closes_the_road_when_asked() -> None:
     for given, closes in ((None, False), (True, True)):
         document, errors = _zone_card(close_road=given)

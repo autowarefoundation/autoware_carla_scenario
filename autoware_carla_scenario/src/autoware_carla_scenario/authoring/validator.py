@@ -365,8 +365,10 @@ def _check_field(
                 object_id,
             )
     elif spec.kind == "select":
+        # An option's aliases are read as it (``offside`` for a placement's
+        # ``opposite``), and not listed: the refusal names the canonical words.
         allowed = {o.value for o in spec.options}
-        if str(value) not in allowed:
+        if str(value) not in allowed | {a for o in spec.options for a in o.aliases}:
             out.error(
                 f"{path}.{spec.name}",
                 f"{spec.label} must be one of {sorted(allowed)}, got {value!r}.",

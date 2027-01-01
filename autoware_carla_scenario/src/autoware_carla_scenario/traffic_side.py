@@ -5,9 +5,10 @@ The one model of "a side named by the traffic" for the whole package (#3783):
 which turns one into ``"left"`` or ``"right"`` by the :class:`TrafficSide` --
 the side a lane's opposite traffic keeps to.  Lanelet2 placements, route
 searches, turn indicators and the OpenDRIVE kerb-side helpers resolve
-through it.  ``utils.light_lanes`` and ``traffic.sumo.network`` still read an
-OpenDRIVE rule themselves: they take any rule but ``LHT`` for right-hand
-traffic, where :meth:`TrafficSide.from_opendrive_rule` refuses one.
+through it.  ``utils.light_lanes`` and ``traffic.sumo.network`` read an
+OpenDRIVE rule leniently (:meth:`TrafficSide.from_opendrive_rule_lenient`):
+any rule but ``LHT`` is right-hand traffic there, where
+:meth:`TrafficSide.from_opendrive_rule` refuses one.
 
 Documents keep their own spellings and are mapped onto the enum only where
 they are parsed (:meth:`SideByTraffic.parse`):
@@ -90,6 +91,21 @@ class TrafficSide(Enum):
         if rule == "LHT":
             return cls.RIGHT
         raise ValueError(f"traffic_rule must be 'RHT' or 'LHT', got {rule!r}")
+
+    @classmethod
+    def from_opendrive_rule_lenient(cls, rule: Optional[str]) -> TrafficSide:
+        """The traffic side of an OpenDRIVE road whose ``rule`` is *rule*,
+        refusing none: ``"LHT"`` is :attr:`RIGHT`, anything else -- ``"RHT"``,
+        no rule (``None``), a rule OpenDRIVE does not know -- is :attr:`LEFT`,
+        OpenDRIVE's default right-hand traffic.  Taken as given: a caller that
+        reads ``" lht "`` as left-hand traffic strips and upper-cases it
+        first (``traffic.sumo.network``).
+
+        For readers that must not fail on a map they only survey
+        (``utils.light_lanes``, ``traffic.sumo.network``); a placement
+        resolved on the map uses :meth:`from_opendrive_rule`.
+        """
+        return cls.RIGHT if rule == "LHT" else cls.LEFT
 
     @property
     def side(self) -> Side:

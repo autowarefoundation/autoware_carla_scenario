@@ -213,15 +213,27 @@ def side_by_traffic(side: str, traffic_side: str) -> str:
 
 
 def parse_placement_side(where: str, value: Any) -> str:
-    """*value*, a placement's ``side``, as one of :data:`PLACEMENT_SIDES`
-    (:data:`PLACEMENT_SIDE_ALIASES` read as the side each is).
+    """*value*, a placement's ``side``, stripped, as one of
+    :data:`PLACEMENT_SIDES`: ``left`` or ``right`` as it is, a side by the
+    traffic by :meth:`~..traffic_side.SideByTraffic.parse` with
+    :data:`~..traffic_side.PLACEMENT_WORDS` (``offside`` is ``opposite``,
+    :data:`PLACEMENT_SIDE_ALIASES`), spelled as a placement spells it.
 
     Raises:
-        ValueError: *value* is none of them, naming *where*.
+        ValueError: *value* is none of them, naming *where* and listing
+            :data:`PLACEMENT_SIDES` (not the aliases).
     """
-    if isinstance(value, str):
-        value = PLACEMENT_SIDE_ALIASES.get(value.strip(), value)
-    return _choice(where, value, PLACEMENT_SIDES, None)
+    text = value.strip() if isinstance(value, str) else None
+    if text is not None and text in SIDES:
+        return text
+    try:
+        side = SideByTraffic.parse(value, where, words=PLACEMENT_WORDS)
+    except ValueError:
+        # The refusal lists the sides a placement has, left and right too.
+        raise ValueError(
+            f"{where} must be one of {list(PLACEMENT_SIDES)}, got {value!r}"
+        ) from None
+    return PLACEMENT_NAMES[side]
 
 
 def by_traffic(

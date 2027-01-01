@@ -3201,11 +3201,14 @@
             },
             {
               "value": "opposite",
-              "label": "The opposite-traffic side"
+              "label": "The opposite-traffic side",
+              "aliases": [
+                "offside"
+              ]
             }
           ],
           "unit": "",
-          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite (or offside): the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -4191,11 +4194,14 @@
             },
             {
               "value": "opposite",
-              "label": "The opposite-traffic side"
+              "label": "The opposite-traffic side",
+              "aliases": [
+                "offside"
+              ]
             }
           ],
           "unit": "",
-          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite (or offside): the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
@@ -15007,11 +15013,14 @@
             },
             {
               "value": "opposite",
-              "label": "The opposite-traffic side"
+              "label": "The opposite-traffic side",
+              "aliases": [
+                "offside"
+              ]
             }
           ],
           "unit": "",
-          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite: the side towards it.  Read off the map where it is placed, so the document runs on either.",
+          "help": "kerb: the side away from the lane's opposite traffic (the left in left-hand traffic, the right in right-hand); opposite (or offside): the side towards it.  Read off the map where it is placed, so the document runs on either.",
           "required": true,
           "place": "watched",
           "item_fields": [],
