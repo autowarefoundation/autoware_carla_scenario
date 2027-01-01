@@ -672,7 +672,7 @@ without one. A map whose CARLA assets need it installed is run with
 
 | Symptom | Cause |
 | --- | --- |
-| `git is not installed` | The cache clones with `git`; install it. |
+| `git is not installed` | The cache clones with `git`; install it (and git-lfs), or name a local copy with `map.directory`. A packed scenario image has no git: see [Maps from a repository](docker.md#maps-from-a-repository). |
 | A cached map file is cut short or was edited | **Refresh** the source: the files of its directory that differ from the commit are checked out again. |
 | A map resolves but the `.osm` is a few hundred bytes | git-lfs did not pull it. Install `git-lfs`, then **Refresh**. |
 | `is a git-lfs pointer, not a map` / `is a git-lfs pointer, not the file's content` | The `.osm`, or the `.xodr` or `map_projector_info.yaml`, named is a git-lfs pointer: its content was never pulled. Run `git lfs pull` where it came from, or **Refresh** a source. |
