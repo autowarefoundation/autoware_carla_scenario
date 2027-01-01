@@ -158,6 +158,12 @@ class BackendDriven(DrivenEntity):
         entity: DrivenEntity = self
         return self._resolve_backend().lane_change_finished(entity, world)
 
+    def lane_change_dropped(self, world: "carla.World") -> bool:
+        """Whether the backend dropped the lane change it took up
+        (:meth:`TrafficBackend.lane_change_dropped`)."""
+        entity: DrivenEntity = self
+        return self._resolve_backend().lane_change_dropped(entity, world)
+
     def cancel_lane_change(self, world: "carla.World") -> None:
         """Drop a lane change :meth:`change_lane` asked for that is still
         being carried out (:meth:`TrafficBackend.cancel_lane_change`)."""

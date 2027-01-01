@@ -690,6 +690,10 @@ class SumoTrafficBackend(TrafficBackend):
         self._lane_targets: dict[str, int] = {}
         #: Lane changes asked for at a place or over a length, by vehicle.
         self._lane_change_requests: dict[str, _LaneChangeRequest] = {}
+        #: The vehicles whose lane change, taken up, was dropped before it
+        #: was carried out (:meth:`lane_change_dropped`), until they are
+        #: asked for another.
+        self._lane_changes_dropped: set[str] = set()
         #: (tls id, link index) -> the CARLA traffic lights claiming it,
         #: usually one; the one whose movement it is first.
         self._signals: dict[tuple[str, int], tuple[Any, ...]] = {}
@@ -2003,6 +2007,7 @@ class SumoTrafficBackend(TrafficBackend):
         self._bicycle_blueprints = None
         self._lane_targets = {}
         self._lane_change_requests = {}
+        self._lane_changes_dropped = set()
         self._signals = {}
         self._light_states = {}
         self._held_lights = set()
@@ -2131,7 +2136,11 @@ class SumoTrafficBackend(TrafficBackend):
             the vehicle across.  One asked for after some driving is taken up,
             and so is one asked of SUMO at once (``changeLane``) across a
             marking that forbids it: SUMO keeps trying for the change's
-            duration, and may not cross.
+            duration, and may not cross.  One taken up that is dropped
+            before it is carried out (no lane that way when it is to start,
+            its vehicle jumped in a jam teleport) reads as dropped
+            (:meth:`lane_change_dropped`); one SUMO never makes across the
+            marking does not, as SUMO does not tell.
         """
         if self._held_at_goal(entity, f"a lane change to the {direction.value}"):
             return False
@@ -2149,6 +2158,7 @@ class SumoTrafficBackend(TrafficBackend):
         sumo_id = self._driven_id(entity, "change_lane")
         if sumo_id is None:
             return False
+        self._lane_changes_dropped.discard(sumo_id)
         try:
             pending = self._lane_change_requests.pop(sumo_id, None)
             if pending is not None:
@@ -2251,8 +2261,9 @@ class SumoTrafficBackend(TrafficBackend):
             self._lane_targets.pop(sumo_id, None)
             return False
         if not self._lane_change_allowed(sumo_id, step):
-            # SUMO obeys the line (a solid one, as roadgen reads the map),
-            # where CARLA's TrafficManager would cross it.
+            # SUMO obeys the line (a solid one, as roadgen reads the map).
+            # CARLA's TrafficManager is taken to obey it too (its
+            # _lane_change_allowed; not checked against a CARLA here).
             logger.warning(
                 "SUMO: the marking on %s forbids %s a lane change %s; SUMO "
                 "keeps trying for the change's duration and may not cross",
@@ -2373,6 +2384,11 @@ class SumoTrafficBackend(TrafficBackend):
                 # limits and speed back: left in the crossing's, it would keep
                 # SUMO's lane changes off for the rest of the run.
                 self._abandon_lane_change_request(sumo_id)
+                # Dropped, never settled: a crossing already past halfway
+                # would read as finished on its target lane while it is
+                # still crossing, with nothing steering it on (#2898).
+                self._lane_targets.pop(sumo_id, None)
+                self._lane_changes_dropped.add(sumo_id)
 
     def _drop_lane_change_request(self, request: "_LaneChangeRequest") -> None:
         """Drop the lane change of *request*'s vehicle, off SUMO's road: gone
@@ -2384,6 +2400,7 @@ class SumoTrafficBackend(TrafficBackend):
         (#4010), and its lane change never reads as finished."""
         sumo_id = request.sumo_id
         self._lane_targets.pop(sumo_id, None)
+        self._lane_changes_dropped.add(sumo_id)
         if sumo_id not in self._traci.vehicle.getTeleportingIDList():
             return  # Gone from SUMO: nothing to give back.
         try:
@@ -2432,7 +2449,8 @@ class SumoTrafficBackend(TrafficBackend):
         request.started = True
         request.from_m = float(tc.vehicle.getDistance(sumo_id))
         if request.length_m <= 0.0:
-            self._ask_lane_change(sumo_id, request.direction)
+            if not self._ask_lane_change(sumo_id, request.direction):
+                self._lane_changes_dropped.add(sumo_id)
             self._end_lane_change_request(request)
             self._lane_change_requests.pop(sumo_id, None)
             return
@@ -2444,6 +2462,7 @@ class SumoTrafficBackend(TrafficBackend):
         ):
             self._end_lane_change_request(request)
             self._lane_change_requests.pop(sumo_id, None)
+            self._lane_changes_dropped.add(sumo_id)
             return
         if edge.startswith(":") or not self._lane_change_allowed(sumo_id, step):
             logger.warning(
@@ -2455,6 +2474,7 @@ class SumoTrafficBackend(TrafficBackend):
             )
             self._end_lane_change_request(request)
             self._lane_change_requests.pop(sumo_id, None)
+            self._lane_changes_dropped.add(sumo_id)
             return
         width = float(tc.lane.getWidth(tc.vehicle.getLaneID(sumo_id)))
         target_width = float(tc.lane.getWidth(f"{edge}_{lane + step}"))
@@ -2573,6 +2593,22 @@ class SumoTrafficBackend(TrafficBackend):
             return bool(distance < LANE_CHANGE_SETTLED_M)
         except Exception:  # noqa: BLE001
             return False
+
+    def lane_change_dropped(self, entity: Any, world: Any) -> bool:
+        """Whether *entity*'s lane change, taken up, was dropped before it
+        was carried out (:meth:`TrafficBackend.lane_change_dropped`, #2898):
+        one to start after some driving that found no lane that way, or one
+        the marking forbids, when it was to start (warned of); one whose
+        vehicle jumped in a jam teleport or left SUMO's road; one TraCI
+        refused partway.  A ``changeLane`` SUMO never makes across a
+        marking that forbids it is not: SUMO keeps trying for the change's
+        duration, and does not say whether it gave up."""
+        sumo_id = self._id_of(entity)
+        if sumo_id is None and self._tm_drives_scenario:
+            return self._tm.lane_change_dropped(entity, world)
+        if sumo_id is None:
+            sumo_id = self._meso_id_of(entity)
+        return sumo_id is not None and sumo_id in self._lane_changes_dropped
 
     def set_desired_speed(self, entity: Any, world: Any, speed_kmh: float) -> None:
         """Hold *speed_kmh* (SUMO still keeps its distance to the leader)."""

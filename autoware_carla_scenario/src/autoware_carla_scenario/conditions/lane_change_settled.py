@@ -25,11 +25,17 @@ class LaneChangeSettledCondition(BaseCondition):
     run, and saying it as a condition rather than as a predicate on the action
     is what lets it be read -- and reused -- beside the trigger that started it.
 
-    A manoeuvre that never happens simply never settles, and an action waiting
-    on this stays :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`.
-    That is OpenSCENARIO's behaviour, and it keeps ``completeState`` from being
-    reached by a lane change that did not happen; ending the run on a timer is
-    the scenario timeout's job, not this condition's.
+    A manoeuvre that never happens never settles: this condition never holds
+    for it, so nothing that reacts to a settled lane change fires for one that
+    did not happen, and ending a wait on a timer is the scenario timeout's
+    job, not this condition's.  Whether the action waiting on it goes on
+    waiting is the action's to decide:
+    :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+    ends a run on its default *until* whose lane change the vehicle refused,
+    or whose backend took it up and then dropped it (:meth:`dropped`, asked
+    each tick), rather than hold the vehicle's lane for the rest of the run
+    (#2898).  One it was given as its *until* waits, and so does a run on a
+    lane change that neither settles nor is reported dropped.
 
     Args:
         entity_name: ``role_name`` of the vehicle whose manoeuvre is watched.
@@ -50,6 +56,21 @@ class LaneChangeSettledCondition(BaseCondition):
 
     def get_details(self) -> dict[str, Any]:
         return {"entity_name": str(self._entity_name)}
+
+    def dropped(self, world: "carla.World") -> bool:
+        """Whether the entity's backend dropped the lane change it took up,
+        which then never settles
+        (:meth:`~autoware_carla_scenario.traffic.TrafficBackend.lane_change_dropped`):
+        ``False`` for an entity that is absent, or that cannot tell."""
+        from ..entity.registry import find_vehicle_entity  # noqa: PLC0415
+
+        entity = find_vehicle_entity(self._entity_name)
+        if entity is None:
+            return False
+        vehicle: BackendDriven = entity
+        if not hasattr(vehicle, "lane_change_dropped"):
+            return False
+        return vehicle.lane_change_dropped(world) is True
 
     def check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a passing result once the entity reports the change settled.

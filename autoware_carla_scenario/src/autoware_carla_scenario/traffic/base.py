@@ -390,6 +390,11 @@ class DrivenEntity:
     _lane_change_origin: Optional["carla.Waypoint"] = None
     _lane_change_origin_ahead: Optional[set[Tuple[int, int]]] = None
     _lane_change_crossed: bool = False
+    #: Whether the backend dropped the lane change it took up: one asked for
+    #: after some driving that found no lane that way when it was to start
+    #: (:meth:`TrafficBackend.lane_change_dropped`).  Cleared by the next
+    #: request.
+    _lane_change_dropped: bool = False
 
     #: How the backend driving this vehicle simulates it now
     #: (:class:`SimulationFidelity`).  Written by that backend alone, through
@@ -410,6 +415,7 @@ class DrivenEntity:
         self._lane_change_origin = None
         self._lane_change_origin_ahead = None
         self._lane_change_crossed = False
+        self._lane_change_dropped = False
 
     def _replace_actor(self, actor: Optional["carla.Actor"]) -> bool:
         """Let a backend take this vehicle's actor out of the world, or give it
@@ -902,6 +908,21 @@ class TrafficBackend:
         it is also OpenSCENARIO's behaviour: a manoeuvre that never completes
         never fires its reaction, and ending the run on a timer is the scenario
         timeout's job.
+        """
+        return False
+
+    def lane_change_dropped(self, entity: DrivenEntity, world: "carla.World") -> bool:
+        """Whether the backend dropped *entity*'s lane change after taking it
+        up (:meth:`change_lane` answered ``True``): it will not be carried
+        out, so it never settles, and
+        :class:`~autoware_carla_scenario.actions.lane_change.LaneChangeAction`
+        ends its run rather than hold the vehicle's lateral domain for the
+        rest of the run, as it does for a refused one (#2898).  One asked
+        for after some driving whose lane is not there when it is to start,
+        for instance.
+
+        ``False`` until the next :meth:`change_lane` for *entity* once it
+        is ``True``.  The base drops nothing it took up.
         """
         return False
 

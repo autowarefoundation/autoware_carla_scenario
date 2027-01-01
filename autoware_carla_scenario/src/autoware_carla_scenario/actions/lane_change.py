@@ -86,6 +86,10 @@ class LaneChangeAction(BaseAction):
     vehicle whose actor was destroyed (a traffic backend removed it) is gone,
     and the same: one warning and no command when it fires, and a run on the
     default *until* that it is destroyed during ends on the next tick (#4405).
+    So does a run on the default *until* whose lane change the backend took
+    up and then dropped (:meth:`LaneChangeSettledCondition.dropped`: one to
+    start after some driving with no lane that way by then, a SUMO vehicle
+    that jumped in a jam teleport), asked each tick (#2898).
 
     The waiting is a :class:`LaneChangeSettledCondition` supplied as the run's
     *until*, so the end of the manoeuvre is written in the same vocabulary as
@@ -259,6 +263,21 @@ class LaneChangeAction(BaseAction):
                     "LaneChangeAction: entity '%s' is gone; its lane change ends",
                     str(self._entity_name),
                 )
+            self._until = None
+        elif (
+            self.state in (ActionState.START_TRANSITION, ActionState.RUNNING)
+            and self._awaits is not None
+            and self._until is self._awaits
+            and self._settled.dropped(world)
+        ):
+            # Taken up, then dropped by the backend: it never settles, as a
+            # refused one does not (#2898).  The run ends on this tick, as a
+            # destroyed vehicle's does; not _no_lane_change(), which is for
+            # the trigger's tick.
+            logger.warning(
+                "LaneChangeAction: the lane change of '%s' was dropped; it ends",
+                str(self._entity_name),
+            )
             self._until = None
         super().tick(world, elapsed)
         if (

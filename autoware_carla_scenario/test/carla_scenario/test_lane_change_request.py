@@ -1524,3 +1524,290 @@ class TestSumoAnswers:
         entity = SimpleNamespace(actor=None)
         assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is answer
         assert len(asked) == 1
+
+
+class TestDroppedLaneChange:
+    """A lane change the backend took up (``change_lane`` answered ``True``)
+    and then dropped is never settled: the backend reports it
+    (``lane_change_dropped``), and a run on the default *until* ends, freeing
+    the vehicle's lateral domain, as a refused one does (#2898)."""
+
+    @staticmethod
+    def _ends_and_frees_the_lane(
+        action: LaneChangeAction, world: Any, drop: Any, at: float = 0.05
+    ) -> None:
+        """Tick *action* once it fired, have *drop* drop its lane change, and
+        check the run ends and a later lateral action takes the lane."""
+        from autoware_carla_scenario import LaneChoice
+        from autoware_carla_scenario.actions.base import control_holder
+
+        action.tick(world, at)
+        assert action.state is ActionState.RUNNING
+        assert control_holder("npc", ControlDomain.LATERAL, at) is not None
+        drop()
+        action.tick(world, at + 0.05)
+        assert action.state is ActionState.END_TRANSITION
+        assert control_holder("npc", ControlDomain.LATERAL, at + 0.05) is None
+        action.tick(world, at + 0.1)
+        assert action.state is ActionState.COMPLETE
+        later = LaneChangeAction("npc", LaneChoice.KEEP)
+        later.tick(world, at + 0.15)
+        assert later.state is ActionState.START_TRANSITION
+
+    def test_the_traffic_manager_drops_one_with_no_lane_when_it_starts(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        run = _Run()
+        assert (
+            run.backend.change_lane(
+                run.entity, run.world, LaneChangeDirection.RIGHT, 10.0, 0.0
+            )
+            is True
+        )
+        assert run.backend.lane_change_dropped(run.entity, run.world) is False
+        with caplog.at_level(logging.WARNING):
+            run.drive_to(11.0)
+        assert "no lane right to change into" in caplog.text
+        assert run.backend.lane_change_dropped(run.entity, run.world) is True
+        # The next request is its own.
+        run.ask(10.0, 0.0)
+        assert run.backend.lane_change_dropped(run.entity, run.world) is False
+        run.drive_to(22.0)
+        assert run.backend.lane_change_dropped(run.entity, run.world) is False
+
+    def test_a_stretched_one_with_no_lane_when_it_starts_is_dropped(self) -> None:
+        run = _Run()
+        assert (
+            run.backend.change_lane(
+                run.entity, run.world, LaneChangeDirection.RIGHT, 10.0, 30.0
+            )
+            is True
+        )
+        run.drive_to(11.0)
+        assert run.backend._lane_change_requests == []
+        assert run.backend.lane_change_dropped(run.entity, run.world) is True
+
+    def test_the_condition_reports_it_dropped_and_not_settled(self) -> None:
+        from autoware_carla_scenario.conditions.lane_change_settled import (
+            LaneChangeSettledCondition,
+        )
+
+        run = _Run()
+        entity = _Driven(run.actor, run.backend)
+        register_entity("npc", entity)
+        try:
+            settled = LaneChangeSettledCondition("npc")
+            entity.change_lane(run.world, LaneChangeDirection.RIGHT, 10.0, 0.0)
+            assert settled.dropped(run.world) is False
+            run.drive_to(11.0)
+            assert settled.dropped(run.world) is True
+            assert settled.check(run.world, 1.0) is None
+            assert LaneChangeSettledCondition("absent").dropped(run.world) is False
+        finally:
+            unregister_entity("npc")
+
+    def test_a_traffic_manager_one_dropped_ends_and_frees_the_lane(self) -> None:
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            action = LaneChangeAction(
+                "npc", LaneChangeDirection.RIGHT, start_after_m=10.0
+            )
+            action.tick(run.world, 0.0)
+            self._ends_and_frees_the_lane(action, run.world, lambda: run.drive_to(11.0))
+        finally:
+            unregister_entity("npc")
+
+    def test_a_given_until_is_kept_when_dropped(self) -> None:
+        run = _Run()
+        register_entity("npc", _Driven(run.actor, run.backend))
+        try:
+            until = _Never()
+            action = LaneChangeAction(
+                "npc", LaneChangeDirection.RIGHT, start_after_m=10.0, until=until
+            )
+            action.tick(run.world, 0.0)
+            action.tick(run.world, 0.05)
+            run.drive_to(11.0)
+            action.tick(run.world, 0.1)
+            assert action._until is until
+            assert action.state is ActionState.RUNNING
+        finally:
+            unregister_entity("npc")
+
+    def test_a_sumo_one_dropped_as_its_vehicle_jumps_ends_and_frees_the_lane(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        backend = TestSumoAnswers._backend(monkeypatch)
+        run = _Run()
+        entity = _Driven(run.actor, backend)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        vehicle.getIDList.return_value = ["v0"]
+        vehicle.getTeleportingIDList.return_value = []
+        register_entity("npc", entity)
+        try:
+            action = LaneChangeAction(
+                "npc",
+                LaneChangeDirection.LEFT,
+                start_after_m=10.0,
+                lane_change_length_m=30.0,
+            )
+            action.tick(run.world, 0.0)
+            assert "v0" in backend._lane_change_requests
+            assert backend.lane_change_dropped(entity, run.world) is False
+
+            def jump() -> None:
+                # Mid-jump in a jam teleport: out of getIDList for the jump.
+                vehicle.getIDList.return_value = []
+                vehicle.getTeleportingIDList.return_value = ["v0"]
+                with caplog.at_level(logging.WARNING):
+                    backend._carry_out_lane_changes()
+                assert "jumped in a jam teleport" in caplog.text
+                assert backend.lane_change_dropped(entity, run.world) is True
+
+            self._ends_and_frees_the_lane(action, run.world, jump)
+            # Asked again, it is waited on.
+            vehicle.getIDList.return_value = ["v0"]
+            assert (
+                backend.change_lane(entity, None, LaneChangeDirection.LEFT, 10.0, 0.0)
+                is True
+            )
+            assert backend.lane_change_dropped(entity, run.world) is False
+        finally:
+            unregister_entity("npc")
+
+    def test_a_sumo_one_with_no_lane_when_it_starts_is_dropped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = TestSumoAnswers._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        backend._traci.vehicle.getIDList.return_value = ["v0"]
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 10.0, 0.0)
+            is True
+        )
+        monkeypatch.setattr(backend, "_lane_exists", lambda *args, **kwargs: False)
+        backend._traci.vehicle.getDistance.return_value = 11.0
+        backend._carry_out_lane_changes()
+        assert backend._lane_change_requests == {}
+        assert backend.lane_change_dropped(entity, None) is True
+
+    def test_a_sumo_change_across_a_solid_line_is_not_reported_dropped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """SUMO does not say whether it gave up a ``changeLane``: that lane
+        change is waited on, for its *until* or the timeout."""
+        backend = TestSumoAnswers._backend(monkeypatch)
+        monkeypatch.setattr(backend, "_lane_change_allowed", lambda *args: False)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        assert backend.change_lane(entity, None, LaneChangeDirection.LEFT) is True
+        assert backend.lane_change_dropped(entity, None) is False
+
+    def test_a_backend_that_drops_nothing_and_an_entity_that_cannot_tell(
+        self,
+    ) -> None:
+        from autoware_carla_scenario.conditions.lane_change_settled import (
+            LaneChangeSettledCondition,
+        )
+
+        run = _Run()
+        assert NullTrafficBackend().lane_change_dropped(run.entity, run.world) is False
+        register_entity("npc", SimpleNamespace(actor=run.actor))  # type: ignore[arg-type]
+        try:
+            assert LaneChangeSettledCondition("npc").dropped(run.world) is False
+        finally:
+            unregister_entity("npc")
+
+    def test_a_sumo_crossing_traci_refuses_past_halfway_never_settles(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Dropped on a TraCI error with the vehicle already on its target
+        lane: it is dropped and never reads as settled, though nothing steers
+        it on across (no state is both)."""
+        from unittest.mock import MagicMock
+
+        import sumolib.geomhelper
+
+        backend = TestSumoAnswers._backend(monkeypatch)
+        backend._config.lateral_resolution_m = 0.2
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        vehicle.getLateralLanePosition.return_value = 0.0
+        vehicle.getMaxSpeedLat.return_value = 1.0
+        vehicle.getParameter.return_value = "4.5"
+        backend._traci.lane.getWidth.return_value = 3.5
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 0.0, 30.0)
+            is True
+        )
+        assert backend._lane_targets["v0"] == 1
+        # Past halfway, on lane 1, when TraCI refuses to steer it on.
+        vehicle.getIDList.return_value = ["v0"]
+        vehicle.getLaneIndex.return_value = 1
+        vehicle.getDistance.return_value = 20.0
+        vehicle.changeSublane.side_effect = RuntimeError("refused")
+        backend._net = MagicMock()
+        monkeypatch.setattr(
+            sumolib.geomhelper, "distancePointToPolygon", lambda *args: 0.0
+        )
+        backend._carry_out_lane_changes()
+        assert backend.lane_change_dropped(entity, None) is True
+        assert "v0" not in backend._lane_targets
+        assert backend.lane_change_finished(entity, None) is False
+
+    def test_sumo_answers_for_a_vehicle_it_leaves_to_the_traffic_manager(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from autoware_carla_scenario.traffic.sumo.backend import SumoTrafficBackend
+        from autoware_carla_scenario.traffic.sumo.config import SumoBackendConfig
+
+        backend = SumoTrafficBackend(
+            SumoBackendConfig(scenario_vehicles="traffic_manager")
+        )
+        backend._running = True
+        asked: list[Any] = []
+
+        def lane_change_dropped(*args: Any) -> bool:
+            asked.append(args)
+            return True
+
+        monkeypatch.setattr(backend._tm, "lane_change_dropped", lane_change_dropped)
+        entity = SimpleNamespace(actor=None)
+        assert backend.lane_change_dropped(entity, None) is True
+        assert asked == [(entity, None)]
+
+    def test_a_sumo_vehicle_gone_mesoscopic_reads_its_lane_change_dropped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Off SUMO's road mid-request, now held by the queue model: its lane
+        change is dropped, and it is still found to answer for."""
+        backend = TestSumoAnswers._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        vehicle = backend._traci.vehicle
+        assert (
+            backend.change_lane(entity, None, LaneChangeDirection.LEFT, 10.0, 0.0)
+            is True
+        )
+        del backend._driven["v0"]
+        backend._meso_entities["v0"] = entity
+        vehicle.getIDList.return_value = []
+        vehicle.getTeleportingIDList.return_value = []
+        backend._carry_out_lane_changes()
+        assert backend._lane_change_requests == {}
+        assert backend.lane_change_dropped(entity, None) is True
+
+    def test_closing_sumo_forgets_the_dropped_lane_changes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = TestSumoAnswers._backend(monkeypatch)
+        entity = SimpleNamespace(actor=None)
+        backend._driven["v0"] = entity
+        backend._lane_changes_dropped.add("v0")
+        assert backend.lane_change_dropped(entity, None) is True
+        backend.close()
+        assert backend._lane_changes_dropped == set()
