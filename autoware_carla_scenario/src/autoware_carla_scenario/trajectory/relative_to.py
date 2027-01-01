@@ -22,7 +22,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
 
-from ..entity_role import EntityRole, canonical_role_name
+from ..entity_role import EntityRole, canonical_role_name, resolve_selected
 from .model import RelativeLanePose, _finite, _finite_or_none, _role_name
 
 if TYPE_CHECKING:
@@ -34,6 +34,7 @@ __all__ = [
     "RelativeTo",
     "check_relative_to",
     "in_frame_of",
+    "placed_against_itself",
     "relative_to_entity",
     "resolve_relative_to",
 ]
@@ -117,6 +118,18 @@ def check_relative_to(label: str, role: str, position: object) -> None:
         return
     if canonical_role_name(against) == canonical_role_name(role):
         raise ValueError(f"{label}: '{role}' cannot be placed relative to itself")
+
+
+def placed_against_itself(role: str, position: object) -> bool:
+    """Whether *position* is written, as the action fires, against *role*
+    itself: :func:`check_relative_to` at run time, for a selector
+    (``selector:<id>``) that picked the entity placed this tick -- which the
+    names compared when the action was built cannot say."""
+    against = relative_to_entity(position)
+    if against is None or not role:
+        return False
+    picked = resolve_selected(str(against))
+    return canonical_role_name(picked) == canonical_role_name(role)
 
 
 def in_frame_of(

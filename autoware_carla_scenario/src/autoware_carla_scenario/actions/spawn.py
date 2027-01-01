@@ -48,7 +48,7 @@ from ..conditions.base import BaseCondition
 from ..conditions.entity_existence import ReferencePoses
 from ..constants import EGO_ROLE_NAME
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
-from ..entity_role import EntityRole, canonical_role_name
+from ..entity_role import EntityRole, canonical_role_name, resolve_selected
 from ..seed import check_whole_number
 from ..value_text import shown
 from ..trajectory.model import (
@@ -64,7 +64,12 @@ from ..trajectory.model import (
     placed_against_entity,
 )
 from ..route.active import lane_place
-from ..trajectory.relative_to import RelativeObjectPose, check_relative_to, in_frame_of
+from ..trajectory.relative_to import (
+    RelativeObjectPose,
+    check_relative_to,
+    in_frame_of,
+    placed_against_itself,
+)
 from ..trajectory.gap import Box, actor_box, has_gap, settle_gap_in_run
 from ..trajectory.resolve import (
     heading_without_yaw,
@@ -209,7 +214,8 @@ def note_brought_in(world: "carla.World", role: str, pose: CarlaWorldPose) -> No
     written against it on the same frame reads it there
     (:class:`_BroughtInReferences`), the world showing the new pose only from
     the next tick on.  Called by every path that teleports an entity into the
-    scene (a SpawnAction, a ``POSITION``-mode trajectory); nothing is
+    scene or moves one in it (a SpawnAction, a TeleportAction, a
+    ``POSITION``-mode trajectory); nothing is
     recorded where the frame cannot be read."""
     frame = _frame(world)
     if frame >= 0:
@@ -262,7 +268,8 @@ class _BroughtInReferences:
     def pose(self, entity_ref: Optional[Union[EntityRole, str]]) -> CarlaWorldPose:
         """Where *entity_ref* is now (:meth:`ReferencePoses.pose`)."""
         if entity_ref is not None and self._frame >= 0:
-            key = (self._world_id, str(entity_ref))
+            # A selector by the entity it picked this tick.
+            key = (self._world_id, resolve_selected(str(entity_ref)))
             if key in _BROUGHT_IN:
                 frame, put = _BROUGHT_IN[key]
                 if frame == self._frame:
@@ -1024,6 +1031,17 @@ class SpawnAction(BaseAction):
         faces along the lane it is placed on.  *offset*: the thing's box
         centre off its origin, with no actor yet (:meth:`_entry_place`)."""
         vertex = self._at
+        written: object = self._relative_object
+        if vertex is not None:
+            written = vertex.position
+        if placed_against_itself(self._entity_name, written):
+            logger.warning(
+                "%s: no place to spawn at: its reference picked '%s' itself "
+                "this tick",
+                self.label,
+                self._entity_name,
+            )
+            return None
         if vertex is None:
             vertex = self._in_frame_vertex(world)
             if vertex is None:

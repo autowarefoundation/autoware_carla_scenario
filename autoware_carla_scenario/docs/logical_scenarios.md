@@ -1262,13 +1262,17 @@ not both.
 ```
 
 `relative_to` takes the place of the card's lanelet, `s`, `t` and `heading`,
-and a Spawn card's `route_pose`. Leave the lanelet at 0: the validator refuses
-a card that gives both, a record that names an entity the document does not
-have, or one that names the card's own entity. A place in the entity's frame
-is put on the road surface under it.
+and a Spawn card's `route_pose`. Leave the lanelet, `s`, `t` and `heading` at 0:
+the validator refuses a card that gives any of them as well, a record that
+names an entity the document does not have, or one that names the card's own
+entity. A selector may be named; if it picks the card's own entity as the card
+fires, the place is not resolved (below). A place in the entity's frame is put
+on the road surface under it.
 
 The reference is read the way a spawn placed against an entity reads it: where
-it stands as the card fires, or where a Spawn card put it on that very tick. If
+it stands as the card fires, or where a Spawn or Teleport card (or a
+`position`-mode path) put it earlier on that very tick, which the world shows
+only from the next one. If
 it is not in the scene then (not spawned yet, despawned, or hidden under the
 map), or the lane place is off the map (no lane that many lanes across, or the
 lane ends before `ds`), the place cannot be resolved, and a warning says why. A

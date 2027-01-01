@@ -1745,7 +1745,8 @@ def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
     """A Spawn or Teleport card's ``relative_to`` (#4525) is written in one
     form -- the entity's frame or its lane -- against an entity other than
     the one the card places, and takes the place of the card's lanelet (and
-    route pose): it is placed there as the card fires, not on a lanelet.
+    route pose, and its s, t and heading): it is placed there as the card
+    fires, not on a lanelet.
     That the entity exists is the record's field check."""
     record = _relative_to(node)
     if record is None:
@@ -1770,6 +1771,12 @@ def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
     given = []
     if _has_lanelet(node):
         given.append("a lanelet")
+    # Left at 0 (or empty), as a card's unused place fields are: any other
+    # value would be read nowhere.
+    for key in ("s", "t", "heading"):
+        value = _number(node.params, key)
+        if value is not None and value != 0.0:
+            given.append(key)
     route = node.params.get("route_pose")
     if node.type == "spawn" and route and not _is_blank(route):
         given.append("a route pose")
@@ -1777,8 +1784,8 @@ def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
         out.error(
             where,
             "A place relative to an entity takes the place of the card's "
-            f"other place, but it also gives {' and '.join(given)}: clear "
-            "one of the two.",
+            f"other place, but the card also gives {', '.join(given)}: clear "
+            "those, or the relative place.",
             node.id,
         )
 

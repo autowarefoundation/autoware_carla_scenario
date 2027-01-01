@@ -250,7 +250,8 @@ Where the frameworks differ, the document does what ssv2 does:
   `RelativeWorldPosition`, an absolute `Orientation` and a `dsLane` have no
   `relative_to` form: the first two are placed from where the reference
   spawns, as in the init phase, and a `dsLane` is left out (an
-  error).
+  error). So a `RelativeWorldPosition` during the run still lands where the
+  reference started, not where it is as the action fires.
 
 Beyond what ssv2 runs, the importer accepts a `RelativeLanePosition`:
 scenario_simulator_v2 does not implement it (its interpreter throws

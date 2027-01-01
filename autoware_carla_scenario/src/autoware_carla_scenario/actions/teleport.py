@@ -11,9 +11,11 @@ from ..constants import EGO_ROLE_NAME
 from ..coordinate.poses import Lanelet2Pose
 from ..entity_role import EntityRole, canonical_role_name
 from ..trajectory.model import RelativeLanePose
+from ..coordinate.poses import CarlaWorldPose
 from ..trajectory.relative_to import (
     RelativeObjectPose,
     check_relative_to,
+    placed_against_itself,
     relative_to_entity,
 )
 from .base import BaseAction, TickTiming
@@ -40,7 +42,9 @@ class TeleportAction(BaseAction):
     :class:`~..trajectory.relative_to.RelativeObjectPose` in its frame, or a
     :class:`~..trajectory.model.RelativeLanePose` along its lane) is resolved
     when the action fires, from where that entity is then -- or, brought in
-    by a spawn on that very frame, where it was put.  While it is not in the
+    by a spawn or another teleport on that very frame, where it was put.
+    Once moved, it is read where it was put by a place written against it
+    later on the same frame.  While it is not in the
     scene (not spawned yet, gone, or parked under the map), or the place
     falls off the map, nothing is moved: said as a warning, as a place that
     cannot be resolved is.
@@ -121,7 +125,12 @@ class TeleportAction(BaseAction):
 
         from ..trajectory.resolve import road_height  # noqa: PLC0415
         from ._trajectory_run import _entity_actor  # noqa: PLC0415
-        from .spawn import _LIFT_M, _put, standing_prop  # noqa: PLC0415
+        from .spawn import (  # noqa: PLC0415
+            _LIFT_M,
+            _put,
+            note_brought_in,
+            standing_prop,
+        )
 
         try:
             x, y, hint, yaw = self._place(world)
@@ -137,7 +146,13 @@ class TeleportAction(BaseAction):
             if self._keep_speed:
                 velocity = found.get_velocity()
                 speed = math.hypot(float(velocity.x), float(velocity.y))
-            _put(world, found, x, y, z, yaw, speed)
+            put_z = _put(world, found, x, y, z, yaw, speed)
+            # Read by a place written against it later on this frame (another
+            # teleport's or a spawn's relative_to): the world shows where it
+            # was put only from the next tick on.
+            note_brought_in(
+                world, self._entity_name, CarlaWorldPose(x, y, put_z, yaw=yaw)
+            )
             logger.info(
                 "%s: '%s' teleported to (%.1f, %.1f) at %.1f m/s",
                 self.label,
@@ -161,6 +176,9 @@ class TeleportAction(BaseAction):
                 carla.Location(x=x, y=y, z=z + _LIFT_M),
                 carla.Rotation(yaw=yaw),
             )
+        )
+        note_brought_in(
+            world, self._entity_name, CarlaWorldPose(x, y, z + _LIFT_M, yaw=yaw)
         )
         logger.info(
             "%s: prop '%s' teleported to (%.1f, %.1f)",
@@ -189,6 +207,10 @@ class TeleportAction(BaseAction):
         from ..trajectory.relative_to import resolve_relative_to  # noqa: PLC0415
         from .spawn import _BroughtInReferences  # noqa: PLC0415
 
+        if placed_against_itself(self._entity_name, position):
+            raise ValueError(
+                f"its reference picked '{self._entity_name}' itself this tick"
+            )
         # As a spawn reads it: an entity brought in on this very frame where
         # it was put, any other where it stands if it is in the scene.
         reference = _BroughtInReferences(world)

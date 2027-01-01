@@ -310,6 +310,64 @@ class TestTeleport:
             TeleportAction("npc2", position)
 
 
+class TestOnTheSameTick:
+    """A reference teleported earlier on the same tick is read where it was
+    put: a synchronous world shows the move only from the next tick on."""
+
+    def test_a_teleport_reads_one_teleported_before_it(
+        self, run_map: MapManager, on_the_road: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import autoware_carla_scenario.actions._trajectory_run as run
+
+        npc1 = _actor("npc1", to_carla_world(Lanelet2Pose(_LANE, 10.0)), actor_id=1)
+        npc2 = _actor("npc2", to_carla_world(Lanelet2Pose(_LANE, 70.0)), actor_id=2)
+        world = _World(npc1, npc2)
+        actors = {"npc1": npc1, "npc2": npc2}
+        for actor in actors.values():
+            actor.get_velocity = lambda: SimpleNamespace(x=0.0, y=0.0)
+        monkeypatch.setattr(run, "_entity_actor", actors.get)
+        put: dict[str, tuple[float, ...]] = {}
+
+        def record(
+            world: Any, actor: Any, x: float, y: float, z: float, *r: Any
+        ) -> float:
+            # The transform is left as it was: the tick has not run.
+            put[actor.attributes["role_name"]] = (x, y, z, r[0])
+            return z
+
+        monkeypatch.setattr(spawn_module, "_put", record)
+        TeleportAction("npc1", Lanelet2Pose(_LANE, 50.0)).execute(world)  # type: ignore[arg-type]
+        TeleportAction("npc2", RelativeObjectPose(dx=5.0, entity_ref="npc1")).execute(
+            world
+        )  # type: ignore[arg-type]
+        placed = _on_lane(*put["npc2"])
+        assert placed.s == pytest.approx(55.0, abs=0.1)
+
+    def test_a_selector_that_picks_the_entity_itself_places_nothing(
+        self,
+        run_map: MapManager,
+        on_the_road: None,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import autoware_carla_scenario.actions._trajectory_run as run
+
+        npc2 = _actor("npc2", _reference(run_map), actor_id=2)
+        monkeypatch.setattr(run, "_entity_actor", lambda name: npc2)
+        monkeypatch.setattr(spawn_module, "_put", lambda *a: pytest.fail("moved"))
+        monkeypatch.setitem(entity_role._SELECTED, "selector:ahead", "npc2")
+        with caplog.at_level(logging.WARNING):
+            TeleportAction(
+                "npc2", RelativeObjectPose(dx=5.0, entity_ref="selector:ahead")
+            ).execute(_World(npc2))  # type: ignore[arg-type]
+            spawn = SpawnAction(
+                "npc2", position=RelativeLanePose(ds=5.0, entity_ref="selector:ahead")
+            )
+            assert spawn._place(_World(npc2), -1, 2.4, 1.0) is None  # type: ignore[arg-type]
+        assert "no place to teleport to: its reference picked 'npc2'" in caplog.text
+        assert "no place to spawn at: its reference picked 'npc2'" in caplog.text
+
+
 class TestSpawn:
     def test_a_place_in_its_frame_is_read_as_it_fires(
         self, run_map: MapManager, on_the_road: None
@@ -450,6 +508,12 @@ class TestCards:
         assert any(
             "also gives a lanelet" in error for error in _errors(_document(card))
         )
+
+    @pytest.mark.parametrize("key", ["s", "t", "heading"])
+    def test_it_takes_the_place_of_the_card_s_s_t_and_heading(self, key: str) -> None:
+        card = _BLOCK.model_copy(deep=True)
+        card.params[key] = 2.0
+        assert any(f"also gives {key}:" in error for error in _errors(_document(card)))
 
     def test_the_form_is_the_keys_given(self) -> None:
         assert authored_relative_to(None) is None
