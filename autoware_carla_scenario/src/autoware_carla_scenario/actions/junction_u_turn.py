@@ -31,6 +31,7 @@ from ..conditions.base import BaseCondition
 from ..control_domain import ControlDomain
 from ..entity_role import EntityRole
 from ..kinematics.angle import normalize_angle_rad
+from ..route.geometry import U_TURN_ACROSS_MAX_M
 from ..trajectory.model import MapPose, Trajectory, TrajectoryVertex
 from ..traffic import TurnDirection
 from .base import TickTiming
@@ -210,8 +211,9 @@ def _laid(
     running the other way abreast of it.
 
     Raises:
-        ValueError: Saying why there is none: no lane the other way (a
-            one-way road), one that is no road, no room for the vehicle (or
+        ValueError: Saying why there is none: no lane the other way next
+            to the road (a one-way road, or one beyond a median), one that
+            is no road, no room for the vehicle (or
             at *radius*), or a turn that leaves the road or crosses a
             barrier.
     """
@@ -231,9 +233,20 @@ def _laid(
     px, py = _point_at(points, max(0.0, length - _OPPOSITE_PROBE_M))
     found = features.opposite_abreast(approach, px, py)
     if found is None:
+        beyond = features.lane_back_beside(approach, px, py)
+        if beyond is not None:
+            far, across = beyond
+            raise ValueError(
+                f"u_turn: {where}, has no lane running the other way next to "
+                f"it: the nearest, lanelet {int(far.id)}, is {across:.1f} m "
+                "across, beyond a median: a turn is laid only onto the lane "
+                "next to the road, and no U-turn lanelet of the map crosses "
+                "the median here"
+            )
         raise ValueError(
-            f"u_turn: {where}, has no lane running the other way beside its "
-            "road (a one-way road): nothing to turn round into"
+            f"u_turn: {where}, has no lane running the other way within "
+            f"{U_TURN_ACROSS_MAX_M:g} m of it (a one-way road): nothing to "
+            "turn round into"
         )
     other, side = found
     require_road(features, other, f"the opposite lane, lanelet {int(other.id)}")

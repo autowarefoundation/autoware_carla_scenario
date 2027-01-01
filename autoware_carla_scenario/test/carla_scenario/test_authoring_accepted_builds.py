@@ -990,6 +990,9 @@ def _issue_paths(card: Any, name: str, value: float) -> list[str]:
             ]
     if name in params:
         params[name] = _field_value(fields, name, value)
+    if type_id == "turn" and name in ("speed_ms", "radius_m", "distance_after_m"):
+        # Only a U-turn reads (and bounds) these: a left turn ignores them.
+        params["direction"] = "u_turn"
     # By the card, not its type id: an action and a condition may share one
     # (``traffic_signal``).
     if isinstance(card, registry.ActionSpec):

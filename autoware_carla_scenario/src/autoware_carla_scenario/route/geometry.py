@@ -112,6 +112,7 @@ __all__ = [
     "OPPOSITE_MIN_TURN_DEG",
     "OPPOSITE_SEARCH_M",
     "StopLineLanelet",
+    "U_TURN_ACROSS_MAX_M",
     "U_TURN_MIN_DEG",
     "UnsignalledStopLine",
     "approach_of",
@@ -196,6 +197,13 @@ _U_TURN_PROBES_M = (1.0, 5.0, 10.0)
 #: abreast of its approach lane: the two directions of a road are not always
 #: split into lanelets at the same place.
 _U_TURN_EXIT_REACH_M = 30.0
+#: How far across (m), centreline to centreline, the lane a U-turn leaves
+#: onto may lie from its approach lane: a divided road's median can be far
+#: wider than the opposite lane search reaches (:data:`OPPOSITE_SEARCH_M`).
+U_TURN_ACROSS_MAX_M = 30.0
+#: How far along (m) from abreast of a point of the approach lane the point
+#: of the lane running back beside it may be: abreast, give or take.
+_U_TURN_ABREAST_M = 5.0
 #: Lanelet subtypes that are not for vehicles.
 #: Lanelets a pedestrian walks, by subtype.
 _WALKABLE = frozenset({"crosswalk", "walkway", "stairs"})
@@ -1716,10 +1724,14 @@ class MapFeatures:
         lanelet starts, and a lanelet it leaves onto (a successor of its
         last, outside the junction) is of the road it came in on, the other
         way: that lanelet, or one straight on from it within
-        :data:`_U_TURN_EXIT_REACH_M`, is a lane running the other way
-        abreast of the approach lane (*entry*, by default the lane leading
-        into *path*, :meth:`straightest_previous`) near its end
-        (:data:`_U_TURN_PROBES_M` back from it, :meth:`lanes_across`).  A
+        :data:`_U_TURN_EXIT_REACH_M`, runs back beside the approach lane
+        (*entry*, by default the lane leading into *path*,
+        :meth:`straightest_previous`) near its end (:data:`_U_TURN_PROBES_M`
+        back from it).  Beside it is a lane running the other way of
+        :meth:`lanes_across` there, or -- by geometry alone, however wide
+        the median -- one facing back at least :data:`U_TURN_MIN_DEG`
+        abreast of it on the side the path turns to, at most
+        :data:`U_TURN_ACROSS_MAX_M` across (:meth:`runs_back_beside`).  A
         loop through a car park back onto another road is no U-turn.
         """
         if not path:
@@ -1739,17 +1751,16 @@ class MapFeatures:
             opposite |= {
                 int(ll.id) for ll, same in self.lanes_across(entry, x, y) if not same
             }
-        if not opposite:
-            return None
+        side = "left" if turned > 0.0 else "right"
         for leaving in self.following(path[-1]):
-            if self.is_junction(leaving):
+            if self.is_junction(leaving) or not self.is_road(leaving):
                 continue
             current: Optional[ConstLanelet] = leaving
             walked = 0.0
             seen: set[int] = set()
             while current is not None and int(current.id) not in seen:
                 on: ConstLanelet = current
-                if int(on.id) in opposite:
+                if int(on.id) in opposite or self.runs_back_beside(entry, on, side):
                     return leaving
                 seen.add(int(on.id))
                 walked += self.length(on)
@@ -1757,6 +1768,92 @@ class MapFeatures:
                     break
                 current = self.straightest_following(on)
         return None
+
+    def runs_back_beside(
+        self, entry: ConstLanelet, lanelet: ConstLanelet, side: str
+    ) -> bool:
+        """Whether *lanelet* runs back beside the end of *entry*, on its
+        *side* (``"left"`` or ``"right"``), by geometry alone.
+
+        At some point :data:`_U_TURN_PROBES_M` back from the end of *entry*
+        the point of *lanelet* nearest it lies abreast of it (within
+        :data:`_U_TURN_ABREAST_M` along), on *side*, more than none and at
+        most :data:`U_TURN_ACROSS_MAX_M` across, where *lanelet* faces at
+        least :data:`U_TURN_MIN_DEG` from *entry*: the other way of a road
+        whatever its median, which the opposite lane search
+        (:meth:`opposite_abreast`) does not reach across.
+        """
+        sign = side_sign(side)
+        points = _centreline(entry)
+        length = self.length(entry)
+        other = _centreline(lanelet)
+        for back in _U_TURN_PROBES_M:
+            along_entry = max(0.0, length - back)
+            px, py = _point_at(points, along_entry)
+            heading = _heading_at(points, along_entry)
+            hx, hy = math.cos(heading), math.sin(heading)
+            s, _t = _arc(lanelet, px, py)
+            cx, cy = _point_at(other, s)
+            dx, dy = cx - px, cy - py
+            along = hx * dx + hy * dy
+            across = sign * (hx * dy - hy * dx)
+            if abs(along) > _U_TURN_ABREAST_M:
+                continue
+            if not 0.0 < across <= U_TURN_ACROSS_MAX_M:
+                continue
+            facing = abs(
+                math.degrees(normalize_angle_rad(_heading_at(other, s) - heading))
+            )
+            if facing >= U_TURN_MIN_DEG:
+                return True
+        return False
+
+    def lane_back_beside(
+        self, entry: ConstLanelet, x: float, y: float
+    ) -> Optional[tuple[ConstLanelet, float]]:
+        """``(lanelet, across)`` of the nearest road lanelet, outside a
+        junction, facing back at least :data:`U_TURN_MIN_DEG` from *entry*
+        abreast of ``(x, y)`` (a point on it), at most
+        :data:`U_TURN_ACROSS_MAX_M` across on either side; ``None`` for a
+        road with no other way within that reach (a one-way road).
+
+        Unlike :meth:`opposite_abreast` it reaches across a median of any
+        width up to that: it tells a divided road from a one-way one.
+        """
+        points = _centreline(entry)
+        along_entry, _t = _arc(entry, x, y)
+        heading = _heading_at(points, along_entry)
+        hx, hy = math.cos(heading), math.sin(heading)
+        level = _height_on(entry, along_entry)
+        best: Optional[tuple[float, int, ConstLanelet]] = None
+        for _distance, near in _nearest_on_level(
+            self.map.laneletLayer, x, y, level, 24, U_TURN_ACROSS_MAX_M
+        ):
+            nearby: ConstLanelet = near
+            if int(nearby.id) == int(entry.id):
+                continue
+            if not self.is_road(nearby) or self.is_junction(nearby):
+                continue
+            other = _centreline(nearby)
+            s, _t2 = _arc(nearby, x, y)
+            cx, cy = _point_at(other, s)
+            dx, dy = cx - x, cy - y
+            if abs(hx * dx + hy * dy) > _U_TURN_ABREAST_M:
+                continue
+            across = abs(hx * dy - hy * dx)
+            if not 0.0 < across <= U_TURN_ACROSS_MAX_M:
+                continue
+            facing = abs(
+                math.degrees(normalize_angle_rad(_heading_at(other, s) - heading))
+            )
+            if facing < U_TURN_MIN_DEG:
+                continue
+            key = (across, int(nearby.id))
+            if best is None or key < best[:2]:
+                best = (across, int(nearby.id), nearby)
+        if best is None:
+            return None
+        return best[2], best[0]
 
     def u_turn_paths(
         self, approach: ConstLanelet

@@ -12,7 +12,9 @@ the end of its approach lane
 - **A U-turn lanelet is no longer `left` or `right`.** A path through a
   junction whose end faces at least 135 degrees from its start and that
   leaves onto the road it came in on, the other way, is classed `u_turn`,
-  whatever its `turn_direction` tag says: `paths: [{turn: left}]`, a
+  whatever its `turn_direction` tag says and however wide the median it
+  turns round (the road it leaves onto is found by geometry, up to 30 m
+  across, not through the lanes' bounds): `paths: [{turn: left}]`, a
   crossing pose's `turn: left` and `route_turn: left` no longer pick it
   (name `u_turn`), and the ego's way through a junction is never one, with
   any `turn`. A loop that leaves onto another road (a car park's) is
@@ -23,10 +25,12 @@ the end of its approach lane
   with a message saying so.
 - **The Turn at Junction card has three more fields**, `speed_ms` (default
   3), `radius_m` (default empty) and `distance_after_m` (default 10), which
-  only a U-turn reads; `TurnAction` takes `speed`, `radius` and
+  only a U-turn reads (a left, right or straight card ignores them, and
+  does not check their bounds); `TurnAction` takes `speed`, `radius` and
   `distance_after`. A card written before is unchanged.
 - **`TurnDirection` has a `U_TURN` member**, which no traffic backend's
-  `turn_at_junction` takes (a `ValueError`): code that maps every member
+  `turn_at_junction` takes (a `ValueError` saying so, from
+  `traffic.base.refuse_u_turn`): code that maps every member
   to something of its own has one more to map.
 
 ## A construction zone card's side takes offside

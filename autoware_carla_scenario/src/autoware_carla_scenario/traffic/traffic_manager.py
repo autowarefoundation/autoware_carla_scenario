@@ -48,6 +48,7 @@ from .base import (
     _entity_name,
     actor_destroyed,
     check_background_speed,
+    refuse_u_turn,
 )
 from .config import TrafficManagerBackendConfig
 from .final_approach import APPROACH_SPEED_MPS, FinalApproach, lane_changes
@@ -1895,7 +1896,12 @@ class TrafficManagerBackend(TrafficBackend):
         backend answers the same intent differently -- by giving a SUMO vehicle
         a new route, or an Autoware ego a goal beyond the junction -- which is
         why the intent stops at this boundary.
+
+        Raises:
+            ValueError: For :attr:`TurnDirection.U_TURN`, which no backend
+                makes (:func:`~.base.refuse_u_turn`).
         """
+        refuse_u_turn(direction, "TrafficManagerBackend")
         actor = _require_actor(entity, "turn_at_junction")
         if actor is None:
             return
@@ -4019,6 +4025,7 @@ def _pick_branch(
     LEFT and RIGHT take their branch nearest a 90 deg turn.  The SUMO backend
     takes the first link of the direction its network lists.
     """
+    refuse_u_turn(direction, "TrafficManagerBackend")
     entry_yaw = pre_junction_wp.transform.rotation.yaw
     target = _TARGET_DEG[direction]
 

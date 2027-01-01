@@ -1112,7 +1112,11 @@ which makes a `JunctionUTurnAction`; #3608). No traffic backend is asked, as
 it is for `left`, `right` and `straight`: the card lays the path itself when
 it fires and places the vehicle along it at `speed_ms` m/s (default 3),
 then on along the lane it turned round onto for `distance_after_m` metres
-(default 10), where it stops and the card ends.
+(default 10), where it stops and the card ends. The whole path runs at
+`speed_ms` from when the card fires, the stretch along the approach lane
+included: a card that fires far from the junction crawls there at U-turn
+speed, so trigger it near the junction (as below, or with a route-progress
+condition).
 
 ```yaml
 - id: car_turns_round
@@ -1132,7 +1136,11 @@ The path (`junction_u_turn_plan`) is, from where the vehicle stands:
 - then **through the map's U-turn lanelets** there, where it has them: a
   run of junction lanelets from the approach lane whose end faces at least
   135 degrees from where it starts and which leaves onto the approach road,
-  the other way (`MapFeatures.u_turn_paths`; the shortest of several). A
+  the other way (`MapFeatures.u_turn_paths`; the shortest of several). The
+  road it leaves onto is found by geometry, not by the lanelets' bounds:
+  a lane facing back abreast of the approach lane's end on the side the path
+  turns to, up to 30 m across (`U_TURN_ACROSS_MAX_M`), so a U-turn lanelet
+  round a wide median is found as one round a narrow one. A
   route search asks for a junction with one with `paths: [{approach: ...,
   turn: u_turn}]` ([Logical scenarios](logical_scenarios.md));
 - **else along a laid turn**: from the approach lane's end, facing the way
@@ -1142,8 +1150,11 @@ The path (`junction_u_turn_plan`) is, from where the vehicle stands:
   leg, the U-Turn card's path (`u_turn_path`), into the junction ahead. With
   `radius_m` left out the radius is the largest that fits, half the
   distance across to the opposite lane's centreline (kinematic: tighter
-  than a real car turns); a `radius_m` the vehicle turns no tighter than,
-  wider than that, is refused (no three-point turn). The turn has to keep
+  than a real car turns); `radius_m` is capped at that: one wider than half
+  the distance across is refused (no three-point turn). The opposite lane
+  is the one next to the road (`MapFeatures.opposite_abreast`): a turn is
+  not laid across a median wider than a few metres, which the map needs a
+  U-turn lanelet for. The turn has to keep
   within 0.3 m of a lanelet of the road -- the lanes across the approach
   lane's end, both ways, and the lanelets joined to them as far as the turn
   reaches, the junction's among them -- and cross no barrier;
@@ -1154,7 +1165,9 @@ that is no road, in a junction already, or not running along its lane
 (more than 45 degrees off it); with no junction within `search_distance`
 (or the lane ending first); and -- where the map has no U-turn lanelet from
 that approach lane, which the message says too -- with no lane running the
-other way beside the approach lane (a one-way road), one running about the
+other way next to the approach lane (a one-way road, when there is none
+within 30 m; otherwise the message names the lane beyond the median), one
+running about the
 same way, no room for the vehicle (the opposite lane's centreline less than
 its width, or 2 m, across), a `radius_m` that does not fit, or a turn that
 would leave the road or cross a barrier; or an exit lane that ends before
@@ -1165,8 +1178,11 @@ indicator towards the turn on while it runs, stopped on the brake at the
 end, retimed by a **Change Path Speed** or an **Arrive Together** card. It is
 for another vehicle: the ego is a document error (and refused when the
 action is made), and a route search never gives the ego a way through a
-junction that turns round. `speed_ms`, `radius_m` and `distance_after_m` are
-read by a U-turn only.
+junction that turns round, however wide the median and whatever its
+lanelets' `turn_direction` tags (a U-turn lanelet tagged `left` matches no
+`turn: left`). `speed_ms`, `radius_m` and `distance_after_m` are read by a
+U-turn only: a `left`, `right` or `straight` card ignores them, and only
+their types are checked there, not their bounds.
 
 ### When a road user leaves: `DespawnAction`
 

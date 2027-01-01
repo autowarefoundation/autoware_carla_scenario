@@ -76,6 +76,7 @@ _NO_PEDESTRIAN_PARAMETERS = PedestrianParameters()
 _NO_BICYCLE_PARAMETERS = BicycleParameters()
 
 __all__ = [
+    "refuse_u_turn",
     "LaneChangeDirection",
     "SimulationFidelity",
     "TurnDirection",
@@ -189,6 +190,22 @@ class TurnDirection(enum.Enum):
     #: path itself (:class:`~..actions.junction_u_turn.JunctionUTurnAction`),
     #: so no backend's ``turn_at_junction`` is asked for it.
     U_TURN = "u_turn"
+
+
+def refuse_u_turn(direction: TurnDirection, backend: str) -> None:
+    """Refuse :attr:`TurnDirection.U_TURN` in *backend*'s ``turn_at_junction``.
+
+    Raises:
+        ValueError: For a U-turn: no traffic backend turns a vehicle round;
+            :class:`~..actions.turn.TurnAction` does, laying the path itself
+            (#3608).
+    """
+    if direction is TurnDirection.U_TURN:
+        raise ValueError(
+            f"{backend}: turn_at_junction cannot make a U-turn; no traffic "
+            "backend turns a vehicle round -- TurnAction(direction=U_TURN) "
+            "lays the path itself (JunctionUTurnAction)"
+        )
 
 
 class SimulationFidelity(enum.Enum):
@@ -989,7 +1006,12 @@ class TrafficBackend:
         direction: TurnDirection,
         **kwargs: Any,
     ) -> None:
-        """Send *entity* *direction* at the next junction ahead."""
+        """Send *entity* *direction* at the next junction ahead.
+
+        Raises:
+            ValueError: For :attr:`TurnDirection.U_TURN` (:func:`refuse_u_turn`).
+        """
+        refuse_u_turn(direction, type(self).__name__)
         self._unavailable("turn_at_junction", entity)
 
     def follow_route(

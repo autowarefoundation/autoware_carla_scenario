@@ -1748,8 +1748,10 @@ register_action_spec(
                 unit="m/s",
                 required=False,
                 help=(
-                    "A U-turn only: how fast it goes along its lane to the "
-                    "junction, turns round and goes on after."
+                    "A U-turn only (ignored by a left, right or straight "
+                    "turn): how fast it goes, from when the card fires, along "
+                    "its lane to the junction, round and on after -- so "
+                    "trigger it near the junction."
                 ),
             ),
             FieldSpec(
@@ -1762,11 +1764,13 @@ register_action_spec(
                 required=False,
                 unit="m",
                 help=(
-                    "A U-turn where the map has no U-turn lanelet: the "
-                    "tightest radius the vehicle turns at, 1 m at least.  "
-                    "Turning round takes twice it across, so a junction "
-                    "with less room is refused (no three-point turn).  Leave "
-                    "empty for the largest that fits."
+                    "A U-turn where the map has no U-turn lanelet (ignored "
+                    "otherwise): the tightest radius the vehicle turns at, "
+                    "1 m at least and at most half the distance across "
+                    "between the two lanes' centrelines.  Turning round takes "
+                    "twice it across, so a junction with less room is refused "
+                    "(no three-point turn).  Leave empty for the largest that "
+                    "fits."
                 ),
             ),
             FieldSpec(
@@ -1779,8 +1783,9 @@ register_action_spec(
                 required=False,
                 unit="m",
                 help=(
-                    "A U-turn only: how far it goes on along the lane it "
-                    "turned round onto before it stops."
+                    "A U-turn only (ignored by a left, right or straight "
+                    "turn): how far it goes on along the lane it turned "
+                    "round onto before it stops."
                 ),
             ),
         ),

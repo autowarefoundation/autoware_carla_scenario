@@ -367,6 +367,210 @@ class TestLaidUTurn:
 
 
 # ---------------------------------------------------------------------------
+# A divided road: a median of any width
+# ---------------------------------------------------------------------------
+
+#: The divided road: eastbound 1, junction 2, then 3; westbound 13, 12, then
+#: 11; the U-turn lanelet 20 from the end of 1 round the median onto 11.
+D_E, D_JE, D_E2, D_W, D_JW, D_W2, D_U = 1, 2, 3, 11, 12, 13, 20
+
+
+def _divided(gap: float, u_turn: bool = True) -> Any:
+    """The divided road, its median *gap* m wide, with (*u_turn*) the U-turn
+    lanelet 20, tagged ``left``, or without."""
+    from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+
+    next_id = iter(range(10000, 1000000))
+    points: dict[tuple[float, float], Any] = {}
+
+    def point(x: float, y: float) -> Any:
+        key = (round(x, 6), round(y, 6))
+        if key not in points:
+            points[key] = Point3d(next(next_id), x, y, 0.0)
+        return points[key]
+
+    def line(xy: list[tuple[float, float]], kind: str = "line_thin") -> Any:
+        return LineString3d(
+            next(next_id),
+            [point(x, y) for x, y in xy],
+            AttributeMap({"type": kind, "subtype": "solid"}),
+        )
+
+    def lane(lanelet_id: int, left: Any, right: Any, **tags: str) -> Any:
+        return Lanelet(lanelet_id, left, right, AttributeMap({**_LANE, **tags}))
+
+    lanelet_map = LaneletMap()
+    south, middle = -1.75, 1.75
+    inner, north = middle + gap, middle + gap + 3.5
+    for lanelet_id, (x0, x1), tags in (
+        (D_E, (0.0, 40.0), {}),
+        (D_JE, (40.0, 60.0), {"turn_direction": "straight"}),
+        (D_E2, (60.0, 100.0), {}),
+    ):
+        lanelet_map.add(
+            lane(
+                lanelet_id,
+                line([(x0, middle), (x1, middle)]),
+                line([(x0, south), (x1, south)], "road_border"),
+                **tags,
+            )
+        )
+    for lanelet_id, (x0, x1), tags in (
+        (D_W, (40.0, 0.0), {}),
+        (D_JW, (60.0, 40.0), {"turn_direction": "straight"}),
+        (D_W2, (100.0, 60.0), {}),
+    ):
+        lanelet_map.add(
+            lane(
+                lanelet_id,
+                line([(x0, inner), (x1, inner)]),
+                line([(x0, north), (x1, north)], "road_border"),
+                **tags,
+            )
+        )
+    if u_turn:
+        # Round the median's end: centreline from (40, 0) to (40, 3.5 + gap).
+        radius = (3.5 + gap) / 2.0
+        centre = radius
+
+        def arc(r: float) -> list[tuple[float, float]]:
+            return [
+                (40.0 + r * math.sin(a), centre - r * math.cos(a))
+                for a in (math.pi * k / 24 for k in range(25))
+            ]
+
+        lanelet_map.add(
+            lane(
+                D_U,
+                line(arc(radius - 1.75)),
+                line(arc(radius + 1.75)),
+                turn_direction="left",
+            )
+        )
+    return lanelet_map
+
+
+@pytest.fixture
+def divided() -> Iterator[Any]:
+    """A loader of the divided road into the MapManager, undone after."""
+    saved = MapManager._instance
+    rules = lanelet2.traffic_rules.create(
+        lanelet2.traffic_rules.Locations.Germany,
+        lanelet2.traffic_rules.Participants.Vehicle,
+    )
+
+    def load(gap: float, u_turn: bool = True) -> MapManager:
+        lanelet_map = _divided(gap, u_turn)
+        MapManager.reset()
+        manager = MapManager.get_instance()
+        manager._lanelet_map = lanelet_map
+        manager._routing_graph = lanelet2.routing.RoutingGraph(lanelet_map, rules)
+        manager._mgrs_offset = (0.0, 0.0)
+        manager._z_offset = 0.0
+        return manager
+
+    yield load
+    MapManager._instance = saved
+
+
+_MEDIANS = [0.5, 3.0, 6.0, 8.0, 12.0]
+
+
+class TestDividedRoad:
+    """However wide the median, the map's U-turn lanelet is a U-turn: the
+    opposite lane search, which reaches a few metres across, is not what
+    tells it from a left turn."""
+
+    @pytest.mark.parametrize("gap", _MEDIANS)
+    def test_the_u_turn_lanelet_is_found(self, divided: Any, gap: float) -> None:
+        manager = divided(gap)
+        found = manager.features.u_turn_paths(_lanelet(manager, D_E))
+        assert [
+            ([int(ll.id) for ll in path], int(leaving.id)) for path, leaving in found
+        ] == [([D_U], D_W)]
+
+    @pytest.mark.parametrize("gap", _MEDIANS)
+    def test_it_is_classed_u_turn_not_left(self, divided: Any, gap: float) -> None:
+        manager = divided(gap)
+        members = manager.features.junction_members([_lanelet(manager, D_JE)])
+        turns = {int(m.lanelet.id): (m.approach, m.turn) for m in members}
+        assert turns[D_U] == ("same", "u_turn")
+
+    @pytest.mark.parametrize("gap", _MEDIANS)
+    def test_the_paths_search_matches_it(self, divided: Any, gap: float) -> None:
+        manager = divided(gap)
+        spec = parse_route_search(
+            {
+                "segments": [
+                    {"kind": "lane"},
+                    {
+                        "kind": "junction",
+                        "paths": [{"approach": "same", "turn": "u_turn"}],
+                    },
+                    {"kind": "lane"},
+                ]
+            }
+        )
+        matches = find_route_matches(
+            spec, manager.lanelet_map, manager.routing_graph, features=manager.features
+        )
+        assert {m.lanelet_ids[:2] for m in matches} == {(D_E, D_JE)}
+
+    @pytest.mark.parametrize("gap", _MEDIANS)
+    def test_the_egos_left_turn_never_takes_it(self, divided: Any, gap: float) -> None:
+        manager = divided(gap)
+        for turn in ("left", "any"):
+            spec = parse_route_search(
+                {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": turn}]}
+            )
+            matches = find_route_matches(
+                spec,
+                manager.lanelet_map,
+                manager.routing_graph,
+                features=manager.features,
+            )
+            assert all(D_U not in m.lanelet_ids for m in matches), turn
+        left = parse_route_search(
+            {"segments": [{"kind": "lane"}, {"kind": "junction", "turn": "left"}]}
+        )
+        assert not find_route_matches(
+            left, manager.lanelet_map, manager.routing_graph, features=manager.features
+        )
+
+    @pytest.mark.parametrize("gap", _MEDIANS)
+    def test_the_plan_takes_the_lanelet(self, divided: Any, gap: float) -> None:
+        manager = divided(gap)
+        plan = junction_u_turn_plan(
+            manager.features, _lanelet(manager, D_E), 30.0, 0.0, width=1.8
+        )
+        assert plan.mapped
+        assert (plan.junction_ids, plan.exit_id, plan.side) == ((D_U,), D_W, "left")
+        x, y, yaw = plan.points[-1]
+        assert (x, y) == (pytest.approx(40.0), pytest.approx(3.5 + gap))
+        assert math.cos(yaw) == pytest.approx(-1.0, abs=1e-6)
+
+    def test_without_the_lanelet_a_wide_median_is_not_one_way(
+        self, divided: Any
+    ) -> None:
+        manager = divided(12.0, u_turn=False)
+        with pytest.raises(ValueError, match=r"beyond a median") as raised:
+            junction_u_turn_plan(
+                manager.features, _lanelet(manager, D_E), 30.0, 0.0, width=1.8
+            )
+        assert "one-way" not in str(raised.value)
+        assert f"lanelet {D_W}" in str(raised.value)
+
+    def test_a_road_across_the_way_is_no_u_turn_exit(self, divided: Any) -> None:
+        # The eastbound exit 3 runs the approach's way: no lane back beside.
+        manager = divided(12.0)
+        features = manager.features
+        entry = _lanelet(manager, D_E)
+        assert not features.runs_back_beside(entry, _lanelet(manager, D_E2), "left")
+        assert features.runs_back_beside(entry, _lanelet(manager, D_W), "left")
+        assert not features.runs_back_beside(entry, _lanelet(manager, D_W), "right")
+
+
+# ---------------------------------------------------------------------------
 # The action
 # ---------------------------------------------------------------------------
 
@@ -394,6 +598,40 @@ class TestAction:
 
         with pytest.raises(ValueError, match="not a traffic backend's"):
             _Driven().turn_at_junction(None, TurnDirection.U_TURN)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "module, name",
+        [
+            (
+                "autoware_carla_scenario.traffic.traffic_manager",
+                "TrafficManagerBackend",
+            ),
+            ("autoware_carla_scenario.traffic.sumo.backend", "SumoTrafficBackend"),
+            ("autoware_carla_scenario.traffic.base", "NullTrafficBackend"),
+        ],
+    )
+    def test_each_backend_refuses_a_u_turn_clearly(
+        self, module: str, name: str
+    ) -> None:
+        import importlib
+
+        backend_class = getattr(importlib.import_module(module), name)
+        backend = object.__new__(backend_class)
+        with pytest.raises(
+            ValueError, match=rf"{name}: turn_at_junction cannot make a U-turn"
+        ):
+            backend.turn_at_junction(None, None, TurnDirection.U_TURN)
+
+    def test_the_branch_picker_refuses_a_u_turn(self) -> None:
+        from types import SimpleNamespace
+
+        from autoware_carla_scenario.traffic.traffic_manager import _pick_branch
+
+        waypoint = SimpleNamespace(
+            transform=SimpleNamespace(rotation=SimpleNamespace(yaw=0.0))
+        )
+        with pytest.raises(ValueError, match="cannot make a U-turn"):
+            _pick_branch(waypoint, [], TurnDirection.U_TURN)  # type: ignore[arg-type]
 
     def test_it_turns_round_through_the_laid_turn(self, on_a: _LitEntity) -> None:
         actor = on_a.actor
@@ -497,6 +735,39 @@ class TestDocument:
             for error in errors
         ), errors
         assert _errors(_document({"direction": "left"}, actor="ego")) == []
+
+    @pytest.mark.parametrize("direction", ["left", "right", "straight"])
+    def test_another_turn_ignores_the_u_turn_fields(self, direction: str) -> None:
+        params = {
+            "direction": direction,
+            "speed_ms": 0.0,
+            "radius_m": 0.2,
+            "distance_after_m": -1.0,
+        }
+        assert _errors(_document(params)) == []
+        action = instantiate_action(
+            compile_document(_document(params)).actions[0],
+            BuildContext(scenario=None),
+        )
+        assert type(action) is TurnAction
+
+    @pytest.mark.parametrize(
+        "field, value, match",
+        [
+            ("speed_ms", 0.0, "U-turn speed"),
+            ("radius_m", 0.2, "U-turn radius"),
+            ("distance_after_m", -1.0, "Distance after U-turn"),
+        ],
+    )
+    def test_a_u_turn_holds_its_fields_to_their_bounds(
+        self, field: str, value: float, match: str
+    ) -> None:
+        errors = _errors(_document({"direction": "u_turn", field: value}))
+        assert any(match in error for error in errors), errors
+
+    def test_a_u_turn_field_must_still_be_a_number(self) -> None:
+        errors = _errors(_document({"direction": "left", "radius_m": "wide"}))
+        assert any("U-turn radius" in error for error in errors), errors
 
     def test_a_junction_path_takes_u_turn(self) -> None:
         assert "u_turn" in PATH_TURNS
