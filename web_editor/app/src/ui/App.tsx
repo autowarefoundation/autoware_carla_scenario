@@ -5,7 +5,7 @@ import { githubStore } from "../github/session";
 import { PROJECTOR_FILE } from "../map/coords";
 import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
 import { preview } from "../preview/controller";
-import { isOpenScenario } from "../ssv2/files";
+import { firstOfEachName, isOpenScenario } from "../ssv2/files";
 import { importSsv2 } from "../ssv2/import";
 import {
   app,
@@ -71,12 +71,21 @@ function pickFolder(): Promise<File[]> {
  *  its catalogs, on the open draft's map; its other files are left alone. */
 async function importSsv2Folder(files: File[]) {
   if (!files.length) return;
+  const path = (f: { name: string; path: string }) => f.path || f.name;
   const texts = await Promise.all(
     files
-      .filter((f) => /\.(ya?ml|xosc)$/i.test(f.name))
-      .map(async (f) => ({ name: f.name, text: await f.text() })),
+      .filter((f) => /\.(ya?ml|xosc)$/i.test(f.name) && f.name !== PROJECTOR_FILE)
+      .map(async (f) => ({ name: f.name, path: f.webkitRelativePath, text: await f.text() })),
   );
-  if (!(await importSsv2(texts.filter(isOpenScenario))))
+  // The converter knows a file by its name: of two in different subfolders,
+  // the first by path is used, and the report says which were left out.
+  const { kept, skipped } = firstOfEachName(
+    texts.filter(isOpenScenario).sort((a, b) => path(a).localeCompare(path(b))),
+  );
+  const notes = skipped.map(
+    (f) => `${path(f)} was left out: another file in the folder is named ${f.name}`,
+  );
+  if (!(await importSsv2(kept, notes)))
     toast("The folder holds no scenario_simulator_v2 scenario", "error");
 }
 

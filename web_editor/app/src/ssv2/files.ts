@@ -41,12 +41,23 @@ export interface Ssv2Batch {
 }
 
 /** The file name of the scenario a distribution's `ScenarioFile` names, in
- *  XML (`filepath="..."`) or TIER IV's YAML (`filepath: ...`); null when
- *  it names none. */
+ *  XML (`filepath="..."`) or TIER IV's YAML (`filepath: ...`, quoted or
+ *  not); null when it names none. The last part of its path, as the
+ *  converter takes it (`ssv2.tree.read_text`), so
+ *  `$(find-pkg-share pkg)/scenario/a.xosc` is `a.xosc`. */
 export function distributionTarget(text: string): string | null {
-  const found = /ScenarioFile\b[\s\S]*?\bfilepath\b\s*[=:]\s*["']?([^"'\s>},]+)/.exec(text);
+  const found =
+    /ScenarioFile\b[\s\S]*?\bfilepath\b\s*[=:][ \t]*(?:"([^"]*)"|'([^']*)'|([^\r\n]*))/.exec(text);
   if (!found) return null;
-  return found[1].split(/[\\/]/).pop() || null;
+  let value = found[1] ?? found[2];
+  if (value === undefined) {
+    // Unquoted YAML: the rest of the line, less a comment; in a flow
+    // mapping (`{filepath: a.yaml}`) up to the entry's end.
+    value = found[3].replace(/\s+#.*$/, "");
+    if (value.includes("}")) value = value.split(/[,}]/)[0];
+    value = value.trim();
+  }
+  return value.split("/").pop() || null;
 }
 
 /** The scenario_simulator_v2 scenarios among *files* -- a drop or a folder
@@ -73,21 +84,51 @@ export function ssv2Batch(files: TextFile[]): Ssv2Batch | null {
     );
   }
   const catalogs = open.filter((f) => !scenarios.includes(f)).map((f) => f.name);
-  const distributions = scenarios.filter(isDistribution);
-  const names = (d: TextFile, s: TextFile) => {
+  const plain = scenarios.filter((f) => !isDistribution(f));
+  // The scenarios a distribution varies: the one its ScenarioFile names,
+  // else those whose file name its text holds.
+  const varied = (d: TextFile): TextFile[] => {
     const target = distributionTarget(d.text);
-    return target ? target === s.name : d.text.includes(s.name);
+    const named = target ? plain.filter((f) => f.name === target) : [];
+    return named.length ? named : plain.filter((f) => d.text.includes(f.name));
   };
   const jobs: Ssv2Job[] = [];
-  for (const s of scenarios) {
-    if (isDistribution(s)) {
-      const varied = scenarios.filter((o) => !isDistribution(o) && names(s, o));
-      jobs.push({ scenario: s.name, others: [...catalogs, ...varied.map((o) => o.name)].sort() });
-    } else if (!distributions.some((d) => names(d, s))) {
-      jobs.push({ scenario: s.name, others: [...catalogs].sort() });
+  const paired = new Set<TextFile>();
+  for (const d of scenarios.filter(isDistribution)) {
+    const v = varied(d);
+    for (const f of v) paired.add(f);
+    // None found: every other file, for the converter to find it among.
+    const others = v.length
+      ? [...catalogs, ...v.map((f) => f.name)]
+      : open.filter((f) => f !== d).map((f) => f.name);
+    jobs.push({ scenario: d.name, others: others.sort() });
+  }
+  for (const f of plain) {
+    if (!paired.has(f)) jobs.push({ scenario: f.name, others: [...catalogs].sort() });
+  }
+  // In the order the files came.
+  const order = new Map(open.map((f, i) => [f.name, i]));
+  jobs.sort((a, b) => (order.get(a.scenario) ?? 0) - (order.get(b.scenario) ?? 0));
+  return { files: open, jobs };
+}
+
+/** Of *files* (a folder's, in its subfolders too), the first of each file
+ *  name, in the order given; the others, which the import leaves out (the
+ *  converter knows a file by its name). */
+export function firstOfEachName<T extends { name: string }>(
+  files: T[],
+): { kept: T[]; skipped: T[] } {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  const skipped: T[] = [];
+  for (const f of files) {
+    if (seen.has(f.name)) skipped.push(f);
+    else {
+      seen.add(f.name);
+      kept.push(f);
     }
   }
-  return { files: open, jobs };
+  return { kept, skipped };
 }
 
 function isDistribution(file: TextFile): boolean {

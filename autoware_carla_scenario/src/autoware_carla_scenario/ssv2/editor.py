@@ -103,7 +103,9 @@ class EditorMaps:
         # Not the process's shared maps (``coordinate.map_cache``): the worker
         # writes the files anew for each import, so the map would be held
         # there under a key no later import has.
-        held = LoadedMap.of_files(lanelet2, xodr, cached=False)
+        # A map that fails to load fails once per call, not once per scenario;
+        # it is not loaded, so the next call reads it again.
+        held = LoadedMap.of_files(lanelet2, xodr, cached=False, keep_failure=True)
         self._key, self._held = key, held
         return held
 
@@ -153,7 +155,11 @@ def import_scenarios(
     """
     maps = maps if maps is not None else EditorMaps()
     directory = Path(files_dir)
-    loaded = maps.get(map_key, lanelet2, xodr)
+    try:
+        loaded: Optional[LoadedMap] = maps.get(map_key, lanelet2, xodr)
+        unread: Optional[str] = None
+    except Exception:  # the map's files cannot be read: every job says so
+        loaded, unread = None, traceback.format_exc()
     map_files = MapFiles(
         group=map_block.get("group"),
         name=map_block.get("name"),
@@ -163,6 +169,9 @@ def import_scenarios(
     )
     out = []
     for job in jobs:
+        if loaded is None:
+            out.append(ImportResult(job.scenario, error=unread))
+            continue
         try:
             conversions = _convert(directory, job, map_files, loaded)
         except Ssv2Error as e:

@@ -354,12 +354,17 @@ class LoadedMap:
     on a map of its own: pass it to :func:`convert_source` as *loaded_map*.
     The Scenario Editor keeps one between imports (:mod:`.editor`).
 
-    *load* reads the map; a load that raises is not kept, so the next
-    conversion asking tries again, as one on a map of its own would.
+    *load* reads the map.  A load that raises is not kept, so the next
+    conversion asking tries again, as one on a map of its own would; with
+    *keep_failure* it raises the same error again instead, without reading
+    the map again (the editor's import, where a broken map would otherwise be
+    read once per scenario).
     """
 
-    def __init__(self, load: Callable[[], Any]) -> None:
+    def __init__(self, load: Callable[[], Any], *, keep_failure: bool = False) -> None:
         self._load = load
+        self._keep_failure = keep_failure
+        self._failure: Optional[Exception] = None
         self._map: Any = None
         self._graph: Any = None
         self._rules: Any = None
@@ -371,6 +376,7 @@ class LoadedMap:
         xodr: Optional[Union[str, Path]] = None,
         *,
         cached: bool = False,
+        keep_failure: bool = False,
     ) -> LoadedMap:
         """The map of these files, read when first asked for
         (:func:`~..sweeper.map_loader.load_lanelet2_map`; *cached*: shared
@@ -381,7 +387,7 @@ class LoadedMap:
 
             return load_lanelet2_map(lanelet2, xodr, cached=cached)
 
-        return cls(load)
+        return cls(load, keep_failure=keep_failure)
 
     @property
     def loaded(self) -> bool:
@@ -389,8 +395,15 @@ class LoadedMap:
         return self._map is not None
 
     def lanelet_map(self) -> Any:
+        if self._failure is not None:
+            raise self._failure.with_traceback(None)
         if self._map is None:
-            self._map = self._load()
+            try:
+                self._map = self._load()
+            except Exception as error:
+                if self._keep_failure:
+                    self._failure = error
+                raise
         return self._map
 
     def graph(self) -> Any:

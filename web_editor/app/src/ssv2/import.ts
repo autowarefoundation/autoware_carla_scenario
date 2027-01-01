@@ -18,6 +18,9 @@ import { ssv2Batch, type TextFile } from "./files";
  *  the conversion said. */
 export interface Ssv2Report {
   scenarios: Ssv2ScenarioReport[];
+  /** What the import left out before converting (a folder's files of one
+   *  name). */
+  notes: string[];
 }
 
 export interface Ssv2ScenarioReport {
@@ -54,8 +57,10 @@ export function mapBlock(map: LoadedMap): Record<string, string> {
 export function ssv2Report(
   results: Ssv2Result[],
   open: (document: string) => { id: string; title: string },
+  notes: string[] = [],
 ): Ssv2Report {
   return {
+    notes,
     scenarios: results.map((r) => ({
       scenario: r.scenario,
       error: r.error ?? null,
@@ -68,8 +73,9 @@ export function ssv2Report(
 }
 
 /** Convert the scenario_simulator_v2 scenarios among *files* -- a drop or a
- *  folder -- in one call on the open draft's map; whether there were any. */
-export async function importSsv2(files: TextFile[]): Promise<boolean> {
+ *  folder -- in one call on the open draft's map; whether there were any.
+ *  *notes* (what was left out before) go into the report. */
+export async function importSsv2(files: TextFile[], notes: string[] = []): Promise<boolean> {
   let found: ReturnType<typeof ssv2Batch>;
   try {
     found = ssv2Batch(files);
@@ -103,11 +109,15 @@ export async function importSsv2(files: TextFile[]): Promise<boolean> {
         sourceKey(map.source),
         (status) => ssv2Store.set({ status }),
       );
-    const report = ssv2Report(results, (text) => {
-      const doc = normaliseDocument(loadYaml(text));
-      createDraft(doc, map.source);
-      return { id: doc.id, title: doc.title || doc.id };
-    });
+    const report = ssv2Report(
+      results,
+      (text) => {
+        const doc = normaliseDocument(loadYaml(text));
+        createDraft(doc, map.source);
+        return { id: doc.id, title: doc.title || doc.id };
+      },
+      notes,
+    );
     if (report.scenarios.some((s) => s.documents.length)) app.set({ draftsOpen: false });
     ssv2Store.set({ status: null, report });
   } catch (e) {

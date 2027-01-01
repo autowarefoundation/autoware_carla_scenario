@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distributionTarget, isOpenScenario, ssv2Batch } from "../src/ssv2/files";
+import { distributionTarget, firstOfEachName, isOpenScenario, ssv2Batch } from "../src/ssv2/files";
 import { mapBlock, ssv2Report } from "../src/ssv2/import";
 
 const scenario = {
@@ -73,6 +73,84 @@ describe("distributionTarget", () => {
   });
 });
 
+describe("distributionTarget, in the forms scenario_test_runner writes", () => {
+  it("takes the last part of a $(find-pkg-share ...) path, in XML and YAML", () => {
+    expect(
+      distributionTarget(
+        '<ParameterValueDistribution><ScenarioFile filepath="$(find-pkg-share scenario_test_runner)/scenario/lane_change.xosc"/>',
+      ),
+    ).toBe("lane_change.xosc");
+    expect(
+      distributionTarget(
+        "ParameterValueDistribution:\n  ScenarioFile:\n    filepath: $(find-pkg-share scenario_test_runner)/scenario/cut_in.yaml\n",
+      ),
+    ).toBe("cut_in.yaml");
+    expect(
+      distributionTarget(
+        "ScenarioFile:\n  filepath: '$(find-pkg-share pkg)/scenario/cut_in.yaml'  # the base\n",
+      ),
+    ).toBe("cut_in.yaml");
+    expect(
+      distributionTarget("ScenarioFile:\n  filepath: $(find-pkg-share pkg)/a.yaml  # the base\n"),
+    ).toBe("a.yaml");
+  });
+
+  it("keeps a quoted path's spaces, and a comma in a file name", () => {
+    expect(distributionTarget('<ScenarioFile filepath="my scenarios/cut in.xosc"/>')).toBe(
+      "cut in.xosc",
+    );
+    expect(distributionTarget('ScenarioFile:\n  filepath: "my dir/cut in.yaml"\n')).toBe(
+      "cut in.yaml",
+    );
+    expect(distributionTarget('<ScenarioFile filepath="a,b.xosc"/>')).toBe("a,b.xosc");
+    expect(distributionTarget("ScenarioFile:\n  filepath: dir/a,b.yaml\n")).toBe("a,b.yaml");
+  });
+});
+
+describe("ssv2Batch pairs a distribution with its scenario", () => {
+  const base = { name: "lane_change.xosc", text: "<OpenSCENARIO><Storyboard/></OpenSCENARIO>" };
+  const distributionOf = (filepath: string) => ({
+    name: "lane_change.distribution.xosc",
+    text: `<OpenSCENARIO><ParameterValueDistribution><ScenarioFile filepath="${filepath}"/></ParameterValueDistribution></OpenSCENARIO>`,
+  });
+
+  it("through a $(find-pkg-share ...) path", () => {
+    const d = distributionOf("$(find-pkg-share scenario_test_runner)/scenario/lane_change.xosc");
+    expect(ssv2Batch([base, d, catalog])?.jobs).toEqual([
+      { scenario: d.name, others: ["lane_change.xosc", "vehicles.yaml"] },
+    ]);
+  });
+
+  it("through a file name its text holds, when the path names no dropped file", () => {
+    const d = {
+      name: "d.xosc",
+      text: "<OpenSCENARIO><ParameterValueDistribution><!-- varies lane_change.xosc --><ScenarioFile/></ParameterValueDistribution></OpenSCENARIO>",
+    };
+    expect(ssv2Batch([base, d])?.jobs).toEqual([{ scenario: "d.xosc", others: [base.name] }]);
+  });
+
+  it("with every other file, when it names none of them", () => {
+    const d = distributionOf("elsewhere.xosc");
+    expect(ssv2Batch([base, d, catalog])?.jobs).toEqual([
+      { scenario: "lane_change.xosc", others: ["vehicles.yaml"] },
+      { scenario: d.name, others: ["lane_change.xosc", "vehicles.yaml"] },
+    ]);
+  });
+});
+
+describe("firstOfEachName", () => {
+  it("keeps the first of each name and leaves out the rest", () => {
+    const files = [
+      { name: "a.yaml", path: "x/a.yaml" },
+      { name: "b.yaml", path: "x/b.yaml" },
+      { name: "a.yaml", path: "y/a.yaml" },
+    ];
+    const { kept, skipped } = firstOfEachName(files);
+    expect(kept.map((f) => f.path)).toEqual(["x/a.yaml", "x/b.yaml"]);
+    expect(skipped.map((f) => f.path)).toEqual(["y/a.yaml"]);
+  });
+});
+
 describe("ssv2Report", () => {
   it("reports each scenario: its documents, opened in order, or its error", () => {
     const opened: string[] = [];
@@ -94,7 +172,9 @@ describe("ssv2Report", () => {
         const id = text.slice(4);
         return { id, title: id.toUpperCase() };
       },
+      ["y/a.yaml was left out"],
     );
+    expect(report.notes).toEqual(["y/a.yaml was left out"]);
     expect(opened).toEqual(["id: a_0", "id: a_1", "id: c"]);
     expect(report.scenarios.map((s) => [s.scenario, s.error, s.documents.length])).toEqual([
       ["a.yaml", null, 2],

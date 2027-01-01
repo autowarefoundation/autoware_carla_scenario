@@ -33,6 +33,15 @@ export function Ssv2ReportDialog() {
         something the drafts leave out; a warning, something they do differently from ssv2. What a
         draft runs is the framework's: check it in the preview.
       </p>
+      {report.notes.length > 0 && (
+        <ul class="ssv2-report">
+          {report.notes.map((n) => (
+            <li key={n} class="warning">
+              <b>warning</b> {n}
+            </li>
+          ))}
+        </ul>
+      )}
       {scenarios.map((s) => (
         <div key={s.scenario}>
           {scenarios.length > 1 && <h3>{s.scenario}</h3>}

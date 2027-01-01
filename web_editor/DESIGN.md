@@ -210,11 +210,17 @@ most of an import's time, so:
 - **One call per drop or folder.** `ssv2/files.ts`'s `ssv2Batch` splits the
   dropped OpenSCENARIO files (or those of a folder, *Drafts → Import ssv2
   folder…*) into jobs: each scenario with the catalogs, a distribution with
-  the scenario its `ScenarioFile` names (which is then not converted on its
-  own). The worker writes every file once (`preview/ssv2Import.ts`) and
-  calls `boot.import_ssv2` once; it answers one result per job, in order,
-  each the job's documents or its error, so one scenario that fails does not
-  stop the others (`ssv2/editor.py`'s `import_scenarios`).
+  the scenario its `ScenarioFile` names, by the last part of its path as the
+  converter takes it (`$(find-pkg-share pkg)/scenario/a.xosc` is `a.xosc`),
+  else the scenarios whose file name its text holds, else every other file;
+  a scenario paired so is not converted on its own. Of a folder's files of
+  one name (in different subfolders) the first by path is used, and the
+  report says which were left out. The worker writes every file once
+  (`preview/ssv2Import.ts`) and calls `boot.import_ssv2` once; it answers one
+  result per job, in order, each the job's documents or its error, so one
+  scenario that fails does not stop the others (`ssv2/editor.py`'s
+  `import_scenarios`). A map that cannot be read fails every job with its
+  error, read once per call, not once per scenario.
 - **The worker keeps the last map.** `boot.py` holds an `EditorMaps`
   (`ssv2/editor.py`): the `LoadedMap` of the last import -- the Lanelet2
   map, its routing graph and the traffic rules -- keyed by the editor's key

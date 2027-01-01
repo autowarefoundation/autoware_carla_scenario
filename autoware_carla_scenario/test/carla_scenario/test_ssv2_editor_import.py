@@ -272,6 +272,21 @@ def test_a_failed_load_is_not_kept() -> None:
     assert len(attempts) == 2
 
 
+def test_a_kept_failure_is_raised_again_without_a_load() -> None:
+    attempts: list[int] = []
+
+    def load() -> Any:
+        attempts.append(1)
+        raise ValueError("no map")
+
+    loaded = LoadedMap(load, keep_failure=True)
+    for _ in range(3):
+        with pytest.raises(ValueError, match="no map"):
+            loaded.lanelet_map()
+    assert len(attempts) == 1
+    assert not loaded.loaded
+
+
 # ---------------------------------------------------------------- the batch
 
 
@@ -376,3 +391,49 @@ def test_the_worker_s_boot_keeps_the_map_between_imports(
         for d in c["diagnostics"]
     )
     assert len(loads) == 1
+
+
+def test_a_broken_map_fails_each_scenario_once_read(
+    files: Path, own_map: tuple[Path, Path], loads: list[Path]
+) -> None:
+    osm, xodr = own_map
+    osm.write_text("not xml <<<")
+    jobs = [ImportJob("parity_stop_behind.yaml"), ImportJob("parity_cut_in.yaml")]
+    maps = EditorMaps()
+
+    def call() -> list[ImportResult]:
+        return import_scenarios(
+            files,
+            jobs,
+            lanelet2=osm,
+            xodr=xodr,
+            map_block=BLOCK,
+            map_key="user:x",
+            maps=maps,
+        )
+
+    first = call()
+    assert [r.scenario for r in first] == [j.scenario for j in jobs]
+    assert all(r.error for r in first)
+    last = {(r.error or "").strip().splitlines()[-1] for r in first}
+    assert len(last) == 1
+    assert len(loads) == 1
+    # Not kept for the next call, which reads it again.
+    call()
+    assert len(loads) == 2
+
+
+def test_map_files_that_cannot_be_read_fail_every_scenario(
+    files: Path, tmp_path: Path
+) -> None:
+    jobs = [ImportJob("parity_stop_behind.yaml"), ImportJob("parity_cut_in.yaml")]
+    results = import_scenarios(
+        files,
+        jobs,
+        lanelet2=tmp_path / "gone.osm",
+        xodr=None,
+        map_block=BLOCK,
+        map_key="user:gone",
+    )
+    assert [r.scenario for r in results] == [j.scenario for j in jobs]
+    assert all("gone.osm" in (r.error or "") for r in results)
