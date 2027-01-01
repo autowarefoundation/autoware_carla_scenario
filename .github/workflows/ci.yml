@@ -188,8 +188,8 @@ jobs:
     # tests took most of a minute.
     - name: Run the slow tests
       run: |
-        files="$(git grep -lE 'mark\.slow\b' -- 'autoware_carla_scenario/test/*.py')"
-        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m slow ${files}
+        mapfile -t files < <(git grep -lE 'mark\.slow\b' -- 'autoware_carla_scenario/test/*.py')
+        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m slow "${files[@]}"
 
   test-arm64:
     # Linux aarch64, natively. Every runtime dependency ships an aarch64 wheel;
@@ -227,8 +227,8 @@ jobs:
     # The only run of the slow tests on aarch64.
     - name: Run the slow tests
       run: |
-        files="$(git grep -lE 'mark\.slow\b' -- 'autoware_carla_scenario/test/*.py')"
-        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m slow ${files}
+        mapfile -t files < <(git grep -lE 'mark\.slow\b' -- 'autoware_carla_scenario/test/*.py')
+        uv run pytest -v --tb=short -o addopts= -n logical --dist worksteal -m slow "${files[@]}"
 
   lint-and-format:
     runs-on: ubuntu-24.04
