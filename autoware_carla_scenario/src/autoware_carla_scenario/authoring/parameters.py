@@ -567,7 +567,8 @@ def _size_sites(path: str, size: Any) -> list[tuple[str, Any]]:
 def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, Any]]:
     """Every place of *document* an expression may be written, as
     ``(path, value)`` with the validator's paths: the timeout, each entity's
-    initial speed, ``enabled``, size, model choice (``vehicle_type.by``) and
+    initial speed, ``enabled``, size, model choice (``vehicle_type.by``),
+    posture choice (``posture.by``) and
     kind choice (``kind.by``, and each choice's size), each action's
     ``enabled``, each action's
     and condition's params (triggers, waypoint
@@ -584,6 +585,8 @@ def document_expression_sites(document: "ScenarioDocument") -> list[tuple[str, A
             sites.extend(_size_sites(f"entities[{index}].size", entity.size))
         if not isinstance(entity.vehicle_type, str):
             sites.append((f"entities[{index}].vehicle_type.by", entity.vehicle_type.by))
+        if not isinstance(entity.posture, str):
+            sites.append((f"entities[{index}].posture.by", entity.posture.by))
         if not isinstance(entity.kind, str):
             sites.append((f"entities[{index}].kind.by", entity.kind.by))
             for option_index, option in enumerate(entity.kind.choices):
@@ -759,7 +762,8 @@ def resolve_route_dict(
 
 
 def choice_index(by: str, count: int, values: Mapping[str, float]) -> int:
-    """The index of the choice a :class:`~.models.ModelChoice` or a
+    """The index of the choice a :class:`~.models.ModelChoice`, a
+    :class:`~.models.PostureChoice` or a
     :class:`~.models.KindChoice` of *count* choices, chosen *by*, makes at
     *values*: *by*'s value.
 
@@ -824,7 +828,8 @@ def resolve_document(
     or action stays in the document, for the compiler to leave out
     (:func:`~.compiler.compile_document`).  A ``vehicle_type`` chosen by a
     parameter (:class:`~.models.ModelChoice`) becomes the choice it makes
-    (:func:`choice_index`), and so does a ``kind`` chosen by one
+    (:func:`choice_index`), as does a ``posture`` chosen by one
+    (:class:`~.models.PostureChoice`), and so does a ``kind`` chosen by one
     (:class:`~.models.KindChoice`, :func:`kind_choice_indices`): the
     choice's kind, blueprint, size and colour become the entity's.
 
@@ -927,6 +932,9 @@ def resolve_document(
         model = entity.get("vehicle_type")
         if isinstance(model, Mapping):
             entity["vehicle_type"] = model["choices"][chosen(model)]
+        posture = entity.get("posture")
+        if isinstance(posture, Mapping):
+            entity["posture"] = posture["choices"][chosen(posture)]
 
     def condition(node: dict[str, Any]) -> None:
         node["params"] = sub(node["params"])

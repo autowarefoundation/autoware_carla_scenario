@@ -62,8 +62,12 @@ class TestSpecCoverage:
         from autoware_carla_scenario import actions
         from autoware_carla_scenario.actions.base import BaseAction
 
-        # Empty on purpose: every action the runtime has is authorable.
-        self._assert_every_class_is_built(actions, BaseAction, set(), "action")
+        # Every action the runtime has is authorable.  `HoldPostureAction` is
+        # authored as the pedestrian entity's `posture`, not as a card: the
+        # run registers one for it (BaseScenario.register_pedestrian, #3577).
+        self._assert_every_class_is_built(
+            actions, BaseAction, {"HoldPostureAction"}, "action"
+        )
 
     def test_reissue_never_reaches_the_authoring_surface(self) -> None:
         """A scenario cannot know what drives an entity, so it must not say.

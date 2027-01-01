@@ -2153,6 +2153,46 @@ entities:
   pedestrian in one case, a box in another -- choose the kind
   ([A road user's kind in each case](#a-road-users-kind-in-each-case)).
 
+### A pedestrian's posture in each case
+
+A pedestrian lies, sits or crouches for the whole run with a `posture`
+([Postures](pedestrian_motion.md#postures)), which a parameter may choose for
+each case as a model choice chooses a `vehicle_type`:
+
+```yaml
+parameters:
+  - {name: walker_posture, default: 0, min: 0, max: 1, description: "0 standing, 1 lying"}
+sweep:
+  constraints:
+    walker_posture: [{type: values, values: [0, 1]}]
+
+entities:
+  - id: walker
+    kind: pedestrian
+    vehicle_type: "auto:child"
+    posture: {by: "${walker_posture}", choices: [standing, lying_supine]}
+```
+
+* `posture` is `standing` (the default, the walker's own animation), a
+  posture of the bundled table (`lying_supine`, `lying_prone`, `lying_side`,
+  `sitting`, `crouching`), or `{by, choices}`, resolved as a model choice is.
+* Each case is validated as the concrete scenario it is: a posture the table
+  does not have, or one other than `standing` on any kind but a pedestrian,
+  is an error at `posture`, and a `by` that is no index of the choices an
+  error at `posture.by`.
+* The ego's posture is never chosen (an error at `posture`): only a
+  pedestrian holds one.
+* An entity whose kind is chosen for each case
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)) may
+  carry a posture other than `standing` only if every case makes it a
+  pedestrian: `posture` is the entity's, not one of the kind choices', so a
+  case choosing another kind is an error at `posture`.
+* A pedestrian holding a posture takes its movement and animation: a walk or
+  motion card on it that does not override ends the run in error, which the
+  validator cannot tell ([Postures](pedestrian_motion.md#postures)).
+* The editor shows no posture on the entity's card, and leaves it as it is;
+  it is edited in the document's YAML.
+
 ### A road user's kind in each case
 
 A model choice stays within one kind. A test such as "the ego stops before

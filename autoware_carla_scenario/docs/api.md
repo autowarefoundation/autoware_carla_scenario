@@ -195,6 +195,7 @@ child condition tree internally:
 | `SpawnAction`, `DespawnAction` | Bring a hidden vehicle or pedestrian, or a prop, into the scene mid-run, and remove one (never the ego, under any of its names). See `SpawnAction` under adversarial actions below. |
 | `WalkStraightAction` | Walk a pedestrian forward along its heading (`scenario_simulator_v2`'s command of that name), at `speed_ms` (zero stops it); it may turn back when a vehicle comes too close. See [Pedestrian motions](pedestrian_motion.md). |
 | `PlayMotionAction` | Play a SOMA motion (`.npz`: a wave, a beckon) on a pedestrian's skeleton, frame by frame in simulated time. See [Pedestrian motions](pedestrian_motion.md). |
+| `HoldPostureAction` | Hold a pedestrian lying, sitting or crouching -- a posture of the bundled joint-angle table (`lying_supine`, `lying_prone`, `lying_side`, `sitting`, `crouching`) -- on its whole body, from when it stands until the run ends (or `duration_s`). A `PedestrianEntityConfig(posture=...)`, or a document pedestrian's `posture`, registers one. See [Postures](pedestrian_motion.md#postures). |
 | `SmartPedestrianControllerAction`, `TimedPrompt`, `WalkWaypoint` | Move a pedestrian as a motion generator (ARDY) has it move, conditioned by text (`TimedPrompt`s: each prompt from its time on), waypoints (`WalkWaypoint`s) or keyframes. See [Pedestrian motions](pedestrian_motion.md#smartpedestriancontrolleraction-ardy). |
 
 ### Adversarial actions (`autoware_carla_scenario.actions.adversarial`)

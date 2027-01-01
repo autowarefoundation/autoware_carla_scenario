@@ -1,0 +1,92 @@
+# The postures a pedestrian can hold other than standing
+# (docs/pedestrian_motion.md, "Postures"): read by
+# autoware_carla_scenario.pedestrian.posture.
+#
+# Each posture gives some of the CARLA walker's bones (crl_*, the bones of
+# pedestrian.skeleton.CARLA_BONES) a direction, as two angles in degrees,
+# [pitch, yaw], in the walker's own frame:
+#
+# - pitch: above the horizontal; 90 is straight up, -90 straight down.
+# - yaw: from the way the walker faces towards its right; 90 is to its right,
+#   -90 to its left, 180 behind it.
+#
+# A bone points from its head to its child's (the thigh from the hip to the
+# knee).  It is swung there from where the walker's animation holds it, so its
+# twist about its own length stays the animation's.  A bone a posture leaves
+# out keeps its place relative to its parent, which carries it: the arms of a
+# body laid on its back lie along it.  The hips are never turned: the pelvis
+# stays upright, as the walker stands, even lying down, so the two legs leave
+# it side by side from where the walker's hips hold them -- give them
+# directions that keep them apart.  The whole body is lowered so its lowest
+# point rests on the ground.
+version: 1
+postures:
+  lying_supine:
+    description: >-
+      Lying on its back, face up, its feet towards the way it faced and its
+      arms along its sides.
+    bones:
+      # Down a little from the upright pelvis, so the back, not only the
+      # hips, lies on the ground.
+      crl_spine__C: [-15, 180]
+      crl_thigh__L: [0, 0]
+      crl_thigh__R: [0, 0]
+      crl_arm__L: [-10, 0]
+      crl_arm__R: [-10, 0]
+  lying_prone:
+    description: >-
+      Lying on its front, face down, its head towards the way it faced and its
+      arms along its sides.
+    bones:
+      crl_spine__C: [-15, 0]
+      crl_arm__L: [-10, 180]
+      crl_arm__R: [-10, 180]
+      crl_thigh__L: [0, 180]
+      crl_thigh__R: [0, 180]
+      crl_foot__L: [0, 180]
+      crl_foot__R: [0, 180]
+  lying_side:
+    description: >-
+      Lying on its right side across the way it faced, in a recovery
+      position: its head to its right, resting on its right shoulder and
+      hip, its arms reaching ahead, its right leg straight behind it and its
+      left leg bent forward at the hip and the knee.
+    bones:
+      crl_spine__C: [-15, 90]
+      # The lower shoulder ahead, out from under the chest.
+      crl_shoulder__R: [-20, 30]
+      crl_arm__L: [0, 0]
+      crl_arm__R: [0, 0]
+      crl_thigh__L: [0, -30]
+      crl_leg__L: [0, -120]
+      crl_foot__L: [0, -120]
+      crl_thigh__R: [0, -150]
+      crl_foot__R: [0, -150]
+  sitting:
+    description: >-
+      Sitting on the ground, upright, its legs stretched out ahead and its
+      forearms held out over its thighs.
+    bones:
+      crl_thigh__L: [0, 0]
+      crl_thigh__R: [0, 0]
+      crl_arm__L: [-70, 0]
+      crl_arm__R: [-70, 0]
+      crl_foreArm__L: [-10, 0]
+      crl_foreArm__R: [-10, 0]
+  crouching:
+    description: >-
+      Squatting deep, its hips low over its heels, its knees folded up to
+      its chest, its back leaning forward and its arms reaching over its
+      knees.
+    bones:
+      crl_spine__C: [60, 0]
+      crl_thigh__L: [10, 0]
+      crl_thigh__R: [10, 0]
+      crl_leg__L: [-45, 180]
+      crl_leg__R: [-45, 180]
+      crl_foot__L: [0, 0]
+      crl_foot__R: [0, 0]
+      crl_arm__L: [-60, 0]
+      crl_arm__R: [-60, 0]
+      crl_foreArm__L: [-20, 0]
+      crl_foreArm__R: [-20, 0]

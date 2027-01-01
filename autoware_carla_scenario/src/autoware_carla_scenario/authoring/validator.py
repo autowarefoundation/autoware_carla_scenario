@@ -73,6 +73,7 @@ from ..action_state import ActionState
 from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
 from ..hils.values import ecu_fields, ecu_value
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
+from ..pedestrian.posture import STANDING, posture_names
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
 from .field_bounds import traffic_mean_bounds as _traffic_mean_bounds
@@ -2277,6 +2278,7 @@ def _check_entity(
         )
     _check_model(out, path, entity)
     _check_color(out, path, entity)
+    _check_posture(out, path, entity)
     _check_unread_fields(out, path, entity)
     spawn = entity.spawn
     if routed and (entity.kind == "ego" or spawn.hidden):
@@ -2522,6 +2524,41 @@ def _check_color(out: _Collector, path: str, entity: Entity) -> None:
         color_attribute(entity.color)
     except ValueError as exc:
         out.error(f"{path}.color", str(exc), entity.id)
+
+
+def _check_posture(out: _Collector, path: str, entity: Entity) -> None:
+    """Check an entity's posture: ``standing``, or a posture of the bundled
+    table (:func:`~..pedestrian.posture.posture_names`), on a pedestrian.
+
+    Only a walker has a skeleton to hold one, so a posture other than
+    ``standing`` on any other kind would be dropped in silence; it is
+    refused instead.
+    """
+    posture = entity.concrete_posture
+    if posture == STANDING:
+        return
+    kind = entity.concrete_kind
+    if kind != "pedestrian":
+        out.error(
+            f"{path}.posture",
+            f"Only a pedestrian holds a posture; {_article(kind)} {kind} has no "
+            f"skeleton to pose. Remove it, or set it to {STANDING}.",
+            entity.id,
+        )
+        return
+    names = posture_names()
+    if posture not in names:
+        out.error(
+            f"{path}.posture",
+            f"No posture {posture!r}: a pedestrian's posture is one of "
+            f"{', '.join(names)}.",
+            entity.id,
+        )
+
+
+def _article(word: str) -> str:
+    """``an`` before a vowel, else ``a``."""
+    return "an" if word[:1] in "aeiou" else "a"
 
 
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:
@@ -3252,7 +3289,11 @@ def validate_document(
     _check_map_paths(written, document)
     if not written.issues:
         return report
-    return ValidationReport(issues=report.issues + tuple(written.issues))
+    # An ego's posture choice is refused as written; each case's posture on
+    # it is then the same mistake, not another (said once).
+    refused = {i.path for i in written.issues if i.path.endswith(".posture")}
+    issues = tuple(i for i in report.issues if i.path not in refused)
+    return ValidationReport(issues=issues + tuple(written.issues))
 
 
 def _validate_concrete(
@@ -3824,6 +3865,8 @@ def _check_expressions(
         if not isinstance(entity.vehicle_type, str):
             path = f"entities[{index}].vehicle_type.by"
             choices[path] = len(entity.vehicle_type.choices)
+        if not isinstance(entity.posture, str):
+            choices[f"entities[{index}].posture.by"] = len(entity.posture.choices)
         if isinstance(entity.kind, KindChoice):
             choices[f"entities[{index}].kind.by"] = len(entity.kind.choices)
     for path, value in sound:
@@ -4329,13 +4372,21 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
     on the ego: its model is the run's ``ego.vehicle_type``, which the export
     reads off the document as written, and which a sweep sets as any config
     key.  The choices themselves are checked in each case, as the
-    ``vehicle_type`` the case resolves to."""
+    ``vehicle_type`` the case resolves to.  Nor is the ego's ``posture``
+    (:class:`~.models.PostureChoice`): only a pedestrian holds one."""
     for index, entity in enumerate(document.entities):
         if entity.kind == "ego" and not isinstance(entity.vehicle_type, str):
             out.error(
                 f"entities[{index}].vehicle_type",
                 "The ego's model is not chosen by a parameter: name its "
                 "blueprint, and set ego.vehicle_type to vary it.",
+                entity.id,
+            )
+        if entity.kind == "ego" and not isinstance(entity.posture, str):
+            out.error(
+                f"entities[{index}].posture",
+                "The ego holds no posture, in any case: only a pedestrian "
+                "does. Remove the choice.",
                 entity.id,
             )
 

@@ -145,6 +145,135 @@ naming it; the bone names are those of CARLA's walkers (`crl_arm__L`,
 | `upper_body_only` | `True` | Drive the spine, neck and arms only (animation domain); `False`: the whole body (animation and movement) |
 | `overrides` | `False` | Take over a domain another action holds, stopping it |
 
+## Postures
+
+A pedestrian can lie on the road, sit or crouch for the whole run, as a
+static test object ("a person lying in the ego lane"), with no motion file
+and no motion model. The postures are data: a joint-angle table bundled with
+the package (`autoware_carla_scenario/pedestrian/postures.yaml`) names each
+one and gives some of the walker's bones a direction.
+
+| Posture | What it is |
+|---|---|
+| `standing` | The default: the walker's own animation. Nothing is held. |
+| `lying_supine` | On its back, face up, its feet towards the way it faced, its arms along its sides |
+| `lying_prone` | On its front, face down, its head towards the way it faced |
+| `lying_side` | On its right side, across the way it faced, in a recovery position: resting on its right shoulder and hip, its head to its right, its arms ahead, its left leg bent forward |
+| `sitting` | Sitting on the ground, upright, its legs stretched out ahead, its forearms held out over its thighs |
+| `crouching` | Squatting deep, its hips low over its heels, leaning forward, its arms over its knees |
+
+In a scenario document it is the pedestrian's `posture`, which a parameter
+may choose for each case as it chooses a `vehicle_type`
+([A pedestrian's posture in each case](logical_scenarios.md#a-pedestrians-posture-in-each-case)):
+
+```yaml
+parameters:
+  - {name: walker_age, default: 0, min: 0, max: 1, description: "0 adult, 1 child"}
+  - {name: walker_posture, default: 0, min: 0, max: 1, description: "0 standing, 1 lying"}
+sweep:
+  constraints:
+    walker_age: [{type: values, values: [0, 1]}]
+    walker_posture: [{type: values, values: [0, 1]}]
+
+entities:
+  - id: pedestrian_1
+    kind: pedestrian
+    vehicle_type: {by: "${walker_age}", choices: ["auto:adult", "auto:child"]}
+    posture: {by: "${walker_posture}", choices: [standing, lying_supine]}
+    spawn: {lanelet_id: 244}
+```
+
+In Python it is `PedestrianEntityConfig(posture="lying_supine")`:
+`register_pedestrian` then registers a `HoldPostureAction` for it. The action
+can also be registered by hand, with a trigger and a `duration_s`:
+
+```python
+from autoware_carla_scenario import HoldPostureAction
+
+scenario.register_pre_tick(HoldPostureAction("walker1", "crouching"))
+```
+
+### The table
+
+Each posture gives bones of the walker (`crl_*`, the bones above) a
+direction as two angles in degrees, `[pitch, yaw]`, in the walker's own
+frame: `pitch` above the horizontal (90 straight up, -90 straight down),
+`yaw` from the way the walker faces towards its right (90 to its right, -90
+to its left, 180 behind it). A bone points from its head to its child's (the
+thigh from the hip to the knee).
+
+```yaml
+version: 1
+postures:
+  lying_supine:
+    description: Lying on its back, face up ...
+    bones:
+      crl_spine__C: [-15, 180] # the spine lies back, pitched down onto the ground
+      crl_thigh__L: [0, 0]     # the legs forward
+      crl_thigh__R: [0, 0]
+```
+
+A bone the table leaves out keeps its place relative to its parent, which
+carries it: the neck and the arms of a body laid on its back follow its
+spine, and its feet its legs.
+
+The hips are never turned (as for any motion, [How it is shown](#how-it-is-shown)):
+the pelvis stays upright, as the walker stands, even when the body lies down.
+The spine swings back, forward or sideways from it, and the two legs leave
+it side by side from where the walker's hips hold them. A posture lying on
+its side therefore gives its legs directions of their own (a recovery
+position) rather than one line through the pelvis, and the lying ones
+pitch the spine down a little from it, so the back rests on the ground
+rather than on the hips alone; a table of your own should do the same. `read_postures(path)` reads a table of the same
+form, refusing an unknown bone, an angle out of range or a name that is not
+lower_snake_case.
+
+### How it is held
+
+A posture is a motion of one frame, and `HoldPostureAction` is a
+`PlayMotionAction` on it ([How it is shown](#how-it-is-shown)) with
+`upper_body_only=False` and `loop=True`:
+
+- The bones are swung onto the table's directions, and the hips are lowered
+  so the body's lowest point, its flesh included, rests where its soles
+  stood: a lying walker lies on the ground, a crouching one squats on its
+  heels.
+- Unlike a motion, it fires on its trigger alone -- on the first tick, with
+  none, as a pedestrian entity's posture is -- and takes the pedestrian's
+  animation and movement from then
+  ([Who controls the pedestrian](#who-controls-the-pedestrian)).
+- It shows the posture once the pedestrian stands (measured over two ticks,
+  so on the second tick of the run at the earliest), and a hidden
+  pedestrian once it is brought in. It holds it to the end of the run.
+
+!!! warning "Nothing else may walk or animate a pedestrian that holds a posture"
+    A card on the same pedestrian that walks or animates it -- Walk
+    Straight, Play Motion, Smart Pedestrian, a route, Jaywalk, ... -- ends
+    the run in error (a control conflict) on the tick it fires, whether it
+    fires before the posture shows or after, and on the first tick alike:
+    the posture holds the pedestrian from the first tick. Unless that card
+    overrides (*Override a running action*): then the walker gets up (or
+    never lies down), handed back to its animation, and does what the card
+    says. The validator does not catch this: which control domains a card
+    takes is known only to the runtime action, not to the card's spec, so it
+    is reported when the run reaches it. In a Python scenario the order the
+    actions are registered in still counts: an overriding walk registered
+    before the pedestrian ticks first on the first tick, and conflicts.
+
+    A card that sets the pedestrian walking and hands its control back before
+    the first tick -- an init-phase Walk Straight, or a spawn that brings it
+    in at a speed -- does not conflict: the posture takes the pedestrian on
+    the first tick and waits for it to stand, which a walker left walking
+    never does, so the posture never shows (and no warning is given). Bring a
+    pedestrian that holds a posture in standing.
+
+!!! warning "Its bounding box stays a standing one"
+    Only the mesh is posed: the walker actor, its capsule and its bounding
+    box stay standing where CARLA has them. Collision sensors and the Traffic
+    Manager see it as before; a distance condition, a collision check and
+    ground-truth perception measure a standing pedestrian's box, not the
+    long, low body lying on the road.
+
 ## SmartPedestrianControllerAction (ARDY)
 
 `SmartPedestrianControllerAction` moves a pedestrian as

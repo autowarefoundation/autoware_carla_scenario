@@ -126,6 +126,7 @@ if TYPE_CHECKING:
         WalkStraightAction as WalkStraightAction,
         PerceptionFaultInjectionAction as PerceptionFaultInjectionAction,
         PlayMotionAction as PlayMotionAction,
+        HoldPostureAction as HoldPostureAction,
     )
     from .perception_fault import PerceivedCategory as PerceivedCategory
     from .actions.stalled_object import (
@@ -631,6 +632,7 @@ __all__ = [
     "PerceptionFaultInjectionAction",
     "PerceivedCategory",
     "PlayMotionAction",
+    "HoldPostureAction",
     # Adversarial actions (#393) and NADE (#395)
     "AdversarialTrafficAction",
     "NadeAdversity",
@@ -744,6 +746,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "PerceptionFaultInjectionAction": (".actions", "PerceptionFaultInjectionAction"),
     "PerceivedCategory": (".perception_fault", "PerceivedCategory"),
     "PlayMotionAction": (".actions", "PlayMotionAction"),
+    "HoldPostureAction": (".actions", "HoldPostureAction"),
     "TrafficSourceAction": (".actions", "TrafficSourceAction"),
     "ReplayTrafficAction": (".actions", "ReplayTrafficAction"),
     "ReverseAction": (".actions", "ReverseAction"),

@@ -72,6 +72,8 @@ export interface Entity {
   driven_by?: string;
   goal?: { mode?: string; lanelet_id: number; s: number; [key: string]: any } | null;
   color?: string | null;
+  /** A pedestrian's: `standing`, a bundled posture (`lying_supine`, ...), or one chosen for each case. */
+  posture?: string | { by: string; choices: string[] };
   enabled?: boolean | string;
   [key: string]: any;
 }
