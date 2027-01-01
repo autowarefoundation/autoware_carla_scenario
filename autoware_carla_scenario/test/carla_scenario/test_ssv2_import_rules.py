@@ -1353,3 +1353,133 @@ def test_any_other_control_evaluator_metric_is_left_out(metric: str) -> None:
     c = _convert(_with_failure(_user_value(f"{_METRICS}{metric}", "lessThan", 1)))
     assert any(f"the control_evaluator metric {metric!r}" in e for e in _errors(c))
     assert _by_type(_fail_nodes(c), "area_distance") == []
+
+
+def _init_teleport(tree: dict[str, Any], entity: str) -> dict[str, Any]:
+    """The LanePosition *entity* spawns at in *tree*'s Init."""
+    for private in tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]:
+        if private["entityRef"] == entity:
+            for action in private["PrivateAction"]:
+                if "TeleportAction" in action:
+                    lane: dict[str, Any] = action["TeleportAction"]["Position"][
+                        "LanePosition"
+                    ]
+                    return lane
+    raise AssertionError(f"no teleport of {entity}")
+
+
+def _routes(c: Conversion) -> dict[Any, dict[str, Any]]:
+    return {a.actor: dict(a.params) for a in c.document.actions if a.type == "routing"}
+
+
+def test_a_road_user_spawned_off_the_lane_centre_keeps_the_offset_on_its_route() -> (
+    None
+):
+    tree = _base()
+    tree["OpenSCENARIO"]["ParameterDeclarations"]["ParameterDeclaration"] = [
+        {"name": "npc_offset", "parameterType": "double", "value": "2.5"}
+    ]
+    # A parameter, read as the spawn's t is.
+    _init_teleport(tree, "npc")["offset"] = "$npc_offset"
+    _init_teleport(tree, "ego")["offset"] = 0.5
+    c = _convert(tree)
+    assert _errors(c) == []
+    routes = _routes(c)
+    # ssv2 drives it along its route 2.5 m left of the lane centre, as it
+    # spawns; so it drives the ego no Autoware drives here.
+    assert routes["npc"]["mode"] == "driver"
+    assert routes["npc"]["lane_offset_m"] == pytest.approx(2.5)
+    assert routes["ego"]["lane_offset_m"] == pytest.approx(0.5)
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_road_user_on_the_lane_centre_is_given_no_lane_offset() -> None:
+    c = _convert(_base())
+    assert all("lane_offset_m" not in p for p in _routes(c).values())
+
+
+def test_a_route_of_the_scenario_s_keeps_the_spawn_s_lane_offset() -> None:
+    tree = _base()
+    _init_teleport(tree, "npc")["offset"] = -1.0
+    for private in tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]:
+        if private["entityRef"] == "npc":
+            private["PrivateAction"].append(
+                {
+                    "RoutingAction": {
+                        "AcquirePositionAction": {
+                            "Position": {
+                                "LanePosition": {
+                                    "roadId": "",
+                                    "laneId": "105",
+                                    "s": 5,
+                                    "offset": 0,
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+    c = _convert(tree)
+    assert _errors(c) == []
+    route = _routes(c)["npc"]
+    assert route["goal_lanelet_id"] == 105
+    # The spawn's offset, right of the centre; the goal's own is not read.
+    assert route["lane_offset_m"] == pytest.approx(-1.0)
+
+
+def _nodes(node: Any) -> list[Any]:
+    """*node* and every condition under it."""
+    if node is None:
+        return []
+    found = [node]
+    for child in getattr(node, "children", None) or []:
+        found.extend(_nodes(child))
+    return found
+
+
+def test_a_position_reached_off_the_lane_centre_is_a_distance_to_that_point() -> None:
+    tree = _lane_change_on_reaching(183, 20.0, 183)
+    reach = _story(tree)["Act"][-1]["ManeuverGroup"][0]["Maneuver"][0]["Event"][0][
+        "StartTrigger"
+    ]["ConditionGroup"][0]["Condition"][0]["ByEntityCondition"]["EntityCondition"][
+        "ReachPositionCondition"
+    ]
+    reach["Position"]["LanePosition"]["offset"] = 1.5
+    reach["tolerance"] = 5
+    c = _convert(tree)
+    assert _errors(c) == []
+    (reached,) = [n for n in _nodes(_lane_change_of(c).trigger) if n.type == "distance"]
+    # ssv2's straight-line distance to the point 1.5 m off the centreline,
+    # not whether the entity is matched to that lanelet near it.
+    assert reached.params["lanelet_id"] == 183
+    assert reached.params["s"] == pytest.approx(20.0)
+    assert reached.params["t"] == pytest.approx(1.5)
+    assert reached.params["distance"] == pytest.approx(5.0)
+    assert validate_document(c.document).errors == ()
+
+
+def test_an_ego_autoware_drives_keeps_its_own_place_in_the_lane() -> None:
+    tree = _base()
+    ego = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]
+    ego["ObjectController"] = {
+        "Controller": {
+            "name": "",
+            "Properties": {"Property": [{"name": "isEgo", "value": "true"}]},
+        }
+    }
+    _init_teleport(tree, "ego")["offset"] = 0.5
+    c = _convert(tree)
+    assert "lane_offset_m" not in _routes(c).get("ego", {})
+    assert not any("spawns +0.50 m" in str(d) for d in c.diagnostics)
+
+
+def test_a_spawn_offset_with_no_route_to_keep_it_along_is_warned_about() -> None:
+    # A vehicle that only changes lanes on a straight road is given no route.
+    tree = _lane_change_on_reaching(183, 20.0, 184)
+    _init_teleport(tree, "npc")["offset"] = 1.2
+    c = _convert(tree)
+    assert "npc" not in _routes(c)
+    assert any(
+        d.severity == "warning" and "no route to keep it" in str(d)
+        for d in c.diagnostics
+    )

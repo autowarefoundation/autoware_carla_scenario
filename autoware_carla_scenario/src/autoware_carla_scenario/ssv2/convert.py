@@ -1641,6 +1641,7 @@ class _Translation:
         self._reset()
         self._init()
         self._stories()
+        self._kept_lane_offsets()
         self._added_speeds()
         self._follow_gaps()
         self._following()
@@ -1654,6 +1655,9 @@ class _Translation:
         self.element_done, self._done_of = {}, {}
         self._open_scopes = []
         self.parameter_sets = {}
+        #: Entity id -> the lane offset (m, positive left) a road user spawns
+        #: at by a LanePosition, which ssv2 keeps along its route.
+        self._spawn_offsets: dict[str, float] = {}
 
     def _unlit_signals(self) -> None:
         """ssv2's traffic signals show nothing until the scenario sets them,
@@ -1751,6 +1755,7 @@ class _Translation:
                 t=place.t,
                 heading=place.heading,
             )
+            self._note_spawn_offset(entity, child(body, "Position"), place)
             return
         if entity.kind == "prop":
             raise Unsupported(f"a {kind} of a prop")
@@ -1787,6 +1792,73 @@ class _Translation:
             model.goal = GoalSpec(lanelet_id=place.lanelet_id, s=float(place.s))
             return
         self._add(action, name, None, path, "init", phase="init")
+
+    def _note_spawn_offset(
+        self, entity: Any, position: Optional[Node], place: _Place
+    ) -> None:
+        """Remember the lane offset road user *entity* spawns at, *place*'s
+        ``t``, when a LanePosition with an offset puts it there: ssv2 keeps a
+        road user's lane offset as it drives its route
+        (:meth:`_kept_lane_offsets`).  None for a pedestrian, nor for a world
+        position, whose offset from the lane is where it happens to stand;
+        the ego's is dropped there if Autoware drives it."""
+        if entity.kind not in ("ego", "vehicle", "motorcycle", "bicycle"):
+            return
+        kind, body = choice(position)
+        if kind != "LanePosition" or self.values.number(attr(body, "offset", "0")) == 0:
+            self._spawn_offsets.pop(entity.id, None)
+            return
+        self._spawn_offsets[entity.id] = round(float(place.t), 3)
+
+    def _kept_lane_offsets(self) -> None:
+        """Every road user spawned off its lane's centre (a LanePosition's
+        ``offset``) keeps that offset along the routes its driver drives
+        (``lane_offset_m`` of a ``driver`` mode routing), as ssv2 keeps it: a
+        bicycle spawned near the road's edge rides there.  The offset is the
+        spawn's; a route goal's own offset is not honoured separately.  An
+        ego Autoware drives keeps its own place in the lane."""
+        kept: set[str] = set()
+        for node in self.actions:
+            actor = node.actor or ""
+            offset = self._spawn_offsets.get(actor)
+            if offset is None or node.type != "routing":
+                continue
+            if node.params.get("mode", "driver") != "driver":
+                continue
+            model = self.models.get(actor)
+            if (
+                model is not None
+                and model.kind == "ego"
+                and model.driven_by == "autoware"
+            ):
+                continue
+            node.params["lane_offset_m"] = offset
+            kept.add(actor)
+            self.info(
+                f"Storyboard/{node.id}",
+                f"keeps the {offset:+.2f} m lane offset it spawns at along its "
+                "route, as ssv2 does",
+            )
+        for actor, offset in self._spawn_offsets.items():
+            model = self.models.get(actor)
+            if model is None or (model.kind == "ego" and model.driven_by == "autoware"):
+                continue
+            if actor not in kept:
+                self.warn(
+                    f"Storyboard/Init/{actor}",
+                    f"spawns {offset:+.2f} m off its lane's centre, which ssv2 "
+                    "keeps as it drives on, but it is given no route to keep it "
+                    "along: its driver drives it on the lane's centre",
+                )
+            elif any(
+                n.type == "lane_change" and n.actor == actor for n in self.actions
+            ):
+                self.warn(
+                    f"Storyboard/Init/{actor}",
+                    f"keeps its {offset:+.2f} m spawn offset after a lane change, "
+                    "where ssv2 ends one at its targetLaneOffset (0 unless given) "
+                    "and drives on there",
+                )
 
     def _default_speeds(self) -> None:
         """What ssv2 does with a road user no init SpeedAction gives a speed:
@@ -2908,6 +2980,7 @@ class _Translation:
                     heading=place.heading,
                     hidden=True,
                 )
+                self._note_spawn_offset(entity, child(action, "Position"), place)
                 return (
                     "spawn",
                     {
@@ -3409,19 +3482,19 @@ class _Translation:
             return self._relative_distance(body, subject, other, path)
         if kind == "ReachPositionCondition":
             place = self.place(child(body, "Position"), path, expr=True)
+            # Off the centreline too: a straight-line distance to the point,
+            # as ssv2 measures it, whatever lanelet the entity is matched to
+            # there (beside a shoulder, say).
+            reach: dict[str, Any] = {
+                "entity": subject,
+                "lanelet_id": place.lanelet_id,
+                "s": place.s,
+            }
             if place.t:
-                if isinstance(place.s, str):
-                    place = self.place(child(body, "Position"), path)
-                tolerance = v.number(attr(body, "tolerance"))
-                return self._reached_off_centre(subject, place, tolerance, path)
-            return _node(
-                "distance",
-                entity=subject,
-                lanelet_id=place.lanelet_id,
-                s=place.s,
-                rule="less_than",
-                distance=v.quantity(attr(body, "tolerance")),
-            )
+                reach["t"] = place.t
+            reach["rule"] = "less_than"
+            reach["distance"] = v.quantity(attr(body, "tolerance"))
+            return _node("distance", **reach)
         if kind == "DistanceCondition":
             place = self.place(child(body, "Position"), path, expr=True)
             if (self._safe_text(attr(body, "freespace")) or "false") == "true":
@@ -3634,26 +3707,6 @@ class _Translation:
             raise Unsupported("a lateral distance along the lane")
         return self._rule(
             attr(body, "rule"), lambda r: _node("entity_distance", rule=r, **params)
-        )
-
-    def _reached_off_centre(
-        self, subject: str, place: _Place, tolerance: float, path: str
-    ) -> "ConditionNode":
-        """An entity within *tolerance* of a place off its lane's centre: the
-        framework's ``distance`` measures to the centreline, so the place is
-        located on the map, and the entity must be on the lanelet it lies on
-        within a square inside the tolerance's circle."""
-        x, y, yaw = self.geometry.pose(place)
-        placed = self.geometry.locate(x, y, yaw)
-        half = tolerance / math.sqrt(2.0)
-        return _node(
-            "entity_lane_position",
-            entity=subject,
-            lanelet_id=placed.lanelet_id,
-            s_min=float(placed.s) - half,
-            s_max=float(placed.s) + half,
-            t_min=placed.t - half,
-            t_max=placed.t + half,
         )
 
     def _parameter_condition(self, body: Node, path: str) -> "ConditionNode":

@@ -806,6 +806,7 @@ def build_distance_condition(
     position = authored_place(
         lanelet_id=params["lanelet_id"],
         s=params["s"],
+        t=params["t"],
         route_vertex=params["route_pose"],
     )
     return EntityPositionDistanceCondition(
@@ -2298,6 +2299,7 @@ def build_routing_action(
         initial_speed=params["initial_speed_ms"],
         acceleration=params["acceleration_mps2"],
         stop_for_walkers=params["stop_for_walkers"],
+        lane_offset_m=params["lane_offset_m"],
     )
 
 

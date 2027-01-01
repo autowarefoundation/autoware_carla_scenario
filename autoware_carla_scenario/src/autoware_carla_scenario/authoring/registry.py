@@ -4316,6 +4316,20 @@ register_action_spec(
                 ),
             ),
             FieldSpec(
+                name="lane_offset_m",
+                label="Lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of the lane centre kept while the driver "
+                    "drives the route (driver mode): negative is right. Kept "
+                    "after the route ends. Empty: the driver's own place in "
+                    "the lane."
+                ),
+            ),
+            FieldSpec(
                 name="stop_for_walkers",
                 label="Stop for walkers",
                 kind="bool",
@@ -5074,6 +5088,7 @@ register_condition_spec(
                         args=(
                             ("lanelet_id", "lanelet_id"),
                             ("s", "s"),
+                            ("t", "t"),
                             ("route_vertex", "route_pose"),
                         )
                     ),
@@ -5088,7 +5103,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("s",),
+            details=("s", "t"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -5099,9 +5114,8 @@ register_condition_spec(
                     "pose).  Unlike "
                     "Position (Lanelet2), which asks whether the entity is on "
                     "a lane, this measures to a point: say where along the "
-                    "lanelet with s."
+                    "lanelet with s, and how far off its centreline with t."
                 ),
-                lateral=False,
             ),
             _rule_field(),
             FieldSpec(
@@ -5125,7 +5139,8 @@ register_condition_spec(
                 help=(
                     "Which part of the separation is meant.  Across the "
                     "place's lane is how far the subject is from that lane's "
-                    "centreline at the place: whether it has left a lane, "
+                    "centreline at the place (from the line t off it, with a "
+                    "t): whether it has left a lane, "
                     "measured to a route pose on it, whatever how far ahead "
                     "or behind the pose falls where the lane and the route "
                     "do not run alike."
