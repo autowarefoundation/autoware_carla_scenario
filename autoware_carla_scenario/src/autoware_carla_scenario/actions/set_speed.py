@@ -20,7 +20,11 @@ from ..entity.commanded_speed import command_speed
 from ..entity.registry import fail_if_pedestrian, find_vehicle_entity
 from ..entity_role import EntityRole
 from ..kinematics import Vector3
-from ..kinematics.walker_motion import WalkerVelocities, simulated_seconds
+from ..kinematics.walker_motion import (
+    WalkerVelocities,
+    is_walker,
+    simulated_seconds,
+)
 from ..traffic.base import entity_actor_gone
 from ..traffic.driven import BackendDriven
 from ..control_domain import ControlDomain
@@ -199,7 +203,10 @@ class SetSpeedAction(BaseAction):
     :attr:`~autoware_carla_scenario.action_state.ActionState.RUNNING`, and
     tried again every tick, until the reference's speed has been read and the
     target commanded once -- a walker's first read gives none, since its speed
-    is measured from a move -- and then completes as an absolute immediate
+    is measured from a move, nor does its first read after ticks it was not
+    read (absent, hidden under the map, or a selector's pick elsewhere),
+    since its move over the gap is not its speed now (#4600) -- and then
+    completes as an absolute immediate
     change does (#2658).  While it waits it keeps the vehicle's longitudinal
     control, so another speed action on the vehicle that does not
     *overrides* conflicts with it meanwhile.  A vehicle that is not there
@@ -468,8 +475,11 @@ class SetSpeedAction(BaseAction):
         self._resolved = resolved
         # Where a rate-limited run's walk has got to, else ``None``.
         self._commanded_kmh = None
-        # A walker reference's speed, measured from where it moved.
-        self._velocities = WalkerVelocities()
+        # A walker reference's speed, measured from where it moved on the tick
+        # before: not across ticks it was not read -- absent, hidden, or a
+        # selector's pick elsewhere -- which would read its move over the gap
+        # as its speed (#4600).
+        self._velocities = WalkerVelocities(consecutive=True)
         # When the reference was last measured, and its speed along the
         # vehicle's heading then (`_closing_cap_kmh`), else ``None``.
         self._reference_last = None
@@ -554,7 +564,7 @@ class SetSpeedAction(BaseAction):
             return self._target_speed_kmh
         if not self._continuous and self._resolved.kmh is not None:
             return self._resolved.kmh
-        reference = find_present_actor_by_role_name(world, self._relative_to)
+        reference = self._reference_in_scene(world)
         if reference is None:
             # No reference in the scene (*otherwise_kmh*): the target is that,
             # capped, and a run that is not continuous keeps it.
@@ -574,6 +584,32 @@ class SetSpeedAction(BaseAction):
         if not self._continuous:
             self._resolved.kmh = target
         return target
+
+    def _reference_in_scene(self, world: "carla.World") -> Optional["carla.Actor"]:
+        """The reference in the scene this tick, else ``None``.
+
+        A walker is measured only across ticks it is read on: where no
+        reference is in the scene (absent, hidden under the map, a selector
+        that picked none) or the one there is no walker (a selector's pick
+        elsewhere), the walkers measured are forgotten, so one read again is
+        measured afresh -- its speed not known on that read -- rather than
+        from where it stood before the gap (#4600); so are they on a tick
+        with no vehicle to command (:meth:`execute`).  The reader's own gap
+        (``consecutive``) covers the ticks it was not read on otherwise,
+        once it has learnt its tick.  The reference's last speed ahead
+        (`_closing_cap_kmh`'s braking) is forgotten only where there is no
+        reference: a vehicle's is kept from tick to tick, and a walker's is
+        not taken across a gap there."""
+        if self._relative_to is None:
+            return None
+        relative_to: str = self._relative_to
+        reference = find_present_actor_by_role_name(world, relative_to)
+        if reference is None:
+            self._velocities.clear()
+            self._reference_last = None
+        elif not is_walker(reference):
+            self._velocities.clear()
+        return reference
 
     def _capped(self, kmh: float) -> float:
         """*kmh*, no faster than *max_kmh*."""
@@ -604,6 +640,10 @@ class SetSpeedAction(BaseAction):
             # than read a destroyed actor's speed (#4239).
             entity = None
         if entity is None:
+            # No vehicle: the reference is not read this tick, so a walker
+            # read again once the vehicle is back is measured afresh (#4600).
+            self._velocities.clear()
+            self._reference_last = None
             if not gone:
                 fail_if_pedestrian(self._entity_name, "set_desired_speed")
             if self._report_missing():
@@ -740,7 +780,7 @@ class SetSpeedAction(BaseAction):
         actor = cast("Optional[carla.Actor]", getattr(entity, "actor", None))
         if reach_of is None or actor is None:
             return None
-        reference = find_present_actor_by_role_name(world, self._relative_to)
+        reference = self._reference_in_scene(world)
         if reference is None:
             return None
         axes = entity_axes(actor)
@@ -755,7 +795,13 @@ class SetSpeedAction(BaseAction):
         braking_mps2 = 0.0
         last = self._reference_last
         self._reference_last = (now_s, ahead_mps)
-        if last is not None and now_s > last[0]:
+        if (
+            last is not None
+            and now_s > last[0]
+            and not self._velocities.spans_gap(now_s - last[0])
+        ):
+            # Not across ticks it was not read, which would spread a change
+            # over the gap (#4600).
             braking_mps2 = max(0.0, (last[1] - ahead_mps) / (now_s - last[0]))
         gap = _gap_in_path_m(actor, reference, forward)
         if gap is None:

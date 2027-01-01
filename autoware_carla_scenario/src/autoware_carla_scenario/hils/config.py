@@ -64,7 +64,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
 
 from ..constants import EGO_ROLE_NAME
 from ..entity_role import canonical_role_name
-from ..number_settings import is_port
+from ..number_settings import is_finite, is_port
 from ..value_text import huge_integer
 from .host_devices import v4l2_device_path
 from .measurements import CAMERA_ENCODINGS
@@ -941,6 +941,14 @@ def _step(
             if not isinstance(expected, (str, int, float, bool)):
                 raise HilsConfigError(
                     f"{where}.fields.{key}: expected a constant, "
+                    f"got {_shown(expected)}"
+                )
+            # The bridge compares a number as a float (bridge._matches): an
+            # int too big for one raised an OverflowError in its receiver,
+            # and a NaN matched any number (#4601).
+            if not isinstance(expected, (str, bool)) and not is_finite(expected):
+                raise HilsConfigError(
+                    f"{where}.fields.{key}: expected a finite number, "
                     f"got {_shown(expected)}"
                 )
         timeout = _seconds(_get(section, "timeout", 10.0), f"{where}.timeout")

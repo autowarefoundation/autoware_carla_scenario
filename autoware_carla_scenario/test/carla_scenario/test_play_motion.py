@@ -901,6 +901,20 @@ class TestStanding:
         scene.walker.x = 1.4 * DT
         assert standing.check(scene.world, 4 * DT) is None
 
+    def test_a_walker_not_checked_for_a_while_is_measured_afresh(
+        self, scene: _Scene
+    ) -> None:
+        """Not checked for 2 s -- a repeating motion's run, which checks no
+        trigger -- the walker walked off and back, and walks on: its move
+        over the gap (none) is not its speed now (#4600)."""
+        standing = _Standing("walker1", "wave")
+        standing.check(scene.world, 0.0)
+        assert standing.check(scene.world, DT) is not None
+        # Back where it stood, walking (reported 0): not known yet.
+        assert standing.check(scene.world, 2.0) is None
+        scene.walker.x = 1.4 * DT
+        assert standing.check(scene.world, 2.0 + DT) is None
+
 
 def test_the_motion_clock_turns_into_frames() -> None:
     # 10 ticks of 0.1 s read 0.9999999999999999 s: it is frame 30 of a

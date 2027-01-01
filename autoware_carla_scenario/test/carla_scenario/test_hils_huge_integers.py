@@ -300,3 +300,36 @@ def test_a_value_short_enough_is_shown_as_before() -> None:
         HilsConfigError, match=r"the list \[\[1, 'a'\], \{'b': 2\.5\}\]"
     ):
         parse_config({"clock": clock}, Path("."))
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [10**400, -(10**400), HUGE, float("nan"), float("inf")],
+    ids=["huge", "-huge", "unshowable", "nan", "inf"],
+)
+def test_a_wait_refuses_a_number_no_float_holds(expected: Any) -> None:
+    # The bridge compares it as a float: float() raised an OverflowError in
+    # its receiver, and a NaN matched any number (#4601).
+    document = {
+        **_device(codec="nmea"),
+        "lifecycle": {
+            "startup": [{"wait": "can", "name": "GGA", "fields": {"F": expected}}]
+        },
+    }
+    with pytest.raises(
+        HilsConfigError,
+        match=r"startup\[0\]\.fields\.F: expected a finite number, got ",
+    ):
+        parse_config(document)
+
+
+@pytest.mark.parametrize("expected", [2**64, 1.5, True, "Ready"])
+def test_a_wait_takes_a_constant_a_float_holds(expected: Any) -> None:
+    document = {
+        **_device(codec="nmea"),
+        "lifecycle": {
+            "startup": [{"wait": "can", "name": "GGA", "fields": {"F": expected}}]
+        },
+    }
+    (step,) = parse_config(document).steps("startup")
+    assert step.match == {"F": expected}

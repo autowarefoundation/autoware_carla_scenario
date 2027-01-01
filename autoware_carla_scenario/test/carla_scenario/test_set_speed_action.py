@@ -1607,6 +1607,48 @@ class TestClosingOnTheReference:
 
         assert max(braking) <= 2.5 + 1e-6
 
+    def test_the_braking_of_a_vehicle_in_front_lowers_the_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The cap is the lead's speed plus what the follower can shed at the
+        rate less the deceleration the lead brakes at, measured from its
+        speed between ticks: a vehicle's is read every tick (#4600)."""
+        dt = 0.05
+        follower = _InLane(0.0, 40.0, role_name="npc1")
+        lead = _InLane(44.0, 36.0, role_name="ego")
+        register_entity("npc1", follower)
+        action = SetSpeedAction(
+            entity_name="npc1",
+            relative_to="ego",
+            delta_kmh=16.0,
+            continuous=True,
+            rate_kmh_s=9.0,
+        )
+        caps: list[Optional[float]] = []
+        closing = SetSpeedAction._closing_cap_kmh
+
+        def recorded(self: SetSpeedAction, *args: object) -> Optional[float]:
+            cap = closing(self, *args)  # type: ignore[arg-type]
+            caps.append(cap)
+            return cap
+
+        monkeypatch.setattr(SetSpeedAction, "_closing_cap_kmh", recorded)
+        world = _TimedWorld(follower, lead)
+        world._delta_seconds = dt
+        try:
+            for tick in range(3):
+                world.seconds = tick * dt
+                if tick == 2:
+                    lead.speed_kmh = 36.0 - 2.0 * dt * _KMH_PER_MS  # 2 m/s²
+                action.tick(world, tick * dt)
+        finally:
+            action.close()
+            unregister_entity("npc1")
+
+        # Steady at 36 km/h, then braking at 2 m/s²: 9 km/h/s = 2.5 m/s²,
+        # less 2 m/s², is what is left to shed.
+        assert caps == pytest.approx([68.6986, 68.6986, 50.2632], abs=1e-3)
+
     def test_without_a_rate_nothing_holds_it(self, vehicle: _RecordingVehicle) -> None:
         follower = _InLane(0.0, 27.0, role_name="npc1")
         lead = _InLane(14.0, 27.0, role_name="ego")
@@ -1983,3 +2025,222 @@ class TestSpeedCap:
 
         with pytest.raises(ValueError, match=message):
             SpeedCapAction(entity_name="npc1", relative_to="ego", **kwargs)
+
+
+def _walking_then(after: "tuple[float, float]") -> "object":
+    """Where a walker stands at *t*: walking at 1.4 m/s up to 1 s, then
+    *after* -- ``(x, z)`` from 1 s to 6 s -- and from 6 s on standing 20 m
+    further on than where it was at 1 s."""
+
+    def where(t: float) -> carla.Location:
+        if t <= 1.0 + 1e-9:
+            return carla.Location(1.4 * t, 5.0, 0.9)
+        if t < 6.0 - 1e-9:
+            x, z = after
+            return carla.Location(x + 4.0 * (t - 1.0), 5.0, z)
+        return carla.Location(21.4, 5.0, 0.9)
+
+    return where
+
+
+class TestAWalkerReferenceBackFromAGap:
+    """A walker reference not read for a while -- hidden under the map, or a
+    selector's pick elsewhere -- is measured afresh when it is read again,
+    not as its move over the gap (#4600): back 20 m on after 5 s and
+    standing, it is not read as walking at 4 m/s (14.4 km/h)."""
+
+    _TICK = 0.05
+
+    @staticmethod
+    def _walker(world: "_TimedWorld", where: "object") -> _RecordingVehicle:
+        walker = _RecordingVehicle(0.0, role_name="ped")
+        walker.actor.id = 2
+        walker.actor.is_alive = True
+        walker.actor.type_id = "walker.pedestrian.0001"
+        walker.actor.get_location.side_effect = lambda: where(world.seconds)  # type: ignore[operator]
+        return walker
+
+    def _run(
+        self,
+        world: "_TimedWorld",
+        vehicle: _RecordingVehicle,
+        actions: "list[tuple[float, object]]",
+        picks: "Optional[object]" = None,
+    ) -> "list[tuple[float, float]]":
+        """Tick each ``(from_s, action)`` from *from_s* on to 6.2 s; return
+        what *vehicle* was told when, ``(t, km/h)``."""
+        from autoware_carla_scenario.entity.commanded_speed import clear_commanded
+        from autoware_carla_scenario.entity_role import clear_selected
+
+        world._delta_seconds = self._TICK
+        sent: list[tuple[float, float]] = []
+        try:
+            for tick in range(125):
+                t = round(tick * self._TICK, 2)
+                world.seconds = t
+                if picks is not None:
+                    picks(t)  # type: ignore[operator]
+                before = len(vehicle.commanded)
+                for start, action in actions:
+                    if t >= start - 1e-9:
+                        action.tick(world, t)  # type: ignore[attr-defined]
+                sent += [(t, kmh) for kmh in vehicle.commanded[before:]]
+        finally:
+            clear_commanded()
+            clear_selected()
+        return sent
+
+    @staticmethod
+    def _assert_measured_afresh(sent: "list[tuple[float, float]]") -> None:
+        assert not [kmh for _t, kmh in sent if kmh == pytest.approx(14.4, abs=0.05)]
+        back = [(t, kmh) for t, kmh in sent if t >= 6.0 - 1e-9]
+        assert back, sent
+        # Nothing on the read it is back on (its speed not known yet), then
+        # its speed: standing.
+        assert back[0] == (pytest.approx(6.05), pytest.approx(0.0))
+
+    def _hidden(self, world: "_TimedWorld") -> _RecordingVehicle:
+        return self._walker(world, _walking_then((0.0, -500.0)))
+
+    def test_a_speed_cap(self, vehicle: _RecordingVehicle) -> None:
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+
+        world = _TimedWorld(vehicle)
+        world._vehicles = (vehicle, self._hidden(world))
+        speed = SetSpeedAction(entity_name="npc1", target_speed_kmh=40.0)
+        cap = SpeedCapAction(entity_name="npc1", relative_to="ped")
+
+        sent = self._run(world, vehicle, [(0.0, speed), (0.0, cap)])
+
+        self._assert_measured_afresh(sent)
+        # Capped while it walked, given back while it was hidden.
+        assert [kmh for t, kmh in sent if t < 6.0][-1] == pytest.approx(40.0)
+        assert sent[1][1] == pytest.approx(1.4 * 3.6)
+
+    def test_a_continuous_relative_speed(self, vehicle: _RecordingVehicle) -> None:
+        world = _TimedWorld(vehicle)
+        world._vehicles = (vehicle, self._hidden(world))
+        action = SetSpeedAction(entity_name="npc1", relative_to="ped", continuous=True)
+
+        sent = self._run(world, vehicle, [(0.0, action)])
+
+        self._assert_measured_afresh(sent)
+        assert sent[0][1] == pytest.approx(1.4 * 3.6)
+
+    def test_a_relative_speed_read_once(self, vehicle: _RecordingVehicle) -> None:
+        """Fired on the walker's last tick before it is hidden, it waits --
+        its first read gives no speed -- until it is measured: standing, back
+        in the scene, not 4 m/s across the gap."""
+        world = _TimedWorld(vehicle)
+        world._vehicles = (vehicle, self._hidden(world))
+        action = SetSpeedAction(entity_name="npc1", relative_to="ped")
+
+        sent = self._run(world, vehicle, [(1.0, action)])
+
+        self._assert_measured_afresh(sent)
+        assert [kmh for _t, kmh in sent] == pytest.approx([0.0])
+        assert action.state is ActionState.COMPLETE
+
+    @pytest.mark.parametrize("cap", [False, True])
+    def test_a_selector_back_on_the_walker(
+        self, vehicle: _RecordingVehicle, cap: bool
+    ) -> None:
+        """Picked, then a vehicle picked for 5 s, the walker -- running
+        meanwhile, standing once picked again -- is measured afresh."""
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+        from autoware_carla_scenario.entity_role import set_selected
+
+        world = _TimedWorld(vehicle)
+        walker = self._walker(world, _walking_then((1.4, 0.9)))
+        lead = _reference(30.0)
+        lead.actor.attributes = {"role_name": "lead"}
+        lead.actor.id = 3
+        lead.actor.is_alive = True
+        lead.actor.type_id = "vehicle.test"
+        world._vehicles = (vehicle, walker, lead)
+
+        def picks(t: float) -> None:
+            on_lead = 1.0 + 1e-9 < t < 6.0 - 1e-9
+            set_selected("selector:ahead", "lead" if on_lead else "ped")
+
+        actions: list[tuple[float, object]]
+        if cap:
+            speed = SetSpeedAction(entity_name="npc1", target_speed_kmh=40.0)
+            capping = SpeedCapAction(entity_name="npc1", relative_to="selector:ahead")
+            actions = [(0.0, speed), (0.0, capping)]
+        else:
+            following = SetSpeedAction(
+                entity_name="npc1", relative_to="selector:ahead", continuous=True
+            )
+            actions = [(0.0, following)]
+
+        sent = self._run(world, vehicle, actions, picks)
+
+        self._assert_measured_afresh(sent)
+        # The lead's 30 km/h is what was in force until the walker was
+        # measured again: kept, not given back to 40 meanwhile.
+        assert [kmh for t, kmh in sent if t < 6.0][-1] == pytest.approx(30.0)
+
+
+class TestAWalkerReferenceWhileTheVehicleIsAway:
+    def test_a_walker_read_before_the_vehicle_went_is_measured_afresh(
+        self, vehicle: _RecordingVehicle
+    ) -> None:
+        """The walker is read once; the vehicle is away from 0.05 s to 5 s,
+        when the walker is 20 m on and standing: it is not read as walking
+        at 4 m/s (#4600)."""
+        world = _TimedWorld(vehicle)
+        world._delta_seconds = 0.05
+
+        def where(t: float) -> carla.Location:
+            return carla.Location(min(20.0, 4.0 * t), 5.0, 0.9)
+
+        walker = TestAWalkerReferenceBackFromAGap._walker(world, where)
+        world._vehicles = (vehicle, walker)
+        action = SetSpeedAction(entity_name="npc1", relative_to="ped", continuous=True)
+        sent: list[tuple[float, float]] = []
+        try:
+            for tick in range(104):
+                t = round(tick * 0.05, 2)
+                world.seconds = t
+                if tick == 1:
+                    unregister_entity("npc1")
+                if tick == 100:
+                    register_entity("npc1", vehicle)
+                before = len(vehicle.commanded)
+                action.tick(world, t)
+                sent += [(t, kmh) for kmh in vehicle.commanded[before:]]
+        finally:
+            register_entity("npc1", vehicle)
+
+        assert sent
+        assert not [kmh for _t, kmh in sent if kmh == pytest.approx(14.4, abs=0.05)]
+        assert sent[0] == (pytest.approx(5.05), pytest.approx(0.0))
+
+
+class TestSpeedCapReset:
+    def test_a_reset_says_again_that_its_own_stack_drives_the_ego(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """One info line a run: the next run, after a reset, says it again."""
+        from autoware_carla_scenario.actions import speed_cap as speed_cap_module
+        from autoware_carla_scenario.actions.speed_cap import SpeedCapAction
+
+        class _Stack(ExternallyDrivenEgo):
+            def set_desired_speed(self, world: object, speed_kmh: float) -> None:
+                raise AssertionError("nothing is sent to its own stack")
+
+        ego = _Stack()
+        monkeypatch.setattr(speed_cap_module, "find_vehicle_entity", lambda _: ego)
+        monkeypatch.setattr(speed_cap_module, "entity_actor_gone", lambda _: False)
+        world = _FakeWorld(_reference(5.0))
+        cap = SpeedCapAction(entity_name="me", relative_to="ego")
+        with caplog.at_level(logging.INFO):
+            for _run in range(2):
+                cap.tick(world, 0.0)
+                cap.tick(world, 0.1)
+                cap.close()
+                cap.reset()
+
+        told = [r for r in caplog.records if "its own stack" in r.getMessage()]
+        assert len(told) == 2

@@ -13,7 +13,12 @@ from ..entity.commanded_speed import commanded_kmh
 from ..entity.externally_driven import ExternallyDrivenEgo
 from ..entity.registry import find_vehicle_entity
 from ..entity_role import EntityRole
-from ..kinematics.walker_motion import WalkerVelocities, simulated_seconds
+from ..kinematics import Vector3
+from ..kinematics.walker_motion import (
+    WalkerVelocities,
+    is_walker,
+    simulated_seconds,
+)
 from ..traffic.base import entity_actor_gone
 from .base import BaseAction, TickTiming
 from ..number_settings import is_finite
@@ -50,7 +55,12 @@ class SpeedCapAction(BaseAction):
     own speed), nothing is capped; nor is an ego its own stack drives
     (:class:`~..entity.externally_driven.ExternallyDrivenEgo`: Autoware, a
     driver policy), which takes no speed from the traffic backend.  A walker's speed is measured from where
-    it moved, as :class:`~.set_speed.SetSpeedAction` measures one.
+    it moved, as :class:`~.set_speed.SetSpeedAction` measures one, and only
+    from the tick before: on its first read -- the first ever, or the first
+    after ticks it was not the reference (absent, hidden under the map, or
+    a selector's pick elsewhere) -- it is not known yet, and the cap sends
+    nothing that tick, leaving in force whatever it last sent, rather than
+    read the walker's move over the gap as its speed (#4600).
 
     Args:
         entity_name: ``role_name`` of the vehicle to cap.
@@ -108,7 +118,9 @@ class SpeedCapAction(BaseAction):
         self._factor = float(factor)
         self._capping = False
         self._told_own_stack = False
-        self._velocities = WalkerVelocities()
+        # A walker reference's speed, measured from where it stood on the
+        # tick before: not across ticks it was not read (#4600).
+        self._velocities = WalkerVelocities(consecutive=True)
 
     @property
     def entity_name(self) -> str:
@@ -120,27 +132,47 @@ class SpeedCapAction(BaseAction):
         return []
 
     def reset(self) -> None:
-        """Back to standby, capping nothing."""
+        """Back to standby, capping nothing (and saying again, on the next
+        run, that an ego its own stack drives is left alone)."""
         super().reset()
         self._capping = False
+        self._told_own_stack = False
         self._velocities.clear()
 
     def cap_kmh(self, world: "carla.World") -> Optional[float]:
         """The cap this tick, km/h; ``None`` with no reference in the scene
         (or a walker not measured yet)."""
+        present, cap = self._read_cap(world)
+        return cap if present else None
+
+    def _read_cap(self, world: "carla.World") -> tuple[bool, Optional[float]]:
+        """Whether the reference is in the scene, and the cap this tick
+        (km/h): ``None`` where it is not, or is a walker whose speed is not
+        known yet (its first read, or the first after a gap)."""
         reference = find_present_actor_by_role_name(world, self._relative_to)
+        if reference is None or not is_walker(reference):
+            # Not a walker read this tick (none in the scene, or a selector's
+            # pick elsewhere): one read again is measured afresh, not from
+            # where it stood before the gap (#4600).
+            self._velocities.clear()
         if reference is None:
-            return None
+            return False, None
         read = self._velocities.velocity(reference, simulated_seconds(world))
         if read is None:
-            return None
-        return max(0.0, read.magnitude() * _KMH_PER_MS * self._factor + self._delta_kmh)
+            return True, None
+        velocity: Vector3 = read
+        cap = max(
+            0.0, velocity.magnitude() * _KMH_PER_MS * self._factor + self._delta_kmh
+        )
+        return True, cap
 
     def execute(self, world: "carla.World") -> None:
         """Send the capped target, or the target once the cap stops binding."""
         entity = find_vehicle_entity(self._entity_name)
         if entity is None or entity_actor_gone(entity):
             self._capping = False
+            # The reference is not read this tick (#4600).
+            self._velocities.clear()
             return
         if isinstance(entity, ExternallyDrivenEgo):
             # Autoware, a driver policy, ROS 2 nodes: its stack sets its own
@@ -154,8 +186,16 @@ class SpeedCapAction(BaseAction):
             return
         target = commanded_kmh(self._entity_name)
         if target is None:
+            # The reference is not read this tick (#4600).
+            self._velocities.clear()
             return
-        cap = self.cap_kmh(world)
+        present, cap = self._read_cap(world)
+        if present and cap is None:
+            # A walker in the scene whose speed is not known yet: no absent
+            # reference, so the cap is not given back either.  Nothing is
+            # sent this tick, and whatever was sent last stays in force,
+            # until it is measured on the next (#4600).
+            return
         if cap is not None and cap < target:
             # Every tick it binds: the reference's speed moves, and a speed
             # card may have sent its target again this tick.

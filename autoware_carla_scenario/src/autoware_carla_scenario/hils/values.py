@@ -6,8 +6,10 @@ editor's checks read it.
 
 from __future__ import annotations
 
-import math
 from typing import Dict, List, Mapping, Tuple, Union
+
+from ..number_settings import is_finite
+from ..value_text import shown
 
 __all__ = ["EcuValue", "ecu_fields", "ecu_value"]
 
@@ -19,6 +21,14 @@ EcuValue = Union[bool, int, float, str]
 def ecu_value(value: object, where: str) -> EcuValue:
     """*value*, text read as an editor's text field is: ``true``, ``false``
     and numbers as such, anything else as the text.
+
+    A number must be finite as a float, an int too big for one
+    (``10**400``, or the text ``1`` and 400 zeros) included:
+    :class:`~autoware_carla_scenario.conditions.EcuValueCondition` compares
+    it as a float, whose ``float()`` raised an ``OverflowError`` on every
+    check (#4601), and no field hilspy encodes carries one (its integers
+    have at most 64 bits; an integer that big is finite as a float and
+    taken).
 
     Raises:
         ValueError: *value* is none of :data:`EcuValue`, or is not finite.
@@ -37,10 +47,10 @@ def ecu_value(value: object, where: str) -> EcuValue:
             return text
     if not isinstance(value, (bool, int, float)):
         raise ValueError(
-            f"{where}: expected a number, a boolean or text, got {value!r}"
+            f"{where}: expected a number, a boolean or text, got {shown(value)}"
         )
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"{where}: expected a finite number, got {value!r}")
+    if not isinstance(value, bool) and not is_finite(value):
+        raise ValueError(f"{where}: expected a finite number, got {shown(value)}")
     return value
 
 

@@ -1,8 +1,9 @@
 """A setting outside the actions, the conditions and the entities -- a ray's
 range, a LiDAR's, the HILS LiDAR's revolution, a route's range, a road user's
-spread, a tick multiple -- refuses an int too large for a float (``10**400``)
-with the ``ValueError`` it gives an infinity (#4576): ``math.isfinite`` or a
-division raised a bare ``OverflowError``, naming no setting.
+spread, a tick multiple, the trajectory follower's pursuit origin -- refuses an
+int too large for a float (``10**400``) with the ``ValueError`` it gives an
+infinity (#4576): ``math.isfinite`` or a division raised a bare
+``OverflowError``, naming no setting.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from autoware_carla_scenario.coordinate.snap import (
     check_ray_distances,
 )
 from autoware_carla_scenario.driver.base import DriverLidarConfig
+from autoware_carla_scenario.driver.control import TrajectoryFollower
 from autoware_carla_scenario.hils.lidar_revolution import LidarRevolution
 from autoware_carla_scenario.route.model import Range
 from autoware_carla_scenario.sensor.carla_lidar import (
@@ -76,6 +78,10 @@ _BUILDS: dict[str, tuple[Callable[[Any], object], str]] = {
     "route.Range.min": (lambda v: Range(min=v), "range bound"),
     "route.Range.max": (lambda v: Range(max=v), "range bound"),
     "traffic.Spread.std": (lambda v: Spread(mean=1.0, std=v), "std"),
+    "control.TrajectoryFollower.pursuit_origin_m": (
+        lambda v: TrajectoryFollower(pursuit_origin_m=v),
+        "pursuit_origin_m",
+    ),
     "constants.tick_multiple.seconds": (
         lambda v: tick_multiple(v, "driver.policy_timestep_s"),
         "driver.policy_timestep_s",

@@ -1085,6 +1085,22 @@ def test_a_sticky_edge_in_an_event_latches_only_once_its_act_started() -> None:
     assert latches == []
 
 
+def test_an_autoware_ego_brakes_no_harder_than_autoware_s_limit() -> None:
+    tree = _base()
+    ego = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]
+    ego["ObjectController"] = {
+        "Controller": {
+            "name": "",
+            "Properties": {"Property": [{"name": "isEgo", "value": "true"}]},
+        }
+    }
+    autoware = {p.name: p for p in _convert(tree).document.parameters}
+    assert autoware["ego_decel_max_mps2"].max == 2.5
+    assert autoware["ego_pace_decel_mps2"].default == 1.0
+    autopilot = {p.name for p in _convert(_base()).document.parameters}
+    assert not {"ego_decel_max_mps2", "ego_pace_decel_mps2"} & autopilot
+
+
 @pytest.mark.parametrize(
     ("shape", "spawned_kmh"), [("step", 36.0), ("linear", 0.0)]
 )

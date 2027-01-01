@@ -502,6 +502,114 @@ def test_a_teleported_walker_is_not_read_as_leaving(
     assert look() == 66
 
 
+def test_a_walker_not_looked_at_for_a_while_is_measured_afresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A walker is read here only while it is in a vehicle's way: one back in
+    it after 3 s out of it is measured afresh, not as its move over the gap
+    -- 1.5 m further off in 3 s reads as 0.5 m/s, leaving, while it may be
+    standing there now (#4600).  On CARLA's controller it reports standing,
+    so it is waited for until measured on the next tick."""
+    world = _Clock(_ai_walker(1.5))
+    look = _ahead(monkeypatch, world)
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66  # standing in the way
+    world.elapsed += 3.0
+    world.walker.at = SimpleNamespace(x=3.0, y=3.0, z=0.0)
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66  # standing there
+
+
+def test_a_walker_read_once_then_after_a_gap_is_measured_afresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read once, then 3 s later 1.5 m further off and standing: the
+    reader's first step is judged by the world's tick, so it is a gap, and
+    the walker is not read as leaving at 0.5 m/s (#4600)."""
+    world = _Clock(_ai_walker(1.5))
+    look = _ahead(monkeypatch, world)
+    assert look() == 66
+    world.elapsed += 3.0
+    world.walker.at = SimpleNamespace(x=3.0, y=3.0, z=0.0)
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66  # standing there
+
+
+def test_a_reader_dropped_idle_then_read_once_then_after_a_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader idle for long enough is dropped; made afresh, its first step
+    is judged by the world's tick too (#4600)."""
+    world = _Clock(_ai_walker(1.5))
+    look = _ahead(monkeypatch, world)
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66
+    world.elapsed += 6.0  # idle: dropped
+    assert look() == 66
+    world.elapsed += 2.0
+    world.walker.at = SimpleNamespace(x=3.0, y=2.5, z=0.0)  # 1 m further off
+    assert look() == 66
+    world.elapsed += 0.05
+    assert look() == 66  # standing there
+
+
+def test_each_vehicle_measures_a_walker_on_its_own_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Vehicle 2 looks at a standing walker every tick; vehicle 1 finds
+    another, walking off its way at 1.4 m/s, on every other tick.  Each
+    vehicle measures across its own reads, so vehicle 1's walker is measured
+    leaving once vehicle 1 has learnt its own step, whatever vehicle 2 reads
+    (#4600).  Its first step, two world ticks, is judged by the world's tick
+    (it has learnt none of its own yet): a gap, so not known on its second
+    look either."""
+    from autoware_carla_scenario.actions import _trajectory_run
+    from autoware_carla_scenario.utils import clearance
+
+    leaving = _ai_walker(1.5)
+    standing = _ai_walker(1.5)
+    standing.id = 77
+    world = _Clock(leaving)
+    world.get_actor = lambda actor_id: leaving if actor_id == 66 else standing  # type: ignore[method-assign]
+
+    def found(*args: Any, **kwargs: Any) -> Any:
+        walker = leaving if args[1] == 1 else standing
+        at = walker.at
+        return SimpleNamespace(id=walker.id, x=at.x, y=at.y, ahead=at.x, side=at.y)
+
+    monkeypatch.setattr(clearance, "first_box_in_way", found)
+    _trajectory_run.forget_walkers()
+
+    def look(own: int) -> int:
+        return _trajectory_run._in_way_ahead(
+            world,  # type: ignore[arg-type]
+            own,
+            0.0,
+            0.0,
+            0.0,
+            "walker",
+            5.0,
+            2.0,
+            behind=(0.0, 0.0, 0.0, 0.0),
+            body_half_width=1.0,
+        )
+
+    seen: List[int] = []
+    for tick in range(12):
+        world.elapsed = 10.0 + 0.05 * tick
+        leaving.at = SimpleNamespace(x=3.0, y=1.5 + 1.4 * 0.05 * tick, z=0.0)
+        assert look(2) == 77
+        if tick % 2 == 0:
+            seen.append(look(1))
+    _trajectory_run.forget_walkers()
+
+    assert seen == [66, 66, -1, -1, -1, -1]
+
+
 def test_a_walker_on_its_controller_looks_as_far_ahead_as_it_walks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
