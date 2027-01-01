@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional, Protocol, Union
+from typing import ClassVar, Optional, Protocol, Union
 
 import typesafe_carla.carla as carla
 
@@ -131,6 +131,11 @@ class PlayMotionAction(BaseAction):
 
     REISSUES_BY_DEFAULT = True
 
+    #: Whether the trigger waits for the pedestrian to stand, so the action
+    #: fires (and takes its control domains) only then.  ``HoldPostureAction``
+    #: fires on its trigger alone and waits to stand while it runs.
+    TRIGGER_WAITS_TO_STAND: ClassVar[bool] = True
+
     def __init__(
         self,
         entity_name: Union[EntityRole, str],
@@ -166,12 +171,14 @@ class PlayMotionAction(BaseAction):
                 f"duration_s must be finite and positive, not {shown(duration_s)}"
             )
         finished: BaseCondition = _MotionPlayed(self, label)
-        standing: BaseCondition = _Standing(str(entity_name), label)
-        trigger = standing
-        if condition is not None:
-            given: BaseCondition = condition
-            both: BaseCondition = AndCondition([given, standing], label=given.label)
-            trigger = both
+        trigger: Optional[BaseCondition] = condition
+        if self.TRIGGER_WAITS_TO_STAND:
+            standing: BaseCondition = _Standing(str(entity_name), label)
+            trigger = standing
+            if condition is not None:
+                given: BaseCondition = condition
+                both: BaseCondition = AndCondition([given, standing], label=given.label)
+                trigger = both
         super().__init__(
             label=label,
             condition=trigger,
@@ -199,6 +206,10 @@ class PlayMotionAction(BaseAction):
     @property
     def playing(self) -> bool:
         """Whether the motion is showing on the walker."""
+        return self._playing
+
+    def _in_progress(self) -> bool:
+        """Whether the run is not over: the motion showing."""
         return self._playing
 
     @property
@@ -305,7 +316,7 @@ class _MotionPlayed(BaseCondition):
         self._action = action
 
     def check(self, world: carla.World, elapsed: float) -> Optional[ScenarioResult]:
-        if self._action.playing:
+        if self._action._in_progress():
             return None
         return ScenarioResult(
             passed=True, message="the motion has played", elapsed_seconds=elapsed

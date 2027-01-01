@@ -2541,8 +2541,8 @@ def _check_posture(out: _Collector, path: str, entity: Entity) -> None:
     if kind != "pedestrian":
         out.error(
             f"{path}.posture",
-            f"Only a pedestrian holds a posture; a {kind} has no skeleton to "
-            f"pose. Remove it, or set it to {STANDING}.",
+            f"Only a pedestrian holds a posture; {_article(kind)} {kind} has no "
+            f"skeleton to pose. Remove it, or set it to {STANDING}.",
             entity.id,
         )
         return
@@ -2554,6 +2554,11 @@ def _check_posture(out: _Collector, path: str, entity: Entity) -> None:
             f"{', '.join(names)}.",
             entity.id,
         )
+
+
+def _article(word: str) -> str:
+    """``an`` before a vowel, else ``a``."""
+    return "an" if word[:1] in "aeiou" else "a"
 
 
 def _check_model(out: _Collector, path: str, entity: Entity) -> None:
@@ -3284,7 +3289,11 @@ def validate_document(
     _check_map_paths(written, document)
     if not written.issues:
         return report
-    return ValidationReport(issues=report.issues + tuple(written.issues))
+    # An ego's posture choice is refused as written; each case's posture on
+    # it is then the same mistake, not another (said once).
+    refused = {i.path for i in written.issues if i.path.endswith(".posture")}
+    issues = tuple(i for i in report.issues if i.path not in refused)
+    return ValidationReport(issues=issues + tuple(written.issues))
 
 
 def _validate_concrete(

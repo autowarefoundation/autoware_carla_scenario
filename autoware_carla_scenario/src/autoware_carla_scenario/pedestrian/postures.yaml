@@ -26,15 +26,21 @@ postures:
       Lying on its back, face up, its feet towards the way it faced and its
       arms along its sides.
     bones:
-      crl_spine__C: [0, 180]
+      # Down a little from the upright pelvis, so the back, not only the
+      # hips, lies on the ground.
+      crl_spine__C: [-15, 180]
       crl_thigh__L: [0, 0]
       crl_thigh__R: [0, 0]
+      crl_arm__L: [-10, 0]
+      crl_arm__R: [-10, 0]
   lying_prone:
     description: >-
       Lying on its front, face down, its head towards the way it faced and its
       arms along its sides.
     bones:
-      crl_spine__C: [0, 0]
+      crl_spine__C: [-15, 0]
+      crl_arm__L: [-10, 180]
+      crl_arm__R: [-10, 180]
       crl_thigh__L: [0, 180]
       crl_thigh__R: [0, 180]
       crl_foot__L: [0, 180]
@@ -42,20 +48,24 @@ postures:
   lying_side:
     description: >-
       Lying on its right side across the way it faced, in a recovery
-      position: its head to its right, its arms reaching ahead, its right leg
-      straight behind it and its left leg bent forward at the hip and the
-      knee.
+      position: its head to its right, resting on its right shoulder and
+      hip, its arms reaching ahead, its right leg straight behind it and its
+      left leg bent forward at the hip and the knee.
     bones:
-      crl_spine__C: [0, 90]
+      crl_spine__C: [-15, 90]
+      # The lower shoulder ahead, out from under the chest.
+      crl_shoulder__R: [-20, 30]
       crl_arm__L: [0, 0]
       crl_arm__R: [0, 0]
       crl_thigh__L: [0, -30]
       crl_leg__L: [0, -120]
+      crl_foot__L: [0, -120]
       crl_thigh__R: [0, -150]
+      crl_foot__R: [0, -150]
   sitting:
     description: >-
       Sitting on the ground, upright, its legs stretched out ahead and its
-      hands on its thighs.
+      forearms held out over its thighs.
     bones:
       crl_thigh__L: [0, 0]
       crl_thigh__R: [0, 0]

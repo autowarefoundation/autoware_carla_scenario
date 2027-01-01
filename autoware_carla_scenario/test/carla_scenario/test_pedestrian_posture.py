@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -106,8 +107,8 @@ def test_angles_are_a_direction_in_the_body_frame(
 
 def test_a_posture_is_one_frame_by_the_soma_joints_the_bones_follow() -> None:
     frame = get_posture("lying_supine").frame(0)
-    assert set(frame) == {"Spine1", "LeftLeg", "RightLeg"}
-    assert _close(frame["Spine1"], (-1.0, 0.0, 0.0))
+    assert set(frame) == {"Spine1", "LeftLeg", "RightLeg", "LeftArm", "RightArm"}
+    assert _close(frame["Spine1"], bone_direction(-15.0, 180.0))
     assert get_posture("lying_supine").frame(7) == frame
 
 
@@ -214,32 +215,45 @@ def _posed(name: str, yaw: float = 0.0) -> tuple[WalkerRetarget, dict[str, Any]]
 
 def test_lying_on_its_back_lies_along_the_way_it_faced_face_up() -> None:
     retarget, at = _posed("lying_supine")
-    assert _close(_direction(at, "crl_spine__C", "crl_spine01__C"), (-1, 0, 0))
-    assert _close(_direction(at, "crl_neck__C", "crl_Head__C"), (-1, 0, 0))
+    # The back, pitched 15 degrees down from the upright pelvis, and the
+    # head it carries.
+    back = bone_direction(-15.0, 180.0)
+    assert _close(_direction(at, "crl_spine__C", "crl_spine01__C"), back)
+    assert _close(_direction(at, "crl_neck__C", "crl_Head__C"), back)
     assert _close(_direction(at, "crl_thigh__L", "crl_leg__L"), (1, 0, 0))
     assert _close(_direction(at, "crl_leg__R", "crl_foot__R"), (1, 0, 0))
-    # The arms, carried by the spine, lie along the body towards the feet.
-    assert _close(_direction(at, "crl_arm__L", "crl_foreArm__L"), (1, 0, 0))
+    # The arms lie along the body towards the feet.
+    assert _close(
+        _direction(at, "crl_arm__L", "crl_foreArm__L"), bone_direction(-10.0, 0.0)
+    )
     # The toes point up: it lies on its back.
     assert _direction(at, "crl_foot__L", "crl_toe__L")[2] > 0.5
-    # The backs of the thighs (5 cm below the hips, less 8 cm of thigh) rest
-    # where the soles (1.03 m below the hips) stood.
-    assert retarget.lift == pytest.approx(-0.90, abs=1e-6)
+    # Lowered onto the ground from where the soles (1.03 m below the hips)
+    # stood.
+    assert -0.95 < retarget.lift < -0.85
 
 
 def test_lying_on_its_front_lies_face_down() -> None:
     retarget, at = _posed("lying_prone")
-    assert _close(_direction(at, "crl_spine__C", "crl_spine01__C"), (1, 0, 0))
+    assert _close(
+        _direction(at, "crl_spine__C", "crl_spine01__C"), bone_direction(-15.0, 0.0)
+    )
     assert _close(_direction(at, "crl_thigh__R", "crl_leg__R"), (-1, 0, 0))
     assert _close(_direction(at, "crl_foot__R", "crl_toe__R"), (-1, 0, 0))
-    assert _close(_direction(at, "crl_arm__R", "crl_foreArm__R"), (-1, 0, 0))
-    assert retarget.lift == pytest.approx(-0.90, abs=1e-6)
+    assert _close(
+        _direction(at, "crl_arm__R", "crl_foreArm__R"), bone_direction(-10.0, 180.0)
+    )
+    assert -0.95 < retarget.lift < -0.85
 
 
 def test_lying_on_its_side_lies_across_the_way_it_faced() -> None:
     # Facing +y, its right is -x.
     retarget, at = _posed("lying_side", yaw=90.0)
-    assert _close(_direction(at, "crl_spine__C", "crl_spine01__C"), (-1, 0, 0))
+    down = math.radians(15.0)
+    assert _close(
+        _direction(at, "crl_spine__C", "crl_spine01__C"),
+        (-math.cos(down), 0, -math.sin(down)),
+    )
     # A recovery position: the left leg bent forward (+y) at the hip and the
     # knee, the right straight behind, the arms reaching ahead.
     half = math.sqrt(0.75)
@@ -305,43 +319,107 @@ def _segment_gap(p1: Any, q1: Any, p2: Any, q2: Any) -> float:
     return best
 
 
-#: How close two bones that share no joint may come: their bones, not their
-#: flesh, so a limb laid over another is caught, not one resting against it.
+#: How close two bones that are not parent and child may come.  Their
+#: bones, not their flesh: the faked walker's arms hang 5 cm of flesh from
+#: its thighs' standing at attention, so a flesh gap would refuse the
+#: animation's own pose.
 _MIN_GAP_M = 0.05
+
+
+def _overlaps(posture: Posture, yaw: float = 0.0) -> list[tuple[str, str, float]]:
+    """The pairs of bones of *posture*, posed, closer than :data:`_MIN_GAP_M`:
+    every two but a parent and its child, which meet at their joint -- two
+    children of one bone (the thighs, the spine and a thigh) included."""
+    retarget = WalkerRetarget(_bones(), carla.Rotation(yaw=yaw), upper_body_only=False)
+    at = _posed_positions(dict(retarget.pose(posture.frame(0))))
+    close = []
+    for (a, (pa, ha, ta)), (b, (pb, hb, tb)) in itertools.combinations(
+        _segments(at).items(), 2
+    ):
+        if pa == b or pb == a:
+            continue
+        gap = _segment_gap(ha, ta, hb, tb)
+        if gap < _MIN_GAP_M:
+            close.append((a, b, round(gap, 3)))
+    return close
 
 
 @pytest.mark.parametrize("name", list(postures()))
 def test_no_two_limbs_of_a_posture_overlap(name: str) -> None:
     # #3577's review: lying_side once put both legs on one line through the
-    # pelvis.  Bones that meet at a joint -- a parent and its child, two
-    # children of one bone -- are not compared.
+    # pelvis.
+    assert not _overlaps(get_posture(name))
+
+
+def _bad(tmp_path: Path, bones: dict[str, list[float]]) -> Posture:
+    """A posture of a table of its own, read as the bundled one is."""
+    table = _table(tmp_path, {"version": 1, "postures": {"bad": {"bones": bones}}})
+    return read_postures(table)["bad"]
+
+
+@pytest.mark.parametrize(
+    ("bones", "pair"),
+    [
+        # lying_side's first legs: both along one line through the pelvis.
+        (
+            {
+                "crl_spine__C": [0, 90],
+                "crl_thigh__L": [0, -90],
+                "crl_thigh__R": [0, -90],
+            },
+            ("crl_thigh__L", "crl_thigh__R"),
+        ),
+        # Lying on its back, the legs crossed.
+        (
+            {
+                "crl_spine__C": [-15, 180],
+                "crl_thigh__L": [0, 25],
+                "crl_thigh__R": [0, -25],
+            },
+            ("crl_thigh__L", "crl_thigh__R"),
+        ),
+        # Sitting, the legs crossed.
+        (
+            {"crl_thigh__L": [0, 30], "crl_thigh__R": [0, -30]},
+            ("crl_thigh__L", "crl_thigh__R"),
+        ),
+    ],
+)
+def test_the_overlap_check_catches_crossed_legs(
+    tmp_path: Path, bones: dict[str, list[float]], pair: tuple[str, str]
+) -> None:
+    found = {(a, b) for a, b, _ in _overlaps(_bad(tmp_path, bones))}
+    assert pair in found, found
+
+
+#: The bones of the body's trunk: what rests on the ground lying down.
+_TORSO = ("crl_spine__C", "crl_spine01__C")
+
+
+def _flesh_above_ground(name: str, bones: tuple[str, ...]) -> float:
+    """How far the lowest flesh of *bones* is above the ground, posed in
+    posture *name*: the ground is where the soles stood (the toes' bone, at
+    0, less 3 cm of foot)."""
     _, at = _posed(name)
     segments = _segments(at)
-    close = []
-    for (a, (pa, ha, ta)), (b, (pb, hb, tb)) in itertools.combinations(
-        segments.items(), 2
-    ):
-        if pa == b or pb == a or pa == pb:
-            continue
-        gap = _segment_gap(ha, ta, hb, tb)
-        if gap < _MIN_GAP_M:
-            close.append((a, b, round(gap, 3)))
-    assert not close, close
+    radius = {bone.name: bone.radius for bone in CARLA_BONES}
+    return min(
+        min(segments[b][1][2], segments[b][2][2]) - radius[b] + 0.03 for b in bones
+    )
 
 
-def test_the_overlap_check_sees_legs_laid_on_one_line() -> None:
-    table = {
-        "legs_in_line": Posture(
-            name="legs_in_line",
-            description="",
-            bones=(("crl_thigh__L", 0.0, -90.0), ("crl_thigh__R", 0.0, -90.0)),
-        )
-    }
-    retarget = WalkerRetarget(_bones(), carla.Rotation(), upper_body_only=False)
-    at = _posed_positions(dict(retarget.pose(table["legs_in_line"].frame(0))))
-    _, head, tip = _segments(at)["crl_thigh__R"]
-    _, other, other_tip = _segments(at)["crl_thigh__L"]
-    assert _segment_gap(head, tip, other, other_tip) < _MIN_GAP_M
+@pytest.mark.parametrize("name", ["lying_supine", "lying_prone", "lying_side"])
+def test_a_lying_body_rests_its_torso_on_the_ground(name: str) -> None:
+    # #3577's review: lying_side once rested on its toe, its torso 19 cm up;
+    # supine and prone on the backs of their thighs, the torso 11 cm up.
+    assert 0.0 <= _flesh_above_ground(name, _TORSO) <= 0.05
+
+
+def test_lying_on_its_side_rests_on_its_shoulder_and_hip() -> None:
+    assert _flesh_above_ground("lying_side", ("crl_arm__R",)) <= 0.01
+    assert _flesh_above_ground("lying_side", ("crl_thigh__R",)) <= 0.05
+    # Not on its feet.
+    assert _flesh_above_ground("lying_side", ("crl_foot__R", "crl_foot__L")) > 0.02
 
 
 # ----------------------------------------------------------------------
@@ -366,7 +444,10 @@ class TestHoldPostureAction:
         last = _posed_positions(scene.walker.poses[-1])
         first = _posed_positions(scene.walker.poses[0])
         assert last == pytest.approx(first)
-        assert _close(_direction(last, "crl_spine__C", "crl_spine01__C"), (-1, 0, 0))
+        assert _close(
+            _direction(last, "crl_spine__C", "crl_spine01__C"),
+            bone_direction(-15.0, 180.0),
+        )
         # Only the mesh is lowered: the walker stays where CARLA has it.
         assert scene.walker.z == 0.0
 
@@ -376,6 +457,53 @@ class TestHoldPostureAction:
         assert not action.playing
         assert action.state is ActionState.COMPLETE
         assert scene.walker.blend == 0.0
+
+    def test_it_takes_the_pedestrian_on_the_first_tick(self, scene: _Scene) -> None:
+        action = HoldPostureAction("walker1", "lying_supine")
+        scene.run(action, DT)
+        # Its speed is not known yet, so it does not show the posture ...
+        assert action.waiting
+        assert not action.playing
+        assert scene.walker.blend == 0.0
+        # ... but the pedestrian is its from now on.
+        for domain in (ControlDomain.ANIMATION, ControlDomain.LONGITUDINAL):
+            holder = control_holder("walker1", domain, DT)
+            assert holder is not None and "HoldPostureAction" in holder
+        scene.run(action, DT)
+        assert not action.waiting
+        assert action.playing
+
+    def test_a_walk_after_it_on_the_first_tick_conflicts(self, scene: _Scene) -> None:
+        HoldPostureAction("walker1", "lying_supine").tick(scene.world, 0.0)
+        with pytest.raises(ControlConflictError):
+            WalkStraightAction("walker1", speed_ms=1.0).tick(scene.world, 0.0)
+
+    def test_a_walk_before_it_on_the_first_tick_conflicts(self, scene: _Scene) -> None:
+        scene.walker.apply_control = lambda control: None  # type: ignore[attr-defined]
+        WalkStraightAction("walker1", speed_ms=1.0).tick(scene.world, 0.0)
+        with pytest.raises(ControlConflictError):
+            HoldPostureAction("walker1", "lying_supine").tick(scene.world, 0.0)
+
+    def test_an_overriding_walk_on_the_first_tick_keeps_it_up(
+        self, scene: _Scene
+    ) -> None:
+        scene.walker.apply_control = lambda control: None  # type: ignore[attr-defined]
+        posture = HoldPostureAction("walker1", "sitting")
+        posture.tick(scene.world, 0.0)
+        WalkStraightAction("walker1", speed_ms=1.0, overrides=True).tick(
+            scene.world, 0.0
+        )
+        scene.run(posture, 1.0)
+        assert posture.state is ActionState.COMPLETE
+        assert not posture.waiting
+        assert scene.walker.poses == []
+
+    def test_a_walker_with_no_bones_to_pose_ends_it(self, scene: _Scene) -> None:
+        scene.walker.get_bones = lambda: SimpleNamespace(bone_transforms=[])  # type: ignore[method-assign]
+        action = HoldPostureAction("walker1", "crouching")
+        scene.run(action, 0.2)
+        assert not action.waiting
+        assert action.state is ActionState.COMPLETE
 
     def test_it_takes_the_animation_and_the_movement(self, scene: _Scene) -> None:
         _start(HoldPostureAction("walker1", "crouching"), scene)
@@ -550,15 +678,55 @@ class TestDocument:
             for e in validate_document(document).errors
         )
 
-    def test_the_ego_s_posture_is_not_chosen(self) -> None:
+    @pytest.mark.parametrize("choices", [[STANDING, STANDING], [STANDING, "sitting"]])
+    def test_the_ego_s_posture_is_not_chosen(self, choices: list[str]) -> None:
         document = _document()
         document.entities[0].posture = PostureChoice(
-            by="${walker_posture}", choices=[STANDING, STANDING]
+            by="${walker_posture}", choices=choices
         )
-        assert any(
-            e.path == "entities[0].posture" and "The ego holds no posture" in e.message
+        errors = [e for e in validate_document(document).errors if "posture" in e.path]
+        # Said once, as written, not again for the case that sits.
+        assert [(e.path, "The ego holds no posture" in e.message) for e in errors] == [
+            ("entities[0].posture", True)
+        ]
+
+    def test_an_ego_given_a_posture_is_an_ego_in_the_message(self) -> None:
+        document = _document()
+        document.entities[0].posture = "sitting"
+        messages = [
+            e.message
             for e in validate_document(document).errors
-        )
+            if e.path == "entities[0].posture"
+        ]
+        assert messages and "an ego has no skeleton" in messages[0]
+
+    def test_a_posture_is_stripped_as_a_choice_is(self) -> None:
+        document = _document()
+        document.entities[1].posture = " lying_prone "
+        again = ScenarioDocument.model_validate(document.to_yaml_dict())
+        assert again.entities[1].posture == "lying_prone"
+        assert not validate_document(again).errors
+
+    def test_a_chosen_kind_holds_a_posture_only_where_it_is_a_pedestrian(
+        self,
+    ) -> None:
+        raw = yaml.safe_load(DOCUMENT)
+        raw["entities"][2] = {
+            "id": "thing",
+            "kind": {
+                "by": "${walker_posture}",
+                "choices": [{"kind": "pedestrian"}, {"kind": "vehicle"}],
+            },
+            "posture": "sitting",
+            "spawn": {"lanelet_id": 243},
+        }
+        errors = validate_document(ScenarioDocument.model_validate(raw)).errors
+        assert any(
+            e.path == "entities[2].posture"
+            and "walker_posture=1" in e.message
+            and "Only a pedestrian" in e.message
+            for e in errors
+        ), [(e.path, e.message) for e in errors]
 
     def test_standing_is_any_kind_s(self) -> None:
         document = _document()
@@ -604,3 +772,62 @@ class TestSavedDocument:
             "by": "${walker_posture}",
             "choices": ["standing", "lying_supine"],
         }
+
+
+# ----------------------------------------------------------------------
+# The documentation's examples
+# ----------------------------------------------------------------------
+
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+
+
+def _docs_block(page: str, marker: str) -> dict[str, Any]:
+    """The YAML block of *page* that holds *marker*."""
+    text = (DOCS / page).read_text(encoding="utf-8")
+    blocks = [b.split("```", 1)[0] for b in text.split("```yaml\n")[1:]]
+    found = [b for b in blocks if marker in b]
+    assert len(found) == 1, f"{page}: {len(found)} blocks hold {marker!r}"
+    return yaml.safe_load(found[0])
+
+
+@pytest.mark.parametrize(
+    ("page", "marker"),
+    [
+        ("pedestrian_motion.md", "posture: {by:"),
+        ("logical_scenarios.md", "posture: {by:"),
+    ],
+)
+def test_a_docs_example_validates_and_compiles(page: str, marker: str) -> None:
+    block = _docs_block(page, marker)
+    walker = next(e for e in block["entities"] if e["kind"] == "pedestrian")
+    walker.setdefault("spawn", {"lanelet_id": 244})
+    document = ScenarioDocument.model_validate(
+        {
+            "id": "docs_example",
+            **block,
+            "entities": [
+                {"id": "ego", "kind": "ego", "spawn": {"lanelet_id": 242}},
+                *block["entities"],
+            ],
+            "assertions": {
+                "pass": [{"type": "elapsed_time", "params": {"duration_seconds": 5}}],
+                "fail": [{"type": "timeout", "params": {"timeout_seconds": 30}}],
+            },
+        }
+    )
+    report = validate_document(document)
+    assert not report.errors, [(e.path, e.message) for e in report.errors]
+    postured = document.entities[1].posture
+    assert isinstance(postured, PostureChoice)
+    name = postured.by.strip("${}")
+    seen = set()
+    for value in (0, 1):
+        compiled = compile_document(document, params={name: value})
+        seen.add(next(e for e in compiled.npcs if e.kind == "pedestrian").posture)
+    assert seen == {STANDING, "lying_supine"}
+
+
+def test_the_docs_table_names_every_posture() -> None:
+    text = (DOCS / "pedestrian_motion.md").read_text(encoding="utf-8")
+    for name in posture_names():
+        assert f"| `{name}` |" in text, name

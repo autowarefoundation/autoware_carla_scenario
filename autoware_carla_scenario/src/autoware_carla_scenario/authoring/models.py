@@ -1050,6 +1050,14 @@ class Entity(_Node):
             )
         return value
 
+    @field_validator("posture")
+    @classmethod
+    def _strip_posture(
+        cls, value: Union[str, PostureChoice]
+    ) -> Union[str, PostureChoice]:
+        # As a PostureChoice's choices are: `" sitting"` is `sitting`.
+        return value.strip() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def _default_model_to_the_kind(self) -> "Entity":
         """Give an unset blueprint this kind's default.

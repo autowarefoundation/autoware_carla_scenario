@@ -2182,6 +2182,11 @@ entities:
   error at `posture.by`.
 * The ego's posture is never chosen (an error at `posture`): only a
   pedestrian holds one.
+* An entity whose kind is chosen for each case
+  ([A road user's kind in each case](#a-road-users-kind-in-each-case)) may
+  carry a posture other than `standing` only if every case makes it a
+  pedestrian: `posture` is the entity's, not one of the kind choices', so a
+  case choosing another kind is an error at `posture`.
 * A pedestrian holding a posture takes its movement and animation: a walk or
   motion card on it that does not override ends the run in error, which the
   validator cannot tell ([Postures](pedestrian_motion.md#postures)).

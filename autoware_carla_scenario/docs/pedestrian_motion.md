@@ -158,8 +158,8 @@ one and gives some of the walker's bones a direction.
 | `standing` | The default: the walker's own animation. Nothing is held. |
 | `lying_supine` | On its back, face up, its feet towards the way it faced, its arms along its sides |
 | `lying_prone` | On its front, face down, its head towards the way it faced |
-| `lying_side` | On its right side, across the way it faced, in a recovery position: its head to its right, its arms ahead, its left leg bent forward |
-| `sitting` | Sitting on the ground, upright, its legs stretched out ahead, its hands on its thighs |
+| `lying_side` | On its right side, across the way it faced, in a recovery position: resting on its right shoulder and hip, its head to its right, its arms ahead, its left leg bent forward |
+| `sitting` | Sitting on the ground, upright, its legs stretched out ahead, its forearms held out over its thighs |
 | `crouching` | Squatting deep, its hips low over its heels, leaning forward, its arms over its knees |
 
 In a scenario document it is the pedestrian's `posture`, which a parameter
@@ -168,18 +168,18 @@ may choose for each case as it chooses a `vehicle_type`
 
 ```yaml
 parameters:
-  - {name: Cc, default: 0, min: 0, max: 1, description: "0 adult, 1 child"}
-  - {name: Cp, default: 0, min: 0, max: 1, description: "0 standing, 1 lying"}
+  - {name: walker_age, default: 0, min: 0, max: 1, description: "0 adult, 1 child"}
+  - {name: walker_posture, default: 0, min: 0, max: 1, description: "0 standing, 1 lying"}
 sweep:
   constraints:
-    Cc: [{type: values, values: [0, 1]}]
-    Cp: [{type: values, values: [0, 1]}]
+    walker_age: [{type: values, values: [0, 1]}]
+    walker_posture: [{type: values, values: [0, 1]}]
 
 entities:
   - id: pedestrian_1
     kind: pedestrian
-    vehicle_type: {by: "${Cc}", choices: ["auto:adult", "auto:child"]}
-    posture: {by: "${Cp}", choices: [standing, lying_supine]}
+    vehicle_type: {by: "${walker_age}", choices: ["auto:adult", "auto:child"]}
+    posture: {by: "${walker_posture}", choices: [standing, lying_supine]}
     spawn: {lanelet_id: 244}
 ```
 
@@ -222,8 +222,9 @@ the pelvis stays upright, as the walker stands, even when the body lies down.
 The spine swings back, forward or sideways from it, and the two legs leave
 it side by side from where the walker's hips hold them. A posture lying on
 its side therefore gives its legs directions of their own (a recovery
-position) rather than one line through the pelvis; a table of your own
-should too. `read_postures(path)` reads a table of the same
+position) rather than one line through the pelvis, and the lying ones
+pitch the spine down a little from it, so the back rests on the ground
+rather than on the hips alone; a table of your own should do the same. `read_postures(path)` reads a table of the same
 form, refusing an unknown bone, an angle out of range or a name that is not
 lower_snake_case.
 
@@ -237,21 +238,25 @@ A posture is a motion of one frame, and `HoldPostureAction` is a
   so the body's lowest point, its flesh included, rests where its soles
   stood: a lying walker lies on the ground, a crouching one squats on its
   heels.
-- It begins once the pedestrian stands (measured over two ticks, so on the
-  second tick of the run at the earliest), and a hidden pedestrian once it
-  is brought in. It holds the posture to the end of the run.
-- It takes the pedestrian's animation and movement
+- Unlike a motion, it fires on its trigger alone -- on the first tick, with
+  none, as a pedestrian entity's posture is -- and takes the pedestrian's
+  animation and movement from then
   ([Who controls the pedestrian](#who-controls-the-pedestrian)).
+- It shows the posture once the pedestrian stands (measured over two ticks,
+  so on the second tick of the run at the earliest), and a hidden
+  pedestrian once it is brought in. It holds it to the end of the run.
 
 !!! warning "Nothing else may walk or animate a pedestrian that holds a posture"
     A card on the same pedestrian that walks or animates it -- Walk
-    Straight, Play Motion, Smart Pedestrian, a route, Jaywalk, ... -- while it
-    holds a posture ends the run in error (a control conflict), unless that
-    card overrides (*Override a running action*): then the walker gets up,
-    handed back to its animation, and does what the card says. The
-    validator does not catch this: which control domains a card takes is
-    known only to the runtime action, not to the card's spec, so it is
-    reported when the run reaches it.
+    Straight, Play Motion, Smart Pedestrian, a route, Jaywalk, ... -- ends
+    the run in error (a control conflict) on the tick it fires, whether it
+    fires before the posture shows or after, and on the first tick alike:
+    the posture holds the pedestrian from the first tick. Unless that card
+    overrides (*Override a running action*): then the walker gets up (or
+    never lies down), handed back to its animation, and does what the card
+    says. The validator does not catch this: which control domains a card
+    takes is known only to the runtime action, not to the card's spec, so it
+    is reported when the run reaches it.
 
 !!! warning "Its bounding box stays a standing one"
     Only the mesh is posed: the walker actor, its capsule and its bounding
