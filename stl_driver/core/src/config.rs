@@ -338,7 +338,10 @@ pub struct Limits {
     /// Predict other vehicles along the road rather than in a straight line.
     pub frenet_prediction: bool,
     /// Time constant on an actor's lateral rate relative to our route. 0
-    /// integrates it unchanged over the whole horizon.
+    /// integrates it unchanged over the whole horizon. Not for one seen
+    /// setting out across into our lane, whose lateral acceleration is
+    /// carried on instead, within its kind's lateral bounds
+    /// (`perception::ActorTracks`, `docs/RULES.md`).
     #[serde(with = "crate::jsonf::num")]
     pub prediction_lateral_decay_s: f64,
     /// How far off the route Frenet coordinates still describe a vehicle

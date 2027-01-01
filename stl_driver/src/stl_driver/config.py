@@ -663,7 +663,10 @@ class Limits:
     #: See `_predict_centres` for what each model gets wrong.
     frenet_prediction: bool = _default("limits", "frenet_prediction")
     #: Time constant on an actor's lateral rate relative to our route. 0
-    #: integrates it unchanged over the whole horizon.
+    #: integrates it unchanged over the whole horizon. Not for one seen
+    #: setting out across into our lane, whose lateral acceleration is
+    #: carried on instead, within its kind's lateral bounds
+    #: (``perception::ActorTracks`` in the core, ``docs/RULES.md``).
     prediction_lateral_decay_s: float = _default("limits", "prediction_lateral_decay_s")
     #: How far off the route Frenet coordinates still describe a vehicle
     #: usefully. Beyond it -- or behind the route's start -- the straight
