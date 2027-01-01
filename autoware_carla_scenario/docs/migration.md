@@ -1,5 +1,23 @@
 # Migrating
 
+## An ssv2 import's Axles turn the ego as the front axle steers
+
+Without a `vehicle_info`, the ssv2 import used to give the ego's
+`specified_vehicle.minimum_turning_radius_m` from its `Axles` as
+`wheelbase / sin(maxSteering)`, the front axle's centre's circle, which a
+preview reads as the outer front wheel's, so the preview's driver turned
+tighter than the axles steer (and at a large `maxSteering` raised
+`NoEgoTurning`). It is now the outer front wheel's centre's,
+`hypot(wheelbase, wheelbase / tan(maxSteering) + trackWidth / 2)` with the
+front axle's `trackWidth`, as a `vehicle_info` gives it, so a preview turns
+with a curvature of `tan(maxSteering) / wheelbase` (#4671). A front axle
+without a usable (positive) `trackWidth` now keeps the ego's box and
+wheelbase, with a warning, and gives no track and no radius; it used to drop
+the ego's specification whole.
+
+- **Re-import** an ssv2 scenario to get the new radius; one imported before
+  keeps the old, tighter-driven number.
+
 ## An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
 
 `--vehicle-info` (the ssv2 import's `vehicle_info` option) used to give the
