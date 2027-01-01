@@ -783,6 +783,17 @@ def test_road_threat_projects_the_pedestrian_once(
         return original(pose)
 
     monkeypatch.setattr(lane_distance, "to_opendrive", counting)
+    # The pedestrian's way along the road is read on the road it was placed
+    # on (#2908), facing the way it walks.
+    walking: list[Any] = []
+    original_onto = lane_distance.project_onto_road
+
+    def counting_onto(pose: Any, road_id: str) -> Any:
+        if pose.yaw != 0.0:
+            walking.append(pose)
+        return original_onto(pose, road_id)
+
+    monkeypatch.setattr(lane_distance, "project_onto_road", counting_onto)
     # Ten vehicles standing far along the road, none a threat.
     vehicles = [_Placed(i, _world_at(110.0 + i, 0.0), 0.0, 0.0) for i in range(10)]
     world = MagicMock()
@@ -795,7 +806,8 @@ def test_road_threat_projects_the_pedestrian_once(
     # The pedestrian once, each vehicle once (standing, it needs no second
     # projection for which way it drives), and the pedestrian's way along
     # the road once.
-    assert len(projected) == 1 + len(vehicles) + 1
+    assert len(projected) == 1 + len(vehicles)
+    assert len(walking) == 1
     projected.clear()
     assert _old_road_threat(world, location, 0.0, 1.0, 5.0, 2.0) is None
     assert len(projected) > 3 * len(vehicles)
