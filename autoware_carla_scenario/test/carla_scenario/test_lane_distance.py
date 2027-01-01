@@ -33,11 +33,21 @@ from autoware_carla_scenario.coordinate import lane_distance
 from autoware_carla_scenario.coordinate.lane_distance import (
     lane_closing_speed,
     lane_gap,
+    lane_offset,
     lane_separation,
 )
 from autoware_carla_scenario.coordinate.map_manager import MapManager
-from autoware_carla_scenario.coordinate.poses import CarlaWorldPose, OpenDrivePose
-from autoware_carla_scenario.coordinate.transform import to_carla_world
+from autoware_carla_scenario.coordinate.poses import (
+    CarlaWorldPose,
+    Lanelet2Pose,
+    OpenDrivePose,
+)
+from autoware_carla_scenario.coordinate.transform import (
+    lanelet_length,
+    roads_holding,
+    to_carla_world,
+    to_opendrive,
+)
 from autoware_carla_scenario.maps.road_network import OpenDriveNetwork
 
 #: The nishishinjuku fixture map, kept at the repository root.
@@ -1359,3 +1369,109 @@ class TestALinkWithoutAContactPoint:
 
         assert lane_distance._link_graph()[("2", "end")] == [("1", "end")]
         self._assert_b_is_10_m_ahead()
+
+
+def _midpoint(lanelet_id: int) -> CarlaWorldPose:
+    """Return the CARLA world pose halfway along a lanelet of the fixture."""
+    return to_carla_world(
+        Lanelet2Pose(lanelet_id=lanelet_id, s=lanelet_length(lanelet_id) / 2)
+    )
+
+
+class TestTheRoadsAreChosenTogether:
+    """Where connecting roads overlap, the link graph picks the roads (#2908).
+
+    Inside a junction a point lies on several connecting roads, and the nearest
+    of them may cross the vehicle's way: placed on it, the two entities are
+    joined by no chain, or only the long way round.  The two roads are chosen
+    together instead -- the pair the shortest chain joins, a road other than
+    the nearest costing ``_PLACEMENT_COST_M`` -- so the measurement follows the
+    route the two are on.  Each case is a lanelet and the one after it, both
+    at their midpoints, on the fixture.
+    """
+
+    @pytest.mark.parametrize(
+        ("follower", "leader", "expected"),
+        [
+            # The issue's own cases: each of them read no distance.
+            (301035, 3001067, 13.94),
+            (401, 195, 78.49),
+            (517, 121, 127.85),
+            (412, 180, 40.40),
+            (124204, 124209, 6.11),
+        ],
+    )
+    def test_a_leader_beyond_overlapping_roads_is_measured(
+        self, loaded_map: MapManager, follower: int, leader: int, expected: float
+    ) -> None:
+        source, target = _midpoint(follower), _midpoint(leader)
+
+        assert lane_offset(source, target) == pytest.approx(expected, abs=0.05)
+        assert lane_offset(target, source) == pytest.approx(-expected, abs=0.05)
+
+    @pytest.mark.parametrize(
+        ("follower", "leader", "expected"),
+        [
+            # Read 139 m: the nearest roads are joined only around the block.
+            (583, 124199, 2.01),
+            # Read 122 m *behind*: back through the junction.
+            (581, 558, 15.32),
+        ],
+    )
+    def test_a_chain_the_long_way_round_does_not_answer(
+        self, loaded_map: MapManager, follower: int, leader: int, expected: float
+    ) -> None:
+        source, target = _midpoint(follower), _midpoint(leader)
+
+        assert lane_offset(source, target) == pytest.approx(expected, abs=0.05)
+        assert lane_separation(source, target) == pytest.approx(expected, abs=0.05)
+
+    def test_the_closing_speed_is_read_on_the_roads_chosen(
+        self, loaded_map: MapManager
+    ) -> None:
+        """A follower driving faster than its leader closes on it.
+
+        Measured between the nearest roads, back through the junction, the
+        leader read as behind, and the closing speed as opening.
+        """
+        source, target = _midpoint(581), _midpoint(558)
+        heading, leader_heading = math.radians(source.yaw), math.radians(target.yaw)
+
+        closing = lane_closing_speed(
+            source,
+            10.0 * math.cos(heading),
+            10.0 * math.sin(heading),
+            target,
+            5.0 * math.cos(leader_heading),
+            5.0 * math.sin(leader_heading),
+        )
+
+        assert closing is not None and closing > 0.0
+
+    @pytest.mark.parametrize(
+        ("follower", "leader", "expected"),
+        [
+            # A U-turn road overlapping the follower is 5.7 m.
+            (3001133, 3001150, 13.05),
+            # The reversed roads overlapping both are 14.5 m.
+            (1, 124398, 16.85),
+        ],
+    )
+    def test_the_nearest_roads_keep_an_answer_a_corner_cut_would_shorten(
+        self, loaded_map: MapManager, follower: int, leader: int, expected: float
+    ) -> None:
+        source, target = _midpoint(follower), _midpoint(leader)
+        # Otherwise this proves nothing: there is another road to choose.
+        assert len(lane_distance._placements(source)) > 1
+
+        assert lane_offset(source, target) == pytest.approx(expected, abs=0.05)
+
+    def test_the_nearest_road_is_still_the_one_to_opendrive_names(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Nothing changed outside the measurement: ``to_opendrive`` still
+        picks one road on its own, and the others are only listed."""
+        point = _midpoint(301035)
+
+        assert to_opendrive(point).road_id == "657"
+        assert set(roads_holding(point)) == {"655", "656", "657"}

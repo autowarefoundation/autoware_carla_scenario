@@ -49,6 +49,13 @@ have a turn chosen for it refuses instead, and one measuring inside an
 intersection gets its number.  Nothing falls back to the straight line: a
 scenario that silently changes what it measures passes for the wrong reason,
 which is worse than not firing.
+
+Inside a junction a point is often held by **several** connecting roads, which
+overlap there, and the point alone cannot say which one a vehicle is on.
+Placing each entity on its own nearest road can put one of them on a road
+crossing its way, and the chain between them then runs around the junction --
+or does not exist -- though the two are a few metres apart along one route
+(#2908).  So the two roads are chosen **together**: see :func:`_placed`.
 """
 
 from __future__ import annotations
@@ -61,7 +68,7 @@ from typing import TYPE_CHECKING, Optional
 
 from .map_manager import MapManager
 from .poses import CarlaWorldPose, OpenDrivePose
-from .transform import to_opendrive
+from .transform import project_onto_road, roads_holding, to_opendrive
 
 if TYPE_CHECKING:
     from ..maps.road_network import OpenDriveNetwork
@@ -119,12 +126,11 @@ def lane_separation(
         Metres along the road, or ``None`` when there is no such measurement
         (see :func:`lane_gap` for what those cases are).
     """
-    source_od = _project(source)
-    target_od = _project(target)
-    if source_od is None or target_od is None:
+    placed = _placed(source, target)
+    if placed is None:
         return None
-    reach = _reach(source_od, target_od)
-    if reach is None or (reach.through_junction and not across_junctions):
+    _source_od, _target_od, reach = placed
+    if reach.through_junction and not across_junctions:
         return None
     return reach.distance
 
@@ -175,17 +181,21 @@ def lane_gap(
     Returns:
         The signed along-road distance in metres, or ``None``.
     """
-    fix = _travel_on_road(source, travel_x, travel_y)
-    target_od = _project(target)
-    if fix is None or target_od is None:
+    if math.hypot(travel_x, travel_y) < _NEAR_ZERO:
         return None
-    source_od, along = fix
+    placed = _placed(source, target)
+    if placed is None:
+        return None
+    source_od, _target_od, reach = placed
+    fix = _travel_on_road(source, travel_x, travel_y, road_id=source_od.road_id)
+    if fix is None:
+        return None
+    _facing_od, along = fix
     if abs(along) < _NEAR_ZERO:
         # Moving, but square across the road: no progress along it to measure
         # a gap in front of.
         return None
-    reach = _reach(source_od, target_od)
-    if reach is None or (reach.through_junction and not across_junctions):
+    if reach.through_junction and not across_junctions:
         return None
 
     # `reach.forward` is where the target lies in the source road's own `s`;
@@ -269,19 +279,24 @@ def lane_closing_speed(
         (:data:`_MIN_STRETCH`), or when they are level along it -- with no
         separation there is no direction to close along.
     """
-    source_od = _project(source)
-    target_od = _project(target)
-    if source_od is None or target_od is None:
+    placed = _placed(source, target)
+    if placed is None:
         return None
-    reach = _reach(source_od, target_od)
-    if reach is not None and reach.through_junction and not across_junctions:
+    source_od, target_od, reach = placed
+    if reach.through_junction and not across_junctions:
         return None
-    if reach is None or reach.distance < _NEAR_ZERO:
+    if reach.distance < _NEAR_ZERO:
         # Level along the road: no separation, so no direction to close along.
         return None
 
-    source_along = _along_s(source, source_travel_x, source_travel_y)
-    target_along = _along_s(target, target_travel_x, target_travel_y)
+    # Each speed is read off the road the entity was placed on for the
+    # separation: `reach` signs them by those roads' own `s`.
+    source_along = _along_s(
+        source, source_travel_x, source_travel_y, road_id=source_od.road_id
+    )
+    target_along = _along_s(
+        target, target_travel_x, target_travel_y, road_id=target_od.road_id
+    )
     if source_along is None or target_along is None:
         return None
 
@@ -294,16 +309,24 @@ def lane_closing_speed(
     return source_sign * source_along - target_sign * target_along
 
 
-def _along_s(pose: CarlaWorldPose, travel_x: float, travel_y: float) -> Optional[float]:
+def _along_s(
+    pose: CarlaWorldPose,
+    travel_x: float,
+    travel_y: float,
+    *,
+    road_id: Optional[str] = None,
+) -> Optional[float]:
     """Return the rate the entity's ``s`` increases at, zero when it is still.
 
     A stationary entity is not an unanswerable one: its progress along the road
     is zero, which is a number a closing speed can be built from.  ``None`` is
     kept for the entity that cannot be placed on the road at all.
+
+    Read off *road_id* when given, else off the road the entity is nearest.
     """
     if math.hypot(travel_x, travel_y) < _NEAR_ZERO:
         return 0.0
-    fix = _speed_along_s(pose, travel_x, travel_y)
+    fix = _speed_along_s(pose, travel_x, travel_y, road_id=road_id)
     return None if fix is None else fix[1]
 
 
@@ -338,10 +361,118 @@ def _project(pose: CarlaWorldPose) -> Optional[OpenDrivePose]:
         return None
 
 
+def _project_onto(pose: CarlaWorldPose, road_id: str) -> Optional[OpenDrivePose]:
+    """Return *pose* on the loaded road *road_id*, or ``None``.
+
+    :func:`_project` for a road already chosen, so as silent: a road the
+    network does not carry, or no map, is no measurement rather than a fault.
+    """
+    try:
+        return project_onto_road(pose, road_id)
+    except Exception:
+        return None
+
+
+def _placements(pose: CarlaWorldPose) -> "list[OpenDrivePose]":
+    """Return every road *pose* could be on, the one it is nearest first.
+
+    The first is :func:`_project`'s; the rest are the other roads whose lanes
+    hold the point (:func:`.transform.roads_holding`) -- the connecting roads
+    that overlap it in a junction, or the road on the far side of a seam.
+    Empty when the pose cannot be placed at all.
+    """
+    nearest = _project(pose)
+    if nearest is None:
+        return []
+    placements = [nearest]
+    try:
+        holding = roads_holding(pose)
+    except Exception:
+        return placements
+    for road_id in holding:
+        if road_id == nearest.road_id:
+            continue
+        other = _project_onto(pose, road_id)
+        if other is not None:
+            placements.append(other)
+    return placements
+
+
+#: What placing an entity on a road other than its nearest costs (m), when
+#: the roads the two entities are on are chosen together (:func:`_placed`).
+#:
+#: A point in a junction lies on several connecting roads, and most pairs of
+#: them are joined somehow; the nearest road is where the vehicle most likely
+#: is, so another has to earn its place by a chain shorter by more than this.
+#: Where the nearest roads are the wrong ones they are joined only the long
+#: way round -- around the block, or back through the junction -- and on this
+#: project's fixture the chain through the right road is at least 18 m
+#: shorter.  Where they are the right ones, a crossing or parallel connecting
+#: road, or the reversed road overlapping this one, can still cut the corner,
+#: by at most 7.4 m for one entity moved and 21.3 m for both.  Over the
+#: fixture's 2053 lanelet pairs (#2908) every cost from 11 m to 18 m makes the
+#: same choices, and this is the middle of that range.  It also keeps the
+#: nearest road on a seam, which the road on the far side holds as well, and
+#: where the chains differ by the centimetres their ends lie apart.
+_PLACEMENT_COST_M = 15.0
+
+
+def _placed(
+    source: CarlaWorldPose, target: CarlaWorldPose
+) -> "Optional[tuple[OpenDrivePose, OpenDrivePose, _Reach]]":
+    """Place both entities on roads, choosing the two roads **together**.
+
+    Each entity is nearest one road (:func:`_project`), but inside a junction
+    the point lies on several connecting roads that overlap there, and the
+    nearest may cross the vehicle's way.  Placed on it, the two entities are
+    joined by no chain, or by one that runs the long way round instead of
+    along the route they are on: lanelet 301035 to its successor 3001067 read
+    no distance, lanelet 583 to its successor 124199 read 139 m rather than
+    2 m (#2908).  The point cannot tell the overlapping roads apart -- that
+    needs a heading, which many callers do not have (a place on the map) or
+    only guess -- but the link graph can: a route through a junction exists
+    for only one of them.
+
+    So every pair of roads holding the two points (:func:`_placements`) is
+    measured, and the pair whose chain is **shortest** answers -- the rule
+    :func:`_reach` applies among the chains between two roads -- with
+    :data:`_PLACEMENT_COST_M` added for each entity placed off its nearest
+    road.  Where each point lies on one road, or the nearest pair is joined
+    and no other is much shorter, the answer is the nearest pair's, as it was
+    when the two were placed independently.
+
+    Returns:
+        ``(source on its road, target on its road, how one reaches the
+        other)``, or ``None`` when either cannot be placed or no pair of their
+        roads is joined within :data:`_MAX_CHAIN_METRES`.
+    """
+    sources = _placements(source)
+    targets = _placements(target)
+    if not sources or not targets:
+        return None
+
+    best: "Optional[tuple[OpenDrivePose, OpenDrivePose, _Reach]]" = None
+    best_cost = math.inf
+    for source_index, source_od in enumerate(sources):
+        for target_index, target_od in enumerate(targets):
+            found = _reach(source_od, target_od)
+            if found is None:
+                continue
+            moved = (source_index > 0) + (target_index > 0)
+            cost = found.distance + _PLACEMENT_COST_M * moved
+            # Strictly less: the nearest pair is measured first, and so keeps
+            # a tie.
+            if cost < best_cost:
+                best, best_cost = (source_od, target_od, found), cost
+    return best
+
+
 def _travel_on_road(
     pose: CarlaWorldPose,
     travel_x: float,
     travel_y: float,
+    *,
+    road_id: Optional[str] = None,
 ) -> "Optional[tuple[OpenDrivePose, float]]":
     """Return where the entity is on its road, and its speed along the road's
     tangent there.
@@ -365,6 +496,11 @@ def _travel_on_road(
     measure whenever that point crossed into the neighbouring road -- as it
     does for any vehicle within a probe's length of where its road begins.
 
+    Args:
+        road_id: The road to read the travel on -- the one the entity was
+            placed on for a separation (:func:`_placed`).  ``None`` reads it
+            on the road the entity is nearest (:func:`_project`).
+
     Returns:
         ``(pose on its road, signed speed along the tangent)``, or ``None``
         when the entity is stationary or cannot be placed on a road.
@@ -382,7 +518,7 @@ def _travel_on_road(
         z=pose.z,
         yaw=math.degrees(math.atan2(travel_y, travel_x)),
     )
-    projected = _project(facing)
+    projected = _project(facing) if road_id is None else _project_onto(facing, road_id)
     if projected is None:
         return None
     facing_od: OpenDrivePose = projected
@@ -394,6 +530,8 @@ def _speed_along_s(
     pose: CarlaWorldPose,
     travel_x: float,
     travel_y: float,
+    *,
+    road_id: Optional[str] = None,
 ) -> "Optional[tuple[OpenDrivePose, float]]":
     """Return where the entity is on its road, and the rate its ``s`` changes.
 
@@ -422,7 +560,7 @@ def _speed_along_s(
         having zero along-road speed must say so itself; the two are not the
         same answer.
     """
-    fix = _travel_on_road(pose, travel_x, travel_y)
+    fix = _travel_on_road(pose, travel_x, travel_y, road_id=road_id)
     if fix is None:
         return None
     facing_od, along = fix
