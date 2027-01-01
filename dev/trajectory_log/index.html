@@ -2801,7 +2801,7 @@ lines, and last a <code>condition</code> line for each condition that changed. A
 <tr>
 <td><code>tick</code></td>
 <td>after each <code>world.tick()</code></td>
-<td><code>frame</code> (CARLA frame), <code>t</code> (scenario seconds), <code>actors</code> <code>[[id,x,y,z,roll,pitch,yaw,vx,vy,vz]]</code>, <code>control</code> <code>{id: [throttle,steer,brake,gear]}</code> (egos only), <code>angular_velocity</code> <code>{id: [wx,wy,wz]}</code> (egos only, deg/s in CARLA's world axes; (2), absent before it was recorded), <code>acceleration</code> <code>{id: [ax,ay,az]}</code> (egos only, m/s² in CARLA's world axes as <code>get_acceleration()</code> reports it, what the <code>acceleration</code> condition reads, for measuring a driver's tracking error; (2), absent before it was recorded), <code>lights</code> <code>{id: state}</code> (changes only)</td>
+<td><code>frame</code> (CARLA frame), <code>t</code> (scenario seconds), <code>actors</code> <code>[[id,x,y,z,roll,pitch,yaw,vx,vy,vz]]</code>, <code>control</code> <code>{id: [throttle,steer,brake,gear]}</code> (egos only), <code>angular_velocity</code> <code>{id: [wx,wy,wz]}</code> (egos only, deg/s in CARLA's world axes; (2), absent before it was recorded), <code>acceleration</code> <code>{id: [ax,ay,az]}</code> (egos only, m/s² in CARLA's world axes as <code>get_acceleration()</code> reports it, what the <code>acceleration</code> condition reads, for measuring a driver's tracking error; (2), absent before it was recorded), <code>lights</code> <code>{id: state}</code> (changes only), <code>light_arrows</code> <code>{id: [arrow, ...]}</code> (the arrow lamps lit green, <code>left</code>, <code>right</code>, <code>straight</code>; changes only, <code>[]</code> when they went out, absent before it was recorded)</td>
 </tr>
 <tr>
 <td><code>driver_scene</code></td>
@@ -2975,7 +2975,8 @@ SHA-256, so a reader can load the very map the run was on.</p>
 <li><strong>Light states are deltas.</strong> <code>lights</code> holds only the lights that changed
   since the last written tick (all of them in the first tick), and is absent
   when none changed. Carry each light's state forward. A <code>turn_indicators</code>
-  line is a delta the same way, per vehicle.</li>
+  line is a delta the same way, per vehicle, and so is <code>light_arrows</code>, per
+  light, from none lit before the first tick.</li>
 <li><strong>Ticks can be missing.</strong> A tick without any vehicle or walker is not
   written, so <code>frame</code> and <code>t</code> can skip.</li>
 <li><strong>Entities brought in late are marked.</strong> A declarative entity declared
@@ -3141,7 +3142,7 @@ change that a reader of the last version could not skip over is a new
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 23:51:05 UTC"><span class="timeago" datetime="2026-12-31T23:51:05+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 23:51:05 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 03:14:56 UTC"><span class="timeago" datetime="2027-01-01T03:14:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 03:14:56 UTC">2027-01-01</span>
   </span>
 
     

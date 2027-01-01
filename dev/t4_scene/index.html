@@ -3203,7 +3203,7 @@ always has the map it names beside it.</p>
 </tr>
 <tr>
 <td><code>traffic_lights</code></td>
-<td>One group per traffic light regulatory element of the map, its one element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's <code>Off</code>, else unknown), confidence 1. A consumer derives each lanelet's state from the map, as for any source</td>
+<td>One group per traffic light regulatory element of the map, its first element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's <code>Off</code>, else unknown), confidence 1. Each arrow lamp the runtime lit green beside it (the log's <code>light_arrows</code>) follows as another element: green, shape left, right or up arrow, on. A consumer derives each lanelet's state from the map, as for any source</td>
 </tr>
 <tr>
 <td><code>map</code></td>
@@ -3227,7 +3227,8 @@ always has the map it names beside it.</p>
   <code>base_type</code> that says car, truck or bus.  CARLA's bicycles are the
   exception: their blueprints are known (<code>constants.CARLA_BICYCLE_BLUEPRINTS</code>,
   as WOSAC tells a cyclist), so they are <code>bicycle</code> (6).</li>
-<li><strong>A light's bulbs</strong> beyond its one round lamp: CARLA's light has one state.</li>
+<li><strong>A light's bulbs</strong> beyond its round lamp and the arrows lit green: CARLA's
+  light has one state, and the runtime keeps only the lit arrows.</li>
 <li><strong>An entity spawned hidden</strong> is on the scene from its <code>spawn</code> record to its
   <code>despawn</code> record, both ticks included where they show it (a pre-tick spawn
   moved it before its tick, a post-tick despawn destroyed it after), not
@@ -3376,7 +3377,7 @@ observations cannot recover those decisions.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 12:23:58 UTC"><span class="timeago" datetime="2026-12-28T12:23:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 12:23:58 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 03:14:56 UTC"><span class="timeago" datetime="2027-01-01T03:14:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 03:14:56 UTC">2027-01-01</span>
   </span>
 
     
