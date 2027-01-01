@@ -13,8 +13,9 @@ from autoware_carla_scenario.coordinate.map_manager import create_routing_graph
 from autoware_carla_scenario.entity.carla_driver_entity import _on_a_road
 from autoware_carla_scenario.odd.route_plan import (
     PlannedRoute,
-    RouteError,
+    plan_route,
     route_lanelets,
+    route_poses,
 )
 
 
@@ -68,12 +69,6 @@ def test_an_ego_on_a_shoulder_is_routed_from_the_road_beside_it(gap: float) -> N
     mm = _mm(lanelet_map)
     start = Lanelet2Pose(lanelet_id=ids["shoulder"], s=12.0)
     goal = Lanelet2Pose(lanelet_id=ids["second"], s=10.0)
-    # From the shoulder itself, which no vehicle is routed along, there is
-    # no route at all.
-    with pytest.raises(RouteError):
-        route_lanelets(
-            PlannedRoute(start=start, goal=goal, via=[]), lanelet_map, mm.routing_graph
-        )
     road = _on_a_road(start, mm)
     assert road.lanelet_id == ids["first"]
     assert road.s == pytest.approx(12.0)
@@ -203,3 +198,57 @@ def test_a_goal_past_the_road_s_end_is_not_placed_off_its_end() -> None:
     assert _on_a_road(past, mm) is past
     beside = _on_a_road(Lanelet2Pose(lanelet_id=int(shoulder.id), s=5.0), mm)
     assert (beside.lanelet_id, beside.t) == (int(road.id), pytest.approx(2.75))
+
+
+@pytest.mark.parametrize("where", ["start", "waypoint", "goal"])
+def test_the_route_planner_routes_a_stop_on_a_shoulder_from_the_road_beside(
+    where: str,
+) -> None:
+    """A shoulder, which no vehicle is routed along, had no route from,
+    through or to it at all: the planner takes the road abreast of it, for
+    the ODD's coverage as for the run."""
+    lanelet_map, ids = _map(0.0)
+    graph = create_routing_graph(lanelet_map)
+    on_shoulder = Lanelet2Pose(lanelet_id=ids["shoulder"], s=12.0)
+    start = on_shoulder if where == "start" else Lanelet2Pose(ids["first"], 2.0)
+    via = [on_shoulder] if where == "waypoint" else []
+    goal = on_shoulder if where == "goal" else Lanelet2Pose(ids["second"], 10.0)
+    route = PlannedRoute(start=start, goal=goal, via=via)
+    lanes = [int(lanelet.id) for lanelet in route_lanelets(route, lanelet_map, graph)]
+    expected = [ids["first"]] if where == "goal" else [ids["first"], ids["second"]]
+    assert lanes == expected
+    planned = plan_route(route, lanelet_map, graph)
+    assert [i for i, _ in planned] == expected
+    poses = route_poses(route, lanelet_map, graph, 1.0)
+    assert all(p.lanelet_id in expected for p in poses)
+    if where == "goal":
+        assert poses[-1].s == pytest.approx(12.0)
+
+
+def test_a_stop_on_a_shoulder_given_by_a_whole_float_id_is_routed_from_the_road() -> (
+    None
+):
+    """``460.0`` names lanelet 460 (:class:`PlannedRoute`), on a shoulder too."""
+    lanelet_map, ids = _map(0.0)
+    graph = create_routing_graph(lanelet_map)
+    route = PlannedRoute(
+        start=Lanelet2Pose(lanelet_id=float(ids["shoulder"]), s=12.0),  # type: ignore[arg-type]
+        goal=Lanelet2Pose(lanelet_id=ids["second"], s=10.0),
+    )
+    lanes = [int(lanelet.id) for lanelet in route_lanelets(route, lanelet_map, graph)]
+    assert lanes == [ids["first"], ids["second"]]
+
+
+def test_a_stop_on_a_non_passable_lanelet_that_is_no_shoulder_is_left_as_it_is() -> (
+    None
+):
+    """A crosswalk or walkway is no place to stop off the road: only a
+    shoulder is taken abreast onto the road."""
+    lanelet_map, ids = _map(0.0)
+    lanelet_map.laneletLayer[ids["shoulder"]].attributes["subtype"] = "walkway"
+    graph = create_routing_graph(lanelet_map)
+    pose = Lanelet2Pose(lanelet_id=ids["shoulder"], s=12.0)
+    assert (
+        _on_a_road(pose, SimpleNamespace(lanelet_map=lanelet_map, routing_graph=graph))
+        is pose
+    )

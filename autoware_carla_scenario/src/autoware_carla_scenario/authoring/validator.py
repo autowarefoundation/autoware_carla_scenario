@@ -3006,15 +3006,15 @@ def _paces_by_speed(action: ActionNode) -> bool:
 
 def _speed_paced_actors(document: ScenarioDocument) -> set[str]:
     """The actors a card moves along a path paced by a speed: a *Set Goal*
-    card in Follow or Position mode, untimed and ungated, or a *Reverse*
-    card (a Position run at its speed), which a *Change Path Speed* or an
-    *Arrive Together* card can retime."""
+    card in Follow or Position mode, untimed and ungated, or a *Reverse* or
+    a *U-Turn* card (a Position run at its speed), which a *Change Path
+    Speed* or an *Arrive Together* card can retime."""
     return {
         str(action.actor)
         for action in document.actions
         if action.actor is not None
         and (
-            action.type == "reverse"
+            action.type in ("reverse", "u_turn")
             or (action.type == "routing" and _paces_by_speed(action))
         )
     }

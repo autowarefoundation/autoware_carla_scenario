@@ -997,6 +997,112 @@ covered); an **Arrive Together** card (`type: arrive_together`) times it to
 reach its point when its partner reaches its own. See
 [Speed profiles](#speed-profiles-accelerating-and-braking-along-the-path).
 
+### Turning round mid-block: `UTurnAction`
+
+A vehicle that turns round in front of the ego on a straight road, across
+the centre line into the lane running the other way, is a **U-Turn** card
+(`type: u_turn`; `UTurnAction(entity_name, speed, ...)`). It turns the
+vehicle round at `speed_ms` m/s (above zero) from where it stands when the
+card fires, and then drives it on along the opposite lane for
+`distance_after_m` metres (default 10; 0 stops it as the turn ends), where
+the card ends.
+
+```yaml
+- id: car_turns_round
+  type: u_turn
+  actor: car
+  params: {speed_ms: 3.0, distance_after_m: 15.0}
+  trigger:
+    type: entity_distance
+    params: {source: car, target: ego, rule: less_than, distance: 30.0}
+```
+
+The path is laid when the card fires:
+
+- the **opposite lane** is the lane running the other way next to the
+  vehicle's road, abreast of it -- the one sharing the outermost
+  same-direction lane's bound, else one just beyond it (what a route
+  search calls the opposite lane). So it is on the left in right-hand
+  traffic and on the right in left-hand traffic, as the map has it, and the
+  turn goes that way. A vehicle in an outer lane of a multi-lane road turns
+  across the same-direction lanes between it and the centre line too;
+- the **turn** runs from the vehicle's pose -- exactly where it stands,
+  facing the way it faces, so it does not jump -- to the point of the
+  opposite lane's centreline abreast of it, facing the way that lane goes:
+  two arcs of one radius towards the opposite lane, with a straight leg
+  across between them (Dubins' LSL path, RSR in left-hand traffic). Its
+  curvature is never more than `1 / radius` (up to its last vertex,
+  snapped onto the end point). With `radius_m` left out the radius is the
+  largest that fits: on a straight road, a half circle whose diameter is
+  the distance from the vehicle to the opposite lane's centreline (1.75 m
+  from the middle of one 3.5 m lane to the other's). That default is
+  kinematic: a real car turns no tighter than about 5 m, so it could not make a 1.75 m turn round -- it would need a
+  three-point turn, which this card does not make. A smaller `radius_m`
+  adds the straight leg; a larger one does not fit, since turning round at
+  a radius takes twice it across, and is an error when the card fires,
+  giving the largest radius that fits there (a given radius within 1e-6 of
+  it, relative, is taken as it). No radius, given or the default, is under
+  1 m (`MIN_RADIUS_M`): a `radius_m` under it is a document error, and a
+  road where the largest that fits is under it has no room to turn round;
+- **after the turn** the vehicle goes on along the opposite lane's
+  centreline, through the lanelets that follow, for `distance_after_m`.
+
+When the card fires it is an error, saying why, for a vehicle
+
+- on a lanelet that is no road (a crosswalk, a walkway, a bicycle lane, a
+  shoulder or a parking space);
+- in a junction: this card turns round mid-block (a junction path's
+  `turn: u_turn` is not supported yet);
+- not running along its lane: its heading more than 45 degrees
+  (`MAX_LANE_HEADING_DEG`) off its lane's -- one across the road, or the
+  wrong way round on it;
+- on a one-way road: no lane runs the other way beside it;
+- whose road's two directions are parted by a barrier (a `curbstone`,
+  `road_border`, `fence`, `guard_rail` or `wall` linestring, as the bound
+  they share or across the gap between them) or by a median: a gap
+  between the two lanes' facing bounds wider than 0.5 m
+  (`MAX_OPPOSITE_GAP_M`);
+- whose opposite lanelet overlaps its own -- a two-way car-park aisle or
+  driveway mapped as two lanelets over one another, one each way, as the
+  fixture map has them: the opposite lane's centreline, abreast of the
+  vehicle, lies inside the vehicle's own lanelet -- or whose road leaves no
+  room to turn round: the opposite lane's centreline less than the
+  vehicle's width (its bounding box's, else 2 m,
+  `DEFAULT_VEHICLE_WIDTH_M`) or twice `MIN_RADIUS_M` from the vehicle;
+- whose turn would leave the road: the road ends, narrows, or its median
+  opens, within the turn. The lane, gap and barrier checks above are made
+  abreast of the vehicle only; the path is checked for the rest. The turn
+  -- its arcs and its straight leg, looked at every 0.1 m
+  (`OFF_ROAD_STEP_M`) -- is to keep within 0.3 m (`OFF_ROAD_TOLERANCE_M`)
+  of a lanelet of the road: the lanes across it abreast of the vehicle,
+  both ways, and the lanelets joined to them (before and after them, and
+  the ones forking from or merging with those) as far as the turn
+  reaches. The message says how far off, and how far ahead;
+- whose turn would cross a barrier (the same linestring types) anywhere
+  along it, unless the barrier is more than 2 m (`BARRIER_HEIGHT_M`) above
+  or below the road there: one on a road over or under it;
+- already facing about the way the opposite lane goes (within 90 degrees);
+- whose `radius_m` does not fit, or whose opposite lane ends before
+  `distance_after_m`.
+
+It is a trajectory run in `position` mode, as a `position` route is: the
+vehicle is placed along the path every tick at the speed, kinematically --
+however tight the turn, it is not steered on its own wheels. Its turn
+indicator towards the turn (the left one in right-hand traffic) is on while
+the card runs, and at the end shows what it showed before; the card holds
+the vehicle's blinker bits as a **Turn Indicator** card does, so such a
+card firing on the same vehicle while it turns conflicts with it unless it
+overrides -- and one that overrides ends the whole turn: the vehicle is
+stopped where it is, and handed back to its traffic backend, as any
+override stops the card. At the end the vehicle stands there with its
+velocity zeroed, on the brake, as a **Reverse** card's does. An `until` condition (Python) or
+another card overriding it ends the run sooner, and the vehicle is stopped
+and handed back to its traffic backend, as a route's is. It is for another
+vehicle: the ego and a pedestrian are document errors (at run time the ego
+is refused when the action is made, a pedestrian with one warning). Its run
+is paced by its speed, so a **Change Path Speed** or an **Arrive Together**
+card retimes it, as it retimes a Reverse card's.
+
 ### When a road user leaves: `DespawnAction`
 
 A route's end is where the road user's recording ends, but its driver does not
