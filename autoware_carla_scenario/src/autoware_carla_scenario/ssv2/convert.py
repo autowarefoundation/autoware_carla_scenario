@@ -67,8 +67,7 @@ from ..authoring.road_user_bounds import (
 )
 from ..authoring.vehicle_info import turning_radius_m
 from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
-from ..kinematics.angle import normalize_angle_rad
-from ..lanelet_junction import TURN_DIRECTION_TAG
+from ..lanelet_junction import TURN_DIRECTION_TAG, neighbour
 from .tree import (
     Axis,
     Catalogs,
@@ -397,72 +396,89 @@ class _Geometry:
         return sorted(found)
 
     def length(self, lanelet: Any) -> float:
-        import lanelet2  # noqa: PLC0415
+        from ..trajectory.relative_lane import _length  # noqa: PLC0415
 
-        return float(lanelet2.geometry.length2d(lanelet))
+        return _length(lanelet)
 
     def speed_limit_kmh(self, lanelet_id: int) -> float:
         lanelet = self.lanelet(lanelet_id, "the speed limit of its lane")
         return float(self.rules().speedLimit(lanelet).speedLimit)
 
     def pose(self, place: _Place) -> tuple[float, float, float]:
-        """The map-frame pose (x, y, yaw) of a lanelet pose."""
-        lanelet = self.lanelet(place.lanelet_id, "a lane pose")
-        points = [(p.x, p.y) for p in lanelet.centerline]
-        s = float(place.s) if not isinstance(place.s, str) else 0.0
-        travelled = 0.0
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            step = math.hypot(x1 - x0, y1 - y0)
-            if step > 1e-9 and (travelled + step >= s or (x1, y1) == points[-1]):
-                along = min(max(s - travelled, 0.0), step) / step
-                direction = math.atan2(y1 - y0, x1 - x0)
-                x = x0 + (x1 - x0) * along - math.sin(direction) * place.t
-                y = y0 + (y1 - y0) * along + math.cos(direction) * place.t
-                return x, y, direction + place.heading
-            travelled += step
-        raise Unsupported(f"lanelet {place.lanelet_id} has no centreline")
-
-    def locate(self, x: float, y: float, yaw: Optional[float]) -> _Place:
-        """The lanelet pose of a map-frame pose: on the lanelet it lies in
-        whose direction is nearest its heading, or the nearest lanelet."""
-        import lanelet2  # noqa: PLC0415
-
-        lanelet_map = self.lanelet_map("a world position")
-        point = lanelet2.core.BasicPoint2d(x, y)
-        nearest = lanelet2.geometry.findNearest(lanelet_map.laneletLayer, point, 8)
-        if not nearest:
-            raise Unsupported("a world position on no lanelet")
-        inside = [ll for d, ll in nearest if d <= 1e-6] or [nearest[0][1]]
-        best: Optional[tuple[float, Any, Any]] = None
-        for lanelet in inside:
-            centerline = lanelet2.geometry.to2D(lanelet.centerline)
-            arc = lanelet2.geometry.toArcCoordinates(centerline, point)
-            direction = self._direction(lanelet, arc.length)
-            off = abs(
-                normalize_angle_rad((yaw if yaw is not None else direction) - direction)
-            )
-            if best is None or off < best[0]:
-                best = (off, lanelet, arc)
-        assert best is not None
-        _, lanelet, arc = best
-        direction = self._direction(lanelet, arc.length)
-        heading = normalize_angle_rad(yaw - direction) if yaw is not None else 0.0
-        return _Place(
-            int(lanelet.id),
-            round(float(arc.length), 3),
-            round(float(arc.distance), 3),
-            round(heading, 4),
+        """The map-frame pose (x, y, yaw) of a lanelet pose, as the framework
+        reads one (``trajectory.relative_lane``'s centreline walk: a vertex
+        belongs to the segment that starts there)."""
+        from ..trajectory.relative_lane import (  # noqa: PLC0415
+            _centreline,
+            _heading_at,
+            _point_at,
         )
 
-    def _direction(self, lanelet: Any, s: float) -> float:
-        points = [(p.x, p.y) for p in lanelet.centerline]
-        travelled = 0.0
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            step = math.hypot(x1 - x0, y1 - y0)
-            if travelled + step >= s or (x1, y1) == points[-1]:
-                return math.atan2(y1 - y0, x1 - x0)
-            travelled += step
-        return 0.0
+        lanelet = self.lanelet(place.lanelet_id, "a lane pose")
+        points = _centreline(lanelet)
+        if len(points) < 2:
+            raise Unsupported(f"lanelet {place.lanelet_id} has no centreline")
+        s = float(place.s) if not isinstance(place.s, str) else 0.0
+        s = min(max(s, 0.0), self.length(lanelet))
+        x, y = _point_at(points, s)
+        direction = _heading_at(points, s)
+        return (
+            x - math.sin(direction) * place.t,
+            y + math.cos(direction) * place.t,
+            direction + place.heading,
+        )
+
+    def locate(self, x: float, y: float, yaw: Optional[float]) -> _Place:
+        """The lanelet pose of a map-frame pose, on the lanelet the framework
+        puts it on (``trajectory.relative_lane.reference_lane_pose``): of the
+        lanelets nearest, the one whose direction is nearest its heading, then
+        the lowest id.  With no heading, the lowest id of them."""
+        from ..coordinate.stacked import lanelets_at  # noqa: PLC0415
+        from ..trajectory.relative_lane import (  # noqa: PLC0415
+            _arc,
+            reference_lane_pose,
+        )
+
+        lanelet_map = self.lanelet_map("a world position")
+        if yaw is not None:
+            try:
+                pose = reference_lane_pose(lanelet_map, x, y, yaw)
+            except ValueError:
+                raise Unsupported("a world position on no lanelet") from None
+            return _Place(
+                int(pose.lanelet_id),
+                round(float(pose.s), 3),
+                round(float(pose.t), 3),
+                round(float(pose.heading), 4),
+            )
+        found = lanelets_at(lanelet_map.laneletLayer, x, y, lambda _ll: (0.0, None))
+        if not found:
+            raise Unsupported("a world position on no lanelet")
+        lanelet = min((ll for _dz, ll, _ in found), key=lambda ll: int(ll.id))
+        s, t = _arc(lanelet, x, y)
+        return _Place(int(lanelet.id), round(s, 3), round(t, 3), 0.0)
+
+
+def _straight_on(lanelets: Iterable[Any]) -> Optional[Any]:
+    """Of the lanelets following (or preceding) one, in the routing graph's
+    order, the one to go on along: the one tagged ``turn_direction:
+    straight``, else the first; ``None`` for none.  It is the rule the
+    importer's way straight on follows, as ssv2 routes a vehicle with no route
+    of its own.
+
+    Every walk along the lanes here takes it -- a relative lane position's
+    ``ds`` (through the framework's
+    :func:`~..trajectory.relative_lane.advance_along_lane`), the way straight
+    on a vehicle is routed, a lane change's target ahead, a pedestrian's
+    default walk -- so each goes the same way at a fork (#4526)."""
+    options = list(lanelets)
+    for lanelet in options:
+        if (
+            TURN_DIRECTION_TAG in lanelet.attributes
+            and lanelet.attributes[TURN_DIRECTION_TAG] == "straight"
+        ):
+            return lanelet
+    return options[0] if options else None
 
 
 # ---------------------------------------------------------------- conditions
@@ -1477,41 +1493,44 @@ class _Translation:
         return self._located(x + dx, y + dy, heading, path)
 
     def _along_lanes(self, base: _Place, body: Node) -> _Place:
-        """``ds`` on along the lane, ``dLane`` lanes across (+ left)."""
+        """``ds`` on along the lane, then ``dLane`` lanes across (+ left), as
+        the framework resolves a relative lane position
+        (:func:`~..trajectory.relative_lane.advance_along_lane`,
+        :func:`~..trajectory.relative_lane.shift_lanes`) -- past a lanelet's
+        end straight on at a fork (:func:`_straight_on`), as the importer's
+        own way straight on goes (ssv2 does not implement the element)."""
+        from ..trajectory.relative_lane import (  # noqa: PLC0415
+            advance_along_lane,
+            shift_lanes,
+        )
+
         v = self.values
         if attr(body, "dsLane") is not None and attr(body, "ds") is None:
             raise Unsupported("a relative lane position by dsLane")
         graph = self.geometry.graph("a relative lane position")
-        lanelet = self.geometry.lanelet(base.lanelet_id, "a relative lane position")
+        lanelet_map = self.geometry.lanelet_map("a relative lane position")
+        self.geometry.lanelet(base.lanelet_id, "a relative lane position")
         d_lane = int(v.number(attr(body, "dLane", "0")))
-        for _ in range(abs(d_lane)):
-            step = (
-                graph.left(lanelet) or graph.adjacentLeft(lanelet)
-                if d_lane > 0
-                else graph.right(lanelet) or graph.adjacentRight(lanelet)
+        ds = v.number(attr(body, "ds", "0"))
+        try:
+            lanelet_id, s = advance_along_lane(
+                lanelet_map,
+                graph,
+                base.lanelet_id,
+                float(base.s),
+                ds,
+                at_branch=_straight_on,
             )
-            if step is None:
-                raise Unsupported(f"no lane {d_lane:+d} beside lanelet {lanelet.id}")
-            lanelet = step
-        s = float(base.s) + v.number(attr(body, "ds", "0"))
-        while s < 0:
-            previous = graph.previous(lanelet)
-            if not previous:
-                raise Unsupported(f"the lane ends behind lanelet {lanelet.id}")
-            lanelet = previous[0]
-            s += self.geometry.length(lanelet)
-        while s > (length := self.geometry.length(lanelet)):
-            following = graph.following(lanelet, False)
-            if not following:
-                raise Unsupported(f"the lane ends ahead of lanelet {lanelet.id}")
-            s -= length
-            lanelet = following[0]
+            if d_lane:
+                lanelet_id, s = shift_lanes(lanelet_map, graph, lanelet_id, s, d_lane)
+        except ValueError as why:
+            raise Unsupported(f"a relative lane position: {why}") from None
         heading = 0.0
         orientation = child(body, "Orientation")
         if orientation is not None and attr(orientation, "h") is not None:
             heading = v.number(attr(orientation, "h"))
         return _Place(
-            int(lanelet.id), round(s, 3), v.number(attr(body, "offset", "0")), heading
+            int(lanelet_id), round(s, 3), v.number(attr(body, "offset", "0")), heading
         )
 
     def _lane_change_to(
@@ -1563,16 +1582,10 @@ class _Translation:
                     )
                 return side, max(0.0, ahead)
             ahead += self.geometry.length(lanelet)
-            following = list(graph.following(lanelet, False))
-            if not following or ahead > _LANE_CHANGE_REACH_M:
+            following = _straight_on(graph.following(lanelet, False))
+            if following is None or ahead > _LANE_CHANGE_REACH_M:
                 break
-            straight = [
-                ll
-                for ll in following
-                if TURN_DIRECTION_TAG in ll.attributes
-                and ll.attributes[TURN_DIRECTION_TAG] == "straight"
-            ]
-            lanelet = (straight or following)[0]
+            lanelet = following
             if int(lanelet.id) in seen:
                 break
             seen.add(int(lanelet.id))
@@ -2188,16 +2201,11 @@ class _Translation:
         ahead, branched = 0.0, []
         while ahead < _STRAIGHT_ROUTE_M:
             following = list(graph.following(lanelet, False))
-            if not following:
+            on = _straight_on(following)
+            if on is None:
                 break
-            straight = [
-                ll
-                for ll in following
-                if TURN_DIRECTION_TAG in ll.attributes
-                and ll.attributes[TURN_DIRECTION_TAG] == "straight"
-            ]
             # Round a loop again and again, as ssv2 does, as far as it is routed.
-            lanelet = straight[0] if straight else following[0]
+            lanelet = on
             if len(following) > 1:
                 branched.append(int(lanelet.id))
             ahead += self.geometry.length(lanelet)
@@ -2245,10 +2253,10 @@ class _Translation:
         lanelet = self.geometry.lanelet(model.spawn.lanelet_id, "a lane to walk along")
         ids, ahead = [int(lanelet.id)], 0.0
         while ahead < _WALK_AHEAD_M:
-            following = graph.following(lanelet)
-            if not following:
+            following = _straight_on(graph.following(lanelet))
+            if following is None:
                 break
-            lanelet = following[0]
+            lanelet = following
             if int(lanelet.id) in ids:
                 break
             ids.append(int(lanelet.id))
@@ -3906,12 +3914,11 @@ def _place_reached(
 
 def _side_of(graph: Any, lanelet: Any, target: int) -> Optional[str]:
     """``left`` or ``right``: the side of *lanelet* lanelet *target* is
-    beside, lane changes allowed or not; ``None`` beside neither."""
-    for side, neighbours in (
-        ("left", (graph.left(lanelet), graph.adjacentLeft(lanelet))),
-        ("right", (graph.right(lanelet), graph.adjacentRight(lanelet))),
-    ):
-        if any(n is not None and n.id == target for n in neighbours):
+    beside, lane changes allowed or not (:func:`~..lanelet_junction.neighbour`);
+    ``None`` beside neither."""
+    for side in ("left", "right"):
+        beside = neighbour(graph, lanelet, side == "left")
+        if beside is not None and beside.id == target:
             return side
     return None
 
