@@ -7,14 +7,18 @@ OpenDRIVE roads.  Each road check uses a
 once the vehicle visits the road, and the conditions are combined with
 :class:`~autoware_carla_scenario.AndCondition` to assert the full route.
 
-The ego is routed along ``expected_route_lanelet_ids`` -- through the junction
-lanelet the scenario asserts, not whichever of its sibling forks a generic turn
-would pick (#4617): the route's lanelets are the waypoints of the ego's
+The ego is routed along ``expected_route_lanelet_ids`` rather than turned at
+the junction by a generic turn, which may take a sibling fork out of it
+(#4617): the route's lanelets are the waypoints of the ego's
 :class:`~autoware_carla_scenario.RoutingAction`
 (:meth:`~autoware_carla_scenario.BaseScenario.derive_waypoints_from_route`),
-and its last lanelet is the goal.  The optional ``turn_direction``
-(``"left"`` / ``"right"`` / ``"straight"``) names the movement, which the
-indicator checks below judge; it does not steer.  An optional
+and its last lanelet is the goal.  That fixes the road the ego comes out on;
+the lane it takes through the junction is its driver's (an Autoware ego plans
+the route's, a TrafficManager ego picks the connector inside the junction
+itself).  The optional ``turn_direction`` (``"left"`` / ``"right"`` /
+``"straight"``) names the movement, which the indicator checks below judge; it
+does not steer, and it must be the ``turn_direction`` tag of the route's
+junction lanelet (:func:`check_turn_matches_route`).  An optional
 ``min_speed_kmh`` adds a :class:`~autoware_carla_scenario.SpeedCondition` fail
 condition.
 
@@ -44,6 +48,7 @@ Its route and turn checks are tested with CARLA stubbed, in
 from __future__ import annotations
 
 import logging
+from typing import Callable, Optional, Sequence
 
 import typesafe_carla.carla as carla
 
@@ -75,6 +80,7 @@ from autoware_carla_scenario import (
     snap_to_carla_road,
 )
 from autoware_carla_scenario.failure import FailureCategory
+from autoware_carla_scenario.lanelet_junction import TURN_DIRECTION_TAG
 
 from autoware_carla_scenario.coordinate import MapManager, route_road_ids
 from autoware_carla_scenario.metrics import STEERING_REVERSALS, TURN_INDICATOR_CHANGES
@@ -90,6 +96,67 @@ def _is_junction_lanelet(lanelet_id: int) -> bool:
     return lanelet_in_junction(
         MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id]
     )
+
+
+def _junction_turn(lanelet_id: int) -> Optional[str]:
+    """The lanelet's ``turn_direction`` tag as the map has it (``"left"``,
+    ``"right"``, ``"straight"``), or ``None`` for a lanelet with none -- one
+    not in a junction
+    (:func:`~autoware_carla_scenario.lanelet_junction.is_junction_lanelet`)."""
+    attributes = (
+        MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id].attributes
+    )
+    if TURN_DIRECTION_TAG not in attributes:
+        return None
+    return str(attributes[TURN_DIRECTION_TAG])
+
+
+def check_turn_matches_route(
+    turn_direction: Optional[str],
+    route_lanelet_ids: Sequence[int],
+    junction_turn: Callable[[int], Optional[str]],
+) -> None:
+    """Refuse a ``turn_direction`` that is not the route's movement.
+
+    The ego drives ``expected_route_lanelet_ids`` (#4617), so
+    ``turn_direction`` -- what the indicator checks judge the turn by -- has
+    to be the movement of the junction it takes: the ``turn_direction`` tag of
+    the route's first junction lanelet (*junction_turn* reads a lanelet's tag,
+    ``None`` for an untagged one), the junction those checks measure from.
+    ``"straight"`` is a movement like the others, matched against a
+    ``straight`` tag.  ``None`` names no movement, and no check judges one, so
+    it is never refused; nor is a route with no tagged lanelet, which names no
+    movement to compare against (logged).
+
+    Raises:
+        ValueError: If *turn_direction* is not the junction lanelet's tag,
+            naming the lanelet and both directions.
+    """
+    if turn_direction is None:
+        return
+    ids = [int(i) for i in route_lanelet_ids]
+    tagged = next(
+        ((i, turn) for i in ids if (turn := junction_turn(i)) is not None), None
+    )
+    if tagged is None:
+        logger.info(
+            "scenario.expected_route_lanelet_ids %s has no lanelet with a "
+            "turn_direction tag (none in a junction): turn_direction %r is not "
+            "checked against the map",
+            ids,
+            turn_direction,
+        )
+        return
+    lanelet_id, tag = tagged
+    if tag != turn_direction:
+        raise ValueError(
+            f"scenario.turn_direction is {turn_direction!r}, but the junction "
+            f"lanelet {lanelet_id} of scenario.expected_route_lanelet_ids {ids} "
+            f"is tagged turn_direction {tag!r} on the map: the ego drives the "
+            "route, so the indicator checks would judge the wrong turn. Set "
+            f"scenario.turn_direction to {tag!r}, or route through a "
+            f"{turn_direction!r} junction lanelet."
+        )
 
 
 #: The indicator a turn is signalled with.
@@ -113,14 +180,17 @@ class IntersectionPassingScenario(BaseScenario):
     1. Snaps a Lanelet2 pose to the CARLA road surface for the ego spawn, and
        routes the ego along ``expected_route_lanelet_ids``: its lanelets after
        the spawn's are the route's waypoints and the last one its goal,
-       unless a goal or waypoints are configured.  Every ego drives that
-       route -- an Autoware one plans it, one a traffic backend drives
-       follows it as its path -- so the junction lanelet driven is the one
-       asserted, not a sibling fork of it (#4617).
+       unless a goal or waypoints are configured.  Every ego is sent along
+       that route -- an Autoware one plans it, one a traffic backend drives
+       is handed it as its path -- so it comes out of the junction on the
+       route's exit road, not a sibling fork's (#4617).  A TrafficManager
+       ego still picks the connector inside the junction itself.
     2. Sets every traffic light in the world to green so the ego proceeds
        without stopping.
     3. ``turn_direction`` names the movement the route takes: the indicator
-       checks below judge it.  It steers nothing.
+       checks below judge it.  It steers nothing, and a config whose
+       ``turn_direction`` is not the route's junction lanelet's
+       ``turn_direction`` tag is refused (:func:`check_turn_matches_route`).
     4. Registers a pass condition: an :class:`AndCondition` of sticky
        :class:`EntityLanePositionCondition` instances, one per expected road.
     5. If ``min_speed_kmh`` is set, registers a :class:`SpeedCondition` that
@@ -158,15 +228,21 @@ class IntersectionPassingScenario(BaseScenario):
         world = self.world
         cfg = self._config
 
+        # The ego drives the route, so the movement the indicator checks
+        # judge has to be the route's.
+        check_turn_matches_route(
+            cfg.turn_direction, cfg.expected_route_lanelet_ids, _junction_turn
+        )
+
         # --- Route the ego to the end of the route this scenario asserts ---
         # The scenario already declares where the ego is meant to end up, and
         # the last lanelet of that route is where the pass condition latches --
         # the finish line.  A goal given in the config wins.
         self.derive_goal_from_route(cfg.expected_route_lanelet_ids)
         # ... and the way there is the route itself: its lanelets are the
-        # waypoints, so the ego drives the junction lanelet the scenario
-        # asserts rather than whichever fork a turn at the junction would pick
-        # (#4617).  After the goal, which it compares against.
+        # waypoints, so the ego is sent out of the junction on the route's
+        # exit road rather than whichever fork a turn at the junction would
+        # pick (#4617).  After the goal, which it compares against.
         self.derive_waypoints_from_route(cfg.expected_route_lanelet_ids)
 
         # --- Compute ego spawn from Lanelet2Pose via OpenDrivePose ---

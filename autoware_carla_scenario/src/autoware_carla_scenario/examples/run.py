@@ -699,6 +699,12 @@ def build_planned_route(cfg: DictConfig, name: str = "") -> PlannedRoute:
     is refused: its goal would be behind the spawn; the waypoints are the
     route's lanelets after the spawn's, less the goal's).  Any other is not
     known before the run: the route then has no goal.
+
+    These rules are assumed for *every* scenario whose config has
+    ``scenario.expected_route_lanelet_ids``, not only ``intersection_passing``:
+    a scenario that reads that key some other way in ``setup()`` (as a check
+    alone, or with waypoints of its own) is checked here along a route it does
+    not drive.
     """
     ego_cfg = cfg.get("ego") or {}
     if ego_cfg.get("spawn_lanelet_id") is None:

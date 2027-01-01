@@ -7,9 +7,9 @@
 # Nishi-Shinjuku case. Every lanelet value is replaced per case.
 scenario:
   name: intersection_passing
-  # Straight on: the movement the route below takes. The ego drives that
-  # route (its junction lanelet, then the lane out of it), not a turn the
-  # TrafficManager picks a junction lanelet for (#4617).
+  # Straight on: the movement the route below takes, and its junction
+  # lanelet's turn_direction tag (a mismatch is refused). The ego is sent
+  # along that route, out onto its exit road (#4617).
   turn_direction: straight
   expected_route_lanelet_ids: [460, 265]
   pass_on_last_lanelet: false

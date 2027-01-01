@@ -44,6 +44,7 @@ class _Turn:
         monkeypatch: pytest.MonkeyPatch,
         junction: bool = False,
         route: tuple[int, ...] = (411, 207),
+        tags: Optional[dict[int, str]] = None,
         **config: Any,
     ) -> None:
         self.near: Optional[_Switch] = None
@@ -87,6 +88,12 @@ class _Turn:
             return junction and i == 411
 
         monkeypatch.setattr(module, "_is_junction_lanelet", in_junction)
+        # The map's turn_direction tags: by default the junction lanelet's is
+        # the configured turn, as on a route the sweep bound.
+        if tags is None:
+            turn = config.get("turn_direction")
+            tags = {411: turn} if junction and turn is not None else {}
+        monkeypatch.setattr(module, "_junction_turn", tags.get)
         monkeypatch.setattr(
             module,
             "route_road_ids",
@@ -577,3 +584,130 @@ def test_the_route_check_plans_the_shipped_route(name: str) -> None:
     *via, goal = shipped["scenario"]["expected_route_lanelet_ids"]
     assert [p.lanelet_id for p in planned.via] == via
     assert planned.goal == Lanelet2Pose(lanelet_id=goal, s=0.0)
+
+
+# --- The configured turn is the route's (#4617) ---
+
+
+@pytest.mark.parametrize("direction", ["left", "right", "straight"])
+def test_a_turn_the_route_s_junction_lanelet_is_tagged_with_is_accepted(
+    monkeypatch: pytest.MonkeyPatch, direction: str
+) -> None:
+    turn = _Turn(
+        monkeypatch,
+        route=(1, 502, 193),
+        tags={502: direction},
+        turn_direction=direction,
+    )
+    assert [p.lanelet_id for p in turn.scenario.waypoint_poses] == [502]
+
+
+@pytest.mark.parametrize(
+    ("direction", "tag"),
+    [
+        ("left", "right"),
+        ("right", "left"),
+        ("straight", "left"),
+        ("left", "straight"),
+    ],
+)
+def test_a_turn_the_route_does_not_take_is_refused(
+    monkeypatch: pytest.MonkeyPatch, direction: str, tag: str
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match=rf"^scenario\.turn_direction is '{direction}', but the junction "
+        rf"lanelet 502 of scenario\.expected_route_lanelet_ids \[502, 193\] is "
+        rf"tagged turn_direction '{tag}' on the map",
+    ):
+        _Turn(
+            monkeypatch,
+            route=(502, 193),
+            tags={502: tag},
+            turn_direction=direction,
+        )
+
+
+def test_the_first_junction_lanelet_of_the_route_is_the_one_compared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The junction the indicator checks measure from: a later junction of a
+    longer route turns its own way."""
+    turn = _Turn(
+        monkeypatch,
+        route=(502, 193, 411, 207),
+        tags={502: "right", 411: "left"},
+        turn_direction="right",
+    )
+    assert turn.scenario.goal_pose == Lanelet2Pose(lanelet_id=207, s=0.0)
+    with pytest.raises(ValueError, match="junction lanelet 502 .* 'right'"):
+        _Turn(
+            monkeypatch,
+            route=(502, 193, 411, 207),
+            tags={502: "right", 411: "left"},
+            turn_direction="left",
+        )
+
+
+@pytest.mark.parametrize("tag", ["left", "right", "straight"])
+def test_no_turn_direction_names_no_movement_to_check(
+    monkeypatch: pytest.MonkeyPatch, tag: str
+) -> None:
+    turn = _Turn(monkeypatch, route=(502, 193), tags={502: tag})
+    assert turn.scenario.goal_pose == Lanelet2Pose(lanelet_id=193, s=0.0)
+
+
+@pytest.mark.parametrize("direction", ["left", "right", "straight"])
+def test_a_route_with_no_tagged_lanelet_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    direction: str,
+) -> None:
+    with caplog.at_level("INFO", logger=module.__name__):
+        _Turn(monkeypatch, route=(462, 266), tags={}, turn_direction=direction)
+    assert "has no lanelet with a turn_direction tag" in caplog.text
+
+
+@pytest.fixture
+def fixture_map() -> Any:
+    """The Nishi-Shinjuku fixture map in the MapManager (conftest restores it)."""
+    from pathlib import Path
+
+    from autoware_carla_scenario.coordinate import MapManager
+
+    data = Path(__file__).resolve().parents[3] / "data"
+    MapManager.reset()
+    manager = MapManager.get_instance()
+    manager.initialize(data / "nishishinjuku_carla.xodr", data / "nishishinjuku.osm")
+    return manager
+
+
+def test_the_map_s_tag_is_read_and_none_off_a_junction(fixture_map: Any) -> None:
+    assert module._junction_turn(411) == "left"
+    assert module._junction_turn(502) == "right"
+    assert module._junction_turn(460) == "straight"
+    # The lane out of the junction: no tag.
+    assert module._junction_turn(207) is None
+
+
+@pytest.mark.parametrize(
+    "name", ["left_turn", "right_turn", "right_turn_sweep", "straight", "straight_3npc"]
+)
+def test_each_shipped_config_s_turn_is_its_route_s(fixture_map: Any, name: str) -> None:
+    from pathlib import Path
+
+    import yaml
+
+    path = (
+        Path(module.__file__).parent
+        / "conf"
+        / "scenario"
+        / "intersection_passing"
+        / f"{name}.yaml"
+    )
+    scenario = yaml.safe_load(path.read_text(encoding="utf-8"))["scenario"]
+    module.check_turn_matches_route(
+        scenario["turn_direction"],
+        scenario["expected_route_lanelet_ids"],
+        module._junction_turn,
+    )
