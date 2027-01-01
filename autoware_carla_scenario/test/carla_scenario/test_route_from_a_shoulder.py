@@ -177,3 +177,29 @@ def test_a_waypoint_on_a_shoulder_is_passed_on_the_road_beside_it(
     via = Lanelet2Pose(lanelet_id=ids["shoulder"], s=20.0)
     goal = Lanelet2Pose(lanelet_id=ids["second"], s=10.0)
     assert _route_lanelets(None, [via, goal]) == [ids["first"], ids["second"]]  # type: ignore[arg-type]
+
+
+def test_a_goal_past_the_road_s_end_is_not_placed_off_its_end() -> None:
+    """A shoulder running on past the road's last lanelet: a goal beyond the
+    road's end is abreast of no road lanelet, and stays as given rather than
+    land at the road's end with the distance to it taken for an offset."""
+    import lanelet2
+    from lanelet2.core import Lanelet, LineString3d, Point3d, getId
+
+    def bound(y: float, x0: float, x1: float) -> LineString3d:
+        return LineString3d(
+            getId(), [Point3d(getId(), x0, y, 0.0), Point3d(getId(), x1, y, 0.0)]
+        )
+
+    road = Lanelet(getId(), bound(1.5, 0.0, 10.0), bound(-1.5, 0.0, 10.0))
+    shoulder = Lanelet(getId(), bound(4.0, 0.0, 20.0), bound(1.5, 0.0, 20.0))
+    for lanelet, subtype in ((road, "road"), (shoulder, "road_shoulder")):
+        lanelet.attributes["subtype"] = subtype
+        lanelet.attributes["one_way"] = "yes"
+        lanelet.attributes["location"] = "urban"
+    lanelet_map = lanelet2.core.createMapFromLanelets([road, shoulder])
+    mm = _mm(lanelet_map)
+    past = Lanelet2Pose(lanelet_id=int(shoulder.id), s=15.0)
+    assert _on_a_road(past, mm) is past
+    beside = _on_a_road(Lanelet2Pose(lanelet_id=int(shoulder.id), s=5.0), mm)
+    assert (beside.lanelet_id, beside.t) == (int(road.id), pytest.approx(2.75))

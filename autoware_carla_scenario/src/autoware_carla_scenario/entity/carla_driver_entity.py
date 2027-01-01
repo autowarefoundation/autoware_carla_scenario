@@ -1919,9 +1919,10 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
     is none.
 
     A goal on a shoulder -- pulling in there to stop -- had no route to it
-    either. The route ends abreast of it on the road, and the road ahead
-    eases over by ``t`` into the shoulder to stop there
-    (:func:`_road_ahead_line`, as at a place to stop off the centreline).
+    either. The route ends abreast of it on the road; where the goal is a
+    place the ego stops (``route.ego_stops``), the road ahead eases over by
+    ``t`` into the shoulder to stop there (:func:`_road_ahead_line`, as at a
+    place to stop off the centreline).
     """
     import lanelet2  # noqa: PLC0415
 
@@ -1943,9 +1944,13 @@ def _on_a_road(origin: "Lanelet2Pose", mm: Any) -> "Lanelet2Pose":
     heading = tangent + float(getattr(origin, "heading", 0.0) or 0.0)
 
     def along(lanelet: Any) -> bool:
-        """Whether *lanelet* runs the ego's way where it is abreast of it."""
+        """Whether *lanelet* runs the ego's way where it is abreast of it --
+        and it is abreast of it: past either end the offset read off it
+        would be the distance to that end, not across."""
         line = geometry.to2D(lanelet.centerline)
         at = geometry.toArcCoordinates(line, point).length
+        if not -_ABREAST_M <= at <= geometry.length(line) + _ABREAST_M:
+            return False
         turn = _tangent(line, at) - heading
         return math.cos(turn) > 0.0
 
@@ -1995,6 +2000,11 @@ def _tangent(line: Any, s: float) -> float:
     a = geometry.interpolatedPointAtDistance(line, min(max(s - 0.5, 0.0), length))
     b = geometry.interpolatedPointAtDistance(line, min(max(s + 0.5, 0.0), length))
     return math.atan2(b.y - a.y, b.x - a.x)
+
+
+#: How far (metres) past either end of a lanelet a point still counts as
+#: abreast of it (:func:`_on_a_road`): a lanelet's ends meet the next's.
+_ABREAST_M = 0.5
 
 
 #: How far (metres) off a shoulder the road lanelet its route starts from
