@@ -383,6 +383,20 @@ with, so it stands until given a speed (warned of), and a lane change asked
 for while it is still being driven to its goal is not made (warned of). SUMO no longer drives a vehicle it stopped at its goal in CARLA: a
 speed, lane change or turn asked of it is not carried out, with a warning.
 
+**Off the lane centre.** `lane_offset_m` (driver mode only; metres left of the
+lane centre, negative right, as a `t`) has the entity's driver keep that
+offset while it drives the route, as a scenario_simulator_v2 NPC spawned with
+a lane offset keeps it: a bicycle riding near the road's edge. It is handed
+to the backend (`TrafficBackend.set_lane_offset`) just before the route, and
+kept after the route ends until another is given or the vehicle is gone. The
+TrafficManager keeps it (`vehicle_lane_offset`, which counts positive to the
+right, so it is sent negated), and a stretched lane change ramps to it and
+ends on it rather than on the centre; a backend that cannot keep one (SUMO)
+warns once and drives on the centre. An externally driven ego keeps its own
+place in the lane and a pedestrian walks its own way: both are warned of and
+left as they are. In follow or position mode the trajectory itself says where
+in the lane the entity goes, and `lane_offset_m` is refused.
+
 ### Who drives in follow and position modes, and when it ends
 
 For the length of the run the action is the entity's only driver. A vehicle is

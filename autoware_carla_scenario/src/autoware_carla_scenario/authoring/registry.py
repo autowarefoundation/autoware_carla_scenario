@@ -4302,6 +4302,20 @@ register_action_spec(
                 ),
             ),
             FieldSpec(
+                name="lane_offset_m",
+                label="Lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of the lane centre kept while the driver "
+                    "drives the route (driver mode): negative is right. Kept "
+                    "after the route ends. Empty: the driver's own place in "
+                    "the lane."
+                ),
+            ),
+            FieldSpec(
                 name="stop_for_walkers",
                 label="Stop for walkers",
                 kind="bool",

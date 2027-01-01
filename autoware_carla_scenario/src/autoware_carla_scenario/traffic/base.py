@@ -500,6 +500,8 @@ class TrafficBackend:
     name: ClassVar[str] = "unnamed"
     #: Whether :meth:`close_lane` has said this backend cannot close a lane.
     _warned_lane_closure: bool = False
+    #: Whether :meth:`set_lane_offset` has said this backend cannot keep one.
+    _warned_lane_offset: bool = False
     #: What :meth:`set_vehicle_parameters` was given; ``None``: every default.
     _vehicle_parameters: Optional[VehicleParameters] = None
     #: What :meth:`set_pedestrian_parameters` was given; ``None``: every default.
@@ -992,6 +994,27 @@ class TrafficBackend:
         waypoints, its goal, on the Lanelet2 map -- through every junction as
         planned; see ``docs/traffic_backends.md``."""
         self._unavailable("follow_route", entity)
+
+    def set_lane_offset(
+        self, entity: DrivenEntity, world: "carla.World", offset_m: float
+    ) -> None:
+        """Keep *entity* *offset_m* metres left of its lane's centre (acs's
+        ``t``: positive left) from now on, along whatever route it drives,
+        as a scenario_simulator_v2 NPC spawned with a lane offset does.
+
+        Kept after a route ends, until the actor is gone or another offset is
+        given.  The base cannot: it says so once, in a warning, and the
+        vehicle drives on its lane's centre.
+        """
+        if not self._warned_lane_offset:
+            self._warned_lane_offset = True
+            logger.warning(
+                "%s: %r cannot keep a vehicle off its lane's centre; %s drives "
+                "on the centre",
+                type(self).__name__,
+                self.name,
+                _entity_name(entity),
+            )
 
     def end_route(self, entity: DrivenEntity, world: "carla.World") -> None:
         """*entity*'s route (:meth:`follow_route`) is over: it arrived, or the

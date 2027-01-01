@@ -1811,3 +1811,71 @@ class TestDroppedLaneChange:
         assert backend.lane_change_dropped(entity, None) is True
         backend.close()
         assert backend._lane_changes_dropped == set()
+
+
+class TestKeptLaneOffset:
+    """A lane offset the vehicle keeps (``RoutingAction`` ``lane_offset_m``):
+    acs's positive left, the TrafficManager's positive right."""
+
+    def test_it_is_sent_negated(self) -> None:
+        run = _Run()
+        run.backend.set_lane_offset(run.entity, run.world, 2.5)
+        assert run.tm.offsets == [-2.5]
+        run.backend.set_lane_offset(run.entity, run.world, -1.0)
+        assert run.tm.offsets == [-2.5, 1.0]
+
+    def test_a_stretched_lane_change_ramps_to_it_and_ends_on_it(self) -> None:
+        run = _Run()
+        base = 0.5  # left of the centre
+        run.backend.set_lane_offset(run.entity, run.world, base)
+        # Where it keeps to: 0.5 m left (-y) of its lane's centre.
+        run.actor.location = _Vector(0.0, -base)
+        run.ask(0.0, 40.0)
+        start = LANE_WIDTH_M - base
+        assert run.tm.offsets[-1] == pytest.approx(start)
+        run.drive_to(20.0, -LANE_WIDTH_M / 2)
+        travelled = math.hypot(20.0, LANE_WIDTH_M / 2 - base)
+        ramp = 0.5 * (1.0 + math.cos(math.pi * travelled / 40.0))
+        assert run.tm.offsets[-1] == pytest.approx(-base + (start + base) * ramp)
+        run.drive_to(41.0, -LANE_WIDTH_M - base)
+        # On the offset it keeps in its new lane, not on the centre.
+        assert run.tm.offsets[-1] == pytest.approx(-base)
+        assert run.backend._lane_change_requests == []
+
+    def test_a_cancelled_lane_change_goes_back_to_it(self) -> None:
+        run = _Run()
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        run.ask(0.0, 40.0)
+        run.backend.cancel_lane_change(run.entity, run.world)
+        assert run.tm.offsets[-1] == pytest.approx(-1.0)
+
+    def test_one_given_mid_crossing_is_where_the_crossing_ends(self) -> None:
+        run = _Run()
+        run.ask(0.0, 40.0)
+        sent = len(run.tm.offsets)
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        # Not jumped to: the crossing takes the vehicle there.
+        assert len(run.tm.offsets) == sent
+        run.drive_to(41.0, -LANE_WIDTH_M - 1.0)
+        assert run.tm.offsets[-1] == pytest.approx(-1.0)
+
+    def test_it_is_forgotten_with_the_actor_and_the_run(self) -> None:
+        run = _Run()
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        run.backend._forget_actor(run.actor.id)
+        assert run.backend._lane_offsets == {}
+        run.backend.set_lane_offset(run.entity, run.world, 1.0)
+        run.backend.close()
+        assert run.backend._lane_offsets == {}
+
+    def test_a_backend_that_cannot_keep_one_says_so_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        backend = NullTrafficBackend()
+        entity = _Vehicle(_Actor(1, 0.0))
+        world: Any = _World([], LANE_CHANGE_BOTH)
+        with caplog.at_level(logging.WARNING):
+            backend.set_lane_offset(entity, world, 1.0)
+            backend.set_lane_offset(entity, world, 1.0)
+        warned = [r for r in caplog.records if "lane's centre" in r.getMessage()]
+        assert len(warned) == 1

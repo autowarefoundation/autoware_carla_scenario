@@ -539,6 +539,7 @@ class TrafficManagerBackend(TrafficBackend):
     _skipped: set[int]
     _lane_changed: List[DrivenEntity]
     _lane_change_requests: List[_LaneChangeRequest]
+    _lane_offsets: dict[int, float]
     _visibility: Optional[float]
     _draws: Optional[random.Random]
     _drawn: set[int]
@@ -616,6 +617,10 @@ class TrafficManagerBackend(TrafficBackend):
         #: run's scenarios, and their entities with them.
         self._lane_changed = []
         self._lane_change_requests = []
+        #: Actor id -> the lane offset (m, left of the lane centre: acs's
+        #: convention, not CARLA's) each vehicle keeps (:meth:`set_lane_offset`),
+        #: which a stretched lane change ramps back to rather than to none.
+        self._lane_offsets = {}
         #: How far drivers see, m, as last reported; ``None``: nothing set.
         self._visibility = None
         #: Every vehicle put on autopilot here, by actor id.
@@ -969,6 +974,7 @@ class TrafficManagerBackend(TrafficBackend):
                 )
         self._lane_changed = []
         self._lane_change_requests = []
+        self._lane_offsets = {}
         for actor in self._background.values():
             try:
                 actor.destroy()
@@ -1346,8 +1352,9 @@ class TrafficManagerBackend(TrafficBackend):
         """Drop *entity*'s lane change still waiting for its ``start_after_m``
         or still being stretched over its ``lane_change_length_m``
         (:meth:`TrafficBackend.cancel_lane_change`): the vehicle is left to the
-        TrafficManager, its lane offset taken off and its own speed and lane
-        changes given back (:meth:`_end_lane_change_request`).  A lane change
+        TrafficManager, its lane offset put back to the one it keeps (none
+        unless :meth:`set_lane_offset`) and its own speed and lane changes
+        given back (:meth:`_end_lane_change_request`).  A lane change
         that is done, or that was forced at once, has no request left to drop.
         """
         for pending in self._lane_change_requests:
@@ -1362,6 +1369,46 @@ class TrafficManagerBackend(TrafficBackend):
                     pending.direction.value,
                 )
                 return
+
+    def set_lane_offset(
+        self, entity: DrivenEntity, world: "carla.World", offset_m: float
+    ) -> None:
+        """Have the TrafficManager keep *entity*'s vehicle *offset_m* metres
+        left of its lane's centre from now on, whatever route it drives
+        (:meth:`TrafficBackend.set_lane_offset`).
+
+        CARLA's ``TrafficManager.vehicle_lane_offset`` takes the offset with
+        positive to the *right* of the centre line (its docs: "positive values
+        imply a right offset"), acs's ``t`` positive to the left: the value is
+        sent negated.  It is kept here, in acs's convention, so a stretched
+        lane change ramps back to it and ends on it rather than on the centre
+        (:meth:`_carry_out_lane_changes`, :meth:`_end_lane_change_request`).
+        The TrafficManager keeps it across autopilot switches; it is forgotten
+        with the actor.  A stretched lane change under way takes the vehicle
+        to it as it ends, rather than jump there now.
+        """
+        actor = _require_actor(entity, "set_lane_offset")
+        if actor is None:
+            return
+        tm = self._require_tm("set_lane_offset")
+        if tm is None:
+            return
+        self._lane_offsets[int(actor.id)] = float(offset_m)
+        logger.info(
+            "%s: keeps %.2f m %s of its lane's centre",
+            _entity_name(entity),
+            abs(offset_m),
+            "left" if offset_m >= 0.0 else "right",
+        )
+        for pending in self._lane_change_requests:
+            if pending.entity is entity and pending.started and pending.stretched:
+                return
+        tm.vehicle_lane_offset(_vehicle(actor), self._carla_lane_offset(actor))
+
+    def _carla_lane_offset(self, actor: "carla.Actor") -> float:
+        """The lane offset *actor* keeps, as CARLA's TrafficManager takes it
+        (m, positive right; :meth:`set_lane_offset`): ``0.0`` unless set."""
+        return 0.0 - self._lane_offsets.get(int(actor.id), 0.0)
 
     def _aim_lane_change(
         self,
@@ -1437,7 +1484,7 @@ class TrafficManagerBackend(TrafficBackend):
                 logger.warning(
                     "%s: moved %.2f m away from the lane to its %s in the first %.1f m "
                     "of the crossing, so the TrafficManager is taken to have "
-                    "refused the lane change; its lane offset is taken off and "
+                    "refused the lane change; its lane offset is put back and "
                     "the lane change left to the TrafficManager",
                     _entity_name(request.entity),
                     -request.across_m,
@@ -1452,7 +1499,11 @@ class TrafficManagerBackend(TrafficBackend):
                 self._end_lane_change_request(request, tm)
                 self._lane_change_requests.remove(request)
                 continue
-            offset = request.start_offset_m * 0.5 * (1.0 + math.cos(math.pi * progress))
+            # From where it was to the lane offset it keeps (none by default).
+            base = self._carla_lane_offset(request.actor)
+            offset = base + (request.start_offset_m - base) * 0.5 * (
+                1.0 + math.cos(math.pi * progress)
+            )
             tm.vehicle_lane_offset(_vehicle(request.actor), offset)
             self._slow_for_way_ahead(request, tm, world, offset, location, waypoint)
 
@@ -1576,8 +1627,9 @@ class TrafficManagerBackend(TrafficBackend):
     def _end_lane_change_request(
         self, request: _LaneChangeRequest, tm: "carla.TrafficManager"
     ) -> None:
-        """Leave the vehicle to the TrafficManager: no lane offset, and its own
-        speed and lane changes back."""
+        """Leave the vehicle to the TrafficManager: back to the lane offset it
+        keeps (:meth:`set_lane_offset`; none by default), and its own speed and
+        lane changes back."""
         if not request.actor.is_alive:
             return
         if request.locked_lanes:
@@ -1585,7 +1637,9 @@ class TrafficManagerBackend(TrafficBackend):
             self._unlock_lanes(request.actor, _entity_name(request.entity), False)
         if not request.stretched:
             return
-        tm.vehicle_lane_offset(_vehicle(request.actor), 0.0)
+        tm.vehicle_lane_offset(
+            _vehicle(request.actor), self._carla_lane_offset(request.actor)
+        )
         if request.slowed:
             self._give_own_speed_back(tm, request.actor)
             request.slowed = False
@@ -2326,6 +2380,8 @@ class TrafficManagerBackend(TrafficBackend):
         self._lit.discard(actor_id)
         self._capped.discard(actor_id)
         self._released.discard(actor_id)
+        if actor_id in self._lane_offsets:
+            del self._lane_offsets[actor_id]
         if actor_id in self._given:
             del self._given[actor_id]
         if actor_id in self._desired_mps:

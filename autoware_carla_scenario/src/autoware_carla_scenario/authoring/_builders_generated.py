@@ -2298,6 +2298,7 @@ def build_routing_action(
         initial_speed=params["initial_speed_ms"],
         acceleration=params["acceleration_mps2"],
         stop_for_walkers=params["stop_for_walkers"],
+        lane_offset_m=params["lane_offset_m"],
     )
 
 

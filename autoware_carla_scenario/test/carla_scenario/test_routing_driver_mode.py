@@ -448,6 +448,118 @@ class TestDriverMode:
             RoutingAction("npc1")
 
 
+class _OffsetVehicle(_Vehicle):
+    """A vehicle that records, in order, the lane offset and route it is given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.told: list[Any] = []
+
+    def set_lane_offset(self, world, offset_m):  # noqa: ANN001, ANN201
+        self.told.append(("offset", offset_m))
+
+    def route_to(
+        self, world, goal, *, initial_pose=None, ground_projection=None, waypoints=()
+    ):  # noqa: ANN001, ANN201
+        super().route_to(
+            world,
+            goal,
+            initial_pose=initial_pose,
+            ground_projection=ground_projection,
+            waypoints=waypoints,
+        )
+        self.told.append(("route", goal))
+
+
+@pytest.fixture
+def offset_vehicle(monkeypatch: pytest.MonkeyPatch) -> _OffsetVehicle:
+    from autoware_carla_scenario.entity import registry
+
+    monkeypatch.setattr(registry, "_VEHICLES", {})
+    monkeypatch.setattr(registry, "_PEDESTRIANS", {})
+    entity = _OffsetVehicle()
+    registry.register_entity("npc1", entity)
+    return entity
+
+
+class TestLaneOffset:
+    def test_the_offset_is_given_before_the_route(
+        self, offset_vehicle: _OffsetVehicle
+    ) -> None:
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), lane_offset_m=2.5)
+        action.tick(_WORLD, 0.0)
+        assert offset_vehicle.told == [
+            ("offset", 2.5),
+            ("route", Lanelet2Pose(3, 7.0)),
+        ]
+
+    def test_without_one_no_offset_is_given(
+        self, offset_vehicle: _OffsetVehicle
+    ) -> None:
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0))
+        action.tick(_WORLD, 0.0)
+        assert offset_vehicle.told == [("route", Lanelet2Pose(3, 7.0))]
+
+    def test_an_external_stack_keeps_its_own_place_in_the_lane(
+        self, offset_vehicle: _OffsetVehicle, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        offset_vehicle.use_autopilot = False
+        action = RoutingAction("npc1", Lanelet2Pose(3, 7.0), lane_offset_m=-1.0)
+        with caplog.at_level(logging.WARNING):
+            action.tick(_WORLD, 0.0)
+        assert offset_vehicle.told == [("route", Lanelet2Pose(3, 7.0))]
+        assert any("lane_offset_m" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.parametrize("bad", [True, math.nan, math.inf, "2.5"])
+    def test_an_offset_must_be_a_finite_number(self, bad: Any) -> None:
+        with pytest.raises(ValueError, match="lane_offset_m must be"):
+            RoutingAction("npc1", Lanelet2Pose(3, 7.0), lane_offset_m=bad)
+
+    @pytest.mark.parametrize("mode", [RoutingMode.FOLLOW, RoutingMode.POSITION])
+    def test_an_offset_is_the_driver_s_to_keep(self, mode: RoutingMode) -> None:
+        from autoware_carla_scenario.trajectory.model import (
+            Trajectory,
+            TrajectoryVertex,
+        )
+
+        route = Trajectory(
+            "r",
+            [
+                TrajectoryVertex(Lanelet2Pose(1, 0.0)),
+                TrajectoryVertex(Lanelet2Pose(3, 7.0)),
+            ],
+        )
+        with pytest.raises(ValueError, match="driver mode"):
+            RoutingAction("npc1", trajectory=route, mode=mode, lane_offset_m=1.0)
+
+    @pytest.mark.parametrize(("mode", "refused"), [("driver", False), ("follow", True)])
+    def test_the_card_keeps_an_offset_in_driver_mode_only(
+        self, mode: str, refused: bool
+    ) -> None:
+        document = ScenarioDocument(
+            id="s",
+            entities=[
+                Entity(id="ego", kind="ego", spawn=SpawnSpec(lanelet_id=1)),
+                Entity(id="npc1", kind="bicycle", spawn=SpawnSpec(lanelet_id=2)),
+            ],
+            actions=[
+                ActionNode(
+                    id="a1",
+                    type="routing",
+                    actor="npc1",
+                    params={
+                        "path_source": "lanelets",
+                        "lanelet_ids": [2],
+                        "mode": mode,
+                        "lane_offset_m": 2.5,
+                    },
+                )
+            ],
+        )
+        paths = [i.path for i in validate_document(document).errors]
+        assert any(p.endswith("lane_offset_m") for p in paths) is refused
+
+
 class TestControlOfARouteOverOnItsTrigger:
     """A ``driver`` run over on its trigger's call holds control for that
     tick alone, as an action over the moment it is commanded does (#2687)."""

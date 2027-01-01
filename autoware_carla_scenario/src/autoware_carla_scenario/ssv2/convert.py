@@ -1641,6 +1641,7 @@ class _Translation:
         self._reset()
         self._init()
         self._stories()
+        self._kept_lane_offsets()
         self._added_speeds()
         self._follow_gaps()
         self._following()
@@ -1654,6 +1655,9 @@ class _Translation:
         self.element_done, self._done_of = {}, {}
         self._open_scopes = []
         self.parameter_sets = {}
+        #: Entity id -> the lane offset (m, positive left) a road user spawns
+        #: at by a LanePosition, which ssv2 keeps along its route.
+        self._spawn_offsets: dict[str, float] = {}
 
     def _unlit_signals(self) -> None:
         """ssv2's traffic signals show nothing until the scenario sets them,
@@ -1751,6 +1755,7 @@ class _Translation:
                 t=place.t,
                 heading=place.heading,
             )
+            self._note_spawn_offset(entity, child(body, "Position"), place)
             return
         if entity.kind == "prop":
             raise Unsupported(f"a {kind} of a prop")
@@ -1787,6 +1792,42 @@ class _Translation:
             model.goal = GoalSpec(lanelet_id=place.lanelet_id, s=float(place.s))
             return
         self._add(action, name, None, path, "init", phase="init")
+
+    def _note_spawn_offset(
+        self, entity: Any, position: Optional[Node], place: _Place
+    ) -> None:
+        """Remember the lane offset road user *entity* spawns at, *place*'s
+        ``t``, when a LanePosition with an offset puts it there: ssv2 keeps a
+        road user's lane offset as it drives its route
+        (:meth:`_kept_lane_offsets`).  None for the ego or a pedestrian, nor
+        for a world position, whose offset from the lane is where it happens
+        to stand."""
+        if entity.kind not in ("vehicle", "motorcycle", "bicycle"):
+            return
+        kind, body = choice(position)
+        if kind != "LanePosition" or self.values.number(attr(body, "offset", "0")) == 0:
+            self._spawn_offsets.pop(entity.id, None)
+            return
+        self._spawn_offsets[entity.id] = round(float(place.t), 3)
+
+    def _kept_lane_offsets(self) -> None:
+        """Every road user spawned off its lane's centre (a LanePosition's
+        ``offset``) keeps that offset along the routes its driver drives
+        (``lane_offset_m`` of a ``driver`` mode routing), as ssv2 keeps it: a
+        bicycle spawned near the road's edge rides there.  The offset is the
+        spawn's; a route goal's own offset is not honoured separately."""
+        for node in self.actions:
+            offset = self._spawn_offsets.get(node.actor or "")
+            if offset is None or node.type != "routing":
+                continue
+            if node.params.get("mode", "driver") != "driver":
+                continue
+            node.params["lane_offset_m"] = offset
+            self.info(
+                f"Storyboard/{node.id}",
+                f"keeps the {offset:+.2f} m lane offset it spawns at along its "
+                "route, as ssv2 does",
+            )
 
     def _default_speeds(self) -> None:
         """What ssv2 does with a road user no init SpeedAction gives a speed:
@@ -2908,6 +2949,7 @@ class _Translation:
                     heading=place.heading,
                     hidden=True,
                 )
+                self._note_spawn_offset(entity, child(action, "Position"), place)
                 return (
                     "spawn",
                     {

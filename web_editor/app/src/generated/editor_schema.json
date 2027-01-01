@@ -7561,6 +7561,21 @@
           "maximum": null
         },
         {
+          "name": "lane_offset_m",
+          "label": "Lane offset",
+          "kind": "number",
+          "default": null,
+          "options": [],
+          "unit": "m",
+          "help": "Metres left of the lane centre kept while the driver drives the route (driver mode): negative is right. Kept after the route ends. Empty: the driver's own place in the lane.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
           "name": "stop_for_walkers",
           "label": "Stop for walkers",
           "kind": "bool",

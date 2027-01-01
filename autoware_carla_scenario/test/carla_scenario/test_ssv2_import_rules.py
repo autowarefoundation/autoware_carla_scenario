@@ -1353,3 +1353,75 @@ def test_any_other_control_evaluator_metric_is_left_out(metric: str) -> None:
     c = _convert(_with_failure(_user_value(f"{_METRICS}{metric}", "lessThan", 1)))
     assert any(f"the control_evaluator metric {metric!r}" in e for e in _errors(c))
     assert _by_type(_fail_nodes(c), "area_distance") == []
+
+
+def _init_teleport(tree: dict[str, Any], entity: str) -> dict[str, Any]:
+    """The LanePosition *entity* spawns at in *tree*'s Init."""
+    for private in tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]:
+        if private["entityRef"] == entity:
+            for action in private["PrivateAction"]:
+                if "TeleportAction" in action:
+                    lane: dict[str, Any] = action["TeleportAction"]["Position"][
+                        "LanePosition"
+                    ]
+                    return lane
+    raise AssertionError(f"no teleport of {entity}")
+
+
+def _routes(c: Conversion) -> dict[Any, dict[str, Any]]:
+    return {a.actor: dict(a.params) for a in c.document.actions if a.type == "routing"}
+
+
+def test_a_road_user_spawned_off_the_lane_centre_keeps_the_offset_on_its_route() -> (
+    None
+):
+    tree = _base()
+    tree["OpenSCENARIO"]["ParameterDeclarations"]["ParameterDeclaration"] = [
+        {"name": "npc_offset", "parameterType": "double", "value": "2.5"}
+    ]
+    # A parameter, read as the spawn's t is.
+    _init_teleport(tree, "npc")["offset"] = "$npc_offset"
+    _init_teleport(tree, "ego")["offset"] = 0.5
+    c = _convert(tree)
+    assert _errors(c) == []
+    routes = _routes(c)
+    # ssv2 drives it along its route 2.5 m left of the lane centre, as it
+    # spawns; the ego's stack keeps its own place in the lane.
+    assert routes["npc"]["mode"] == "driver"
+    assert routes["npc"]["lane_offset_m"] == pytest.approx(2.5)
+    assert "lane_offset_m" not in routes["ego"]
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_road_user_on_the_lane_centre_is_given_no_lane_offset() -> None:
+    c = _convert(_base())
+    assert all("lane_offset_m" not in p for p in _routes(c).values())
+
+
+def test_a_route_of_the_scenario_s_keeps_the_spawn_s_lane_offset() -> None:
+    tree = _base()
+    _init_teleport(tree, "npc")["offset"] = -1.0
+    for private in tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]:
+        if private["entityRef"] == "npc":
+            private["PrivateAction"].append(
+                {
+                    "RoutingAction": {
+                        "AcquirePositionAction": {
+                            "Position": {
+                                "LanePosition": {
+                                    "roadId": "",
+                                    "laneId": "105",
+                                    "s": 5,
+                                    "offset": 0,
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+    c = _convert(tree)
+    assert _errors(c) == []
+    route = _routes(c)["npc"]
+    assert route["goal_lanelet_id"] == 105
+    # The spawn's offset, right of the centre; the goal's own is not read.
+    assert route["lane_offset_m"] == pytest.approx(-1.0)

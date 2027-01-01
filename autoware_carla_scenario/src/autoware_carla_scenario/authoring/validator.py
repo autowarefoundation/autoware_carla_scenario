@@ -1563,6 +1563,18 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
     if not _positive(_value(node, "time_scale")):
         out.error(f"{path}.time_scale", "Time scale must be positive.", node.id)
     _check_speed_profile(out, path, node, timed)
+    if not _is_blank(node.params.get("lane_offset_m")) and _value(node, "mode") not in (
+        None,
+        "",
+        "driver",
+    ):
+        out.error(
+            f"{path}.lane_offset_m",
+            "A lane offset is kept by the entity's driver (Driver mode); in "
+            "Follow or Position mode the trajectory says where in the lane "
+            "it goes.",
+            node.id,
+        )
 
 
 def _check_speed_profile(
