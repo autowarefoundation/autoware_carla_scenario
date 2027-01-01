@@ -415,6 +415,29 @@ class TestAlongTheLane:
         # B has the lower id; R2 goes straight on.
         assert advance_along_lane(*road, R1, 5.0, 10.0) == (R2, pytest.approx(5.0))
 
+    def test_at_branch_chooses_instead_ahead_and_behind(
+        self, road: tuple[Any, Any]
+    ) -> None:
+        """The ssv2 importer's rule (#4526): the caller's choice of the
+        lanelets following, or preceding, in the routing graph's order."""
+        asked: list[list[int]] = []
+
+        def branch(options: Any) -> Any:
+            asked.append(sorted(int(o.id) for o in options))
+            return min(options, key=lambda o: int(o.id)) if options else None
+
+        assert advance_along_lane(*road, R1, 5.0, 10.0, at_branch=branch) == (
+            B,
+            pytest.approx(5.0),
+        )
+        assert asked == [sorted([B, R2])]
+        asked.clear()
+        assert advance_along_lane(*road, R1, 2.0, -5.0, at_branch=branch) == (
+            R0,
+            pytest.approx(7.0),
+        )
+        assert asked == [[R0]]
+
     def test_a_negative_ds_goes_back(self, road: tuple[Any, Any]) -> None:
         assert advance_along_lane(*road, R1, 2.0, -5.0) == (R0, pytest.approx(7.0))
         assert advance_along_lane(*road, R2, 1.0, -21.0) == (R0, pytest.approx(0.0))

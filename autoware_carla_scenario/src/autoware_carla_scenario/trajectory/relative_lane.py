@@ -20,7 +20,7 @@ synthetic map with no :class:`~autoware_carla_scenario.coordinate.MapManager`;
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Iterable, Optional, Union
+from typing import TYPE_CHECKING, Callable, Iterable, Optional, Sequence, Union
 
 # autoware_lanelet2_extension_python must be imported before lanelet2.
 from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
@@ -302,6 +302,9 @@ def advance_along_lane(
     ds: float,
     *,
     one_way_ahead: bool = False,
+    at_branch: Optional[
+        Callable[[Sequence[ConstLanelet]], Optional[ConstLanelet]]
+    ] = None,
 ) -> tuple[int, float]:
     """``(lanelet_id, s)`` *ds* metres along the lane from *s* on *lanelet_id*.
 
@@ -313,6 +316,12 @@ def advance_along_lane(
     lanelets following is refused instead: which way the lane goes on is not
     known there (a junction's entry, where the straightest start can be a
     turn's).
+
+    *at_branch*, given, chooses instead, ahead and behind alike: of the
+    lanelets following (or preceding), in the routing graph's order, the one
+    the walk goes on along, ``None`` for none.  The scenario_simulator_v2
+    importer passes its straight-on rule, the lanelet tagged
+    ``turn_direction: straight``, else the first (``ssv2.convert._straight_on``, #4526).
 
     Raises:
         ValueError: If the walk runs off a lanelet that nothing follows (or
@@ -335,7 +344,11 @@ def advance_along_lane(
                     f"{sorted(int(o.id) for o in options)} follow: which one "
                     "the lane goes on along is not known"
                 )
-            following = _straightest(options, _end_heading(lanelet), ahead=True)
+            following = (
+                _straightest(options, _end_heading(lanelet), ahead=True)
+                if at_branch is None
+                else at_branch(options)
+            )
             if following is None:
                 raise ValueError(
                     f"ds={ds:g} m runs {target - length:.2f} m past the end of "
@@ -344,8 +357,11 @@ def advance_along_lane(
             target -= length
             lanelet = following
         else:
-            previous = _lane_behind(
-                routing_graph.previous(lanelet), lanelet, routing_graph
+            behind = list(routing_graph.previous(lanelet))
+            previous = (
+                _lane_behind(behind, lanelet, routing_graph)
+                if at_branch is None
+                else at_branch(behind)
             )
             if previous is None:
                 raise ValueError(
