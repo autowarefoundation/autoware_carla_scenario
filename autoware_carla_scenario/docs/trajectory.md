@@ -943,10 +943,22 @@ children:
              rule: less_than_or_equal, distance: -30.0}
 ```
 
-`signed` (lane frame only) measures how far the target is ahead of the
+`signed` in the lane frame measures how far the target is ahead of the
 subject along the road, the way the subject faces, negative behind it
 (`coordinate.lane_distance.lane_offset`), so it reads the same whether the ego
-is moving or stopped.
+is moving or stopped. In the entity frame it keeps the side of a
+`LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)
+positive, behind it (or to its right) negative; with `edge_to_edge`, the gap
+between the boxes keeps that side and is zero while they overlap along the
+axis, so `greater_than 0` reads "wholly ahead of the subject's front". It
+needs no road, so it also measures a pedestrian crossing a junction, which no
+chain of roads reaches:
+
+```yaml
+- type: entity_distance   # npc1 came into the ego's width ahead of its front
+  params: {source: ego, target: npc1, distance_type: LONGITUDINAL,
+           edge_to_edge: true, signed: true, rule: greater_than, distance: 0.0}
+```
 
 A pedestrian routed in `driver` mode is walked by CARLA's own walker
 controller (`controller.ai.walker`) where the map has a pedestrian navigation

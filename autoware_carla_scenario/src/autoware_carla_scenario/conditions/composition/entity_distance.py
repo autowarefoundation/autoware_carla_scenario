@@ -58,11 +58,20 @@ class EntityDistanceCondition(CompositionCondition):
             centres, clamped at zero once they overlap.  Off by default,
             OpenSCENARIO's ``freespace``, and not available in the lane frame.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
-        signed: In the lane frame, measure ahead (positive) or behind
-            (negative) the source, the way it faces, rather than how far apart
+        signed: Measure which side of the source the target is on, rather
+            than how far apart.  In the lane frame, ahead (positive) or behind
+            (negative) the source along the road, the way it faces
             (:func:`~autoware_carla_scenario.coordinate.lane_distance.lane_offset`):
             ``value=-30`` with ``LESS_THAN_OR_EQUAL`` reads "at least 30 m
-            behind the source".  Off by default; only in the lane frame.
+            behind the source".  In the entity frame, with a longitudinal or
+            lateral *distance_type*, ahead (positive) or behind along the
+            source's heading, or to its left (positive) or right; with
+            *edge_to_edge*, the gap between the boxes, zero while they overlap
+            along that axis -- so a target whose box is wholly ahead of the
+            source's front is ``> 0``, one wholly behind its rear ``< 0``.
+            This one needs no road: a pedestrian crossing a junction has an
+            entity-frame side where no chain of roads reaches it.  Off by
+            default; not for a euclidean distance, which has no side.
         coordinate_system: :attr:`~DistanceCoordinateSystem.ENTITY` (default)
             measures the straight line between the two.
             :attr:`~DistanceCoordinateSystem.LANE` measures along the roads
@@ -128,10 +137,11 @@ class EntityDistanceCondition(CompositionCondition):
             "coordinate_system", DistanceCoordinateSystem, coordinate_system
         )
         in_lane = coordinate_system is DistanceCoordinateSystem.LANE
-        if signed and not in_lane:
+        if signed and not in_lane and distance_type is RelativeDistanceType.EUCLIDEAN:
             raise ValueError(
-                "signed is a lane-frame distance (ahead along the road, or "
-                "behind); measure in the lane frame"
+                "signed says which side of the source the target is on: "
+                "measure in the lane frame, or a longitudinal or lateral "
+                "distance in the entity frame; a euclidean distance has no side"
             )
         if vertical and in_lane:
             raise ValueError(
@@ -223,6 +233,7 @@ class EntityDistanceCondition(CompositionCondition):
             distance_type=self._distance_type,
             edge_to_edge=self._edge_to_edge,
             vertical=self._vertical,
+            signed=self._signed,
         )
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
@@ -240,7 +251,13 @@ class EntityDistanceCondition(CompositionCondition):
             else self._distance_type.value
         )
         if self._signed:
-            measure = "ahead along lane"
+            measure = (
+                "ahead along lane"
+                if self._coordinate_system is DistanceCoordinateSystem.LANE
+                else "ahead"
+                if self._distance_type is RelativeDistanceType.LONGITUDINAL
+                else "left"
+            )
         rule_text = self._comparison.rule.text
         return ScenarioResult(
             passed=True,

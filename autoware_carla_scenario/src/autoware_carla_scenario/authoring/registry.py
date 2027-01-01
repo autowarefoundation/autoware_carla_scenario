@@ -4753,9 +4753,13 @@ register_condition_spec(
                 default=False,
                 required=False,
                 help=(
-                    "Along the road only: how far the target is ahead of the "
-                    "subject, the way the subject faces, negative behind it -- "
-                    "so -30 with at most reads at least 30 m behind."
+                    "Which side of the subject the target is on.  Along the "
+                    "road: how far the target is ahead of the subject, the way "
+                    "the subject faces, negative behind it -- so -30 with at "
+                    "most reads at least 30 m behind.  Along or across the "
+                    "subject: ahead (or to its left) positive, behind (or to "
+                    "its right) negative; with the extents counted, a target "
+                    "wholly ahead of the subject's front is above 0."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

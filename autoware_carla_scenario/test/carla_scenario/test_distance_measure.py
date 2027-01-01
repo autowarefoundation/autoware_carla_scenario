@@ -129,6 +129,80 @@ class TestDistanceType:
         assert condition.check(behind, 0.0) is None
 
 
+class TestSignedComponent:
+    """``signed`` in the entity frame: which side of the subject the target is
+    on, ahead or behind along its heading, left or right across it -- what a
+    road user crossing a junction, reached by no chain of roads, needs."""
+
+    def _gap(self, world: MagicMock, **kwargs: object) -> float:
+        condition = EntityDistanceCondition(
+            source="Ego",
+            target="npc1",
+            value=1e9,
+            rule=ComparisonRule.LESS_THAN,
+            label="measure",
+            signed=True,
+            **kwargs,  # type: ignore[arg-type]
+        )
+        result = condition.check(world, 0.0)
+        assert result is not None, "the condition did not fire"
+        match = re.search(r"\((-?[0-9.]+) m\)", result.message)
+        assert match is not None, result.message
+        return float(match.group(1))
+
+    def test_behind_is_negative_and_ahead_positive(self) -> None:
+        for x, expected in ((-30.0, -30.0), (30.0, 30.0)):
+            world = _world(
+                _actor("Ego", (0, 0, 0), heading=(1.0, 0.0)),
+                _actor("npc1", (x, 2, 0)),
+            )
+            gap = self._gap(world, distance_type=RelativeDistanceType.LONGITUDINAL)
+            assert math.isclose(gap, expected, abs_tol=0.01)
+
+    def test_the_box_gap_keeps_its_side_and_is_zero_alongside(self) -> None:
+        # Boxes 2.5 m long each way: 10 m between centres is a 5 m gap, ahead
+        # or behind; level with the subject it is 0.
+        for x, expected in ((10.0, 5.0), (-10.0, -5.0), (1.0, 0.0)):
+            world = _world(
+                _actor("Ego", (0, 0, 0)),
+                _actor("npc1", (x, 3, 0)),
+            )
+            gap = self._gap(
+                world,
+                distance_type=RelativeDistanceType.LONGITUDINAL,
+                edge_to_edge=True,
+            )
+            assert math.isclose(gap, expected, abs_tol=0.01)
+
+    def test_left_is_positive_across_the_subject(self) -> None:
+        # CARLA's frame is left-handed: facing +x, the left is -y.
+        for y, sign in ((-4.0, 1.0), (4.0, -1.0)):
+            world = _world(
+                _actor("Ego", (0, 0, 0), heading=(1.0, 0.0)),
+                _actor("npc1", (0, y, 0)),
+            )
+            gap = self._gap(world, distance_type=RelativeDistanceType.LATERAL)
+            assert math.copysign(1.0, gap) == sign
+
+    def test_a_target_behind_never_reads_as_near_ahead(self) -> None:
+        # "wholly ahead of the front" is > 0: a car 30 m behind is not.
+        world = _world(
+            _actor("Ego", (0, 0, 0)),
+            _actor("npc1", (-30, 0, 0)),
+        )
+        ahead = EntityDistanceCondition(
+            source="Ego",
+            target="npc1",
+            value=0.0,
+            rule=ComparisonRule.GREATER_THAN,
+            distance_type=RelativeDistanceType.LONGITUDINAL,
+            edge_to_edge=True,
+            signed=True,
+            label="ahead",
+        )
+        assert ahead.check(world, 0.0) is None
+
+
 class TestFreespace:
     def test_the_gap_is_shorter_than_the_centre_distance_by_both_extents(self) -> None:
         world = _world(

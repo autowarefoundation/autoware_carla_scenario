@@ -36,7 +36,9 @@ def test_lane_offset_is_signed_by_the_way_the_source_faces(
     assert x == pytest.approx(0.0, abs=1e-9) and y == pytest.approx(1.0)
 
 
-def test_signed_is_a_lane_frame_distance() -> None:
+def test_a_signed_euclidean_distance_is_refused() -> None:
+    # A straight line between the two has no side: signed needs the lane
+    # frame, or a longitudinal or lateral component.
     with pytest.raises(ValueError, match="lane frame"):
         EntityDistanceCondition("ego", "npc1", -30.0, signed=True, label="behind")
 
