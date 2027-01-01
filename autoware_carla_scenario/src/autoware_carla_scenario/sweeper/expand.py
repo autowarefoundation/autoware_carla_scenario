@@ -126,6 +126,7 @@ from .relations import (
     RelationSolver,
     RelationsUnsatisfiable,
     constant_value,
+    indexed_key,
     parse_relations,
     type_of,
 )
@@ -1028,7 +1029,11 @@ def _refuse_case_set_grid_keys(
                 "value, not the case's (use sweep.relations or sweep.tags, "
                 "which read the case's own values)"
             )
-    from_config = read - keys - {_override_key(o) for o in arguments}
+    # A key an argument sets reads as the case's own value -- an element of
+    # a list an argument sets too, as _grid_combinations reads it (#4610).
+    argued = {_override_key(o) for o in arguments}
+    argued |= set(overridden_values(read, arguments, grid.defaults))
+    from_config = read - keys - argued
     if any(config_interpolated(config_value, key) for key in from_config):
         set_keys = sorted({_override_key(o) for case in cases for o in case} - keys)
         _refuse_interpolated_from(
@@ -1044,13 +1049,21 @@ def _clashes(keys: set[str], overrides: Sequence[str]) -> str:
     """The keys of *keys* that *overrides* set, sorted and joined; empty when
     none do.  An override sets a key it names or one under it, and, at a key
     it lies under, one it wipes or writes (``a={b: 1}`` sets ``a.b``,
-    ``a=group`` does not; :func:`.control_fields.sets_key`, #2750)."""
+    ``a=group`` does not; :func:`.control_fields.sets_key`, #2750).  An
+    element key (``scenario.route.segment_ends[0]``,
+    :func:`.relations.indexed_key`) is set by what sets its list (#4610)."""
     from ..odd.control_fields import sets_key  # noqa: PLC0415
 
     parsed = _parsed_overrides(overrides)
-    return ", ".join(
-        sorted(k for k in keys if any(sets_key(n, w, k) for n, w in parsed))
-    )
+
+    def sets(key: str) -> bool:
+        at = indexed_key(key)
+        while at is not None:
+            key = at[0]
+            at = indexed_key(key)
+        return any(sets_key(n, w, key) for n, w in parsed)
+
+    return ", ".join(sorted(k for k in keys if sets(k)))
 
 
 def _argument_reader(
