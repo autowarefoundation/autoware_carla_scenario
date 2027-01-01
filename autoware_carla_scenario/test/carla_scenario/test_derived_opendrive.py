@@ -74,7 +74,9 @@ def _misses(xodr: Path, osm: Path, spacing: float = 5.0) -> list[float]:
             if math.hypot(b.x - a.x, b.y - a.y) < 1e-6:
                 continue
             x, y = (a.x + b.x) / 2 - dx, (a.y + b.y) / 2 - dy
-            waypoint = world.get_waypoint(carla.Location(x, -y, 0.0))
+            # At the map's height: the nearest lane is looked for in 3D.
+            z = (a.z + b.z) / 2
+            waypoint = world.get_waypoint(carla.Location(x, -y, z))
             assert waypoint is not None
             at = waypoint.transform.location
             misses.append(math.hypot(at.x - x, at.y + y))
@@ -146,7 +148,7 @@ def test_an_mgrs_map_lines_up_by_its_georeference() -> None:
     xodr = opendrive_from_lanelet2(_NISHISHINJUKU, "NishishinjukuMap")
     misses = _misses(xodr, _NISHISHINJUKU)
     # Lanes are fitted, and a few ends squared off: not exact, but no offset.
-    assert misses[len(misses) // 2] < 0.1
+    assert misses[len(misses) // 2] < 0.05
     assert misses[int(len(misses) * 0.95)] < 0.3
 
 
