@@ -80,6 +80,8 @@ if TYPE_CHECKING:
 __all__ = [
     "LANELET_PATH_STEP_M",
     "PATH_SOURCES",
+    "RELATIVE_FRAME_KEYS",
+    "RELATIVE_LANE_KEYS",
     "ROUTE_ROW_FIELDS",
     "RelativeVertexRow",
     "TIME_DOMAINS",
@@ -88,6 +90,7 @@ __all__ = [
     "authored_goal",
     "authored_optional_place",
     "authored_place",
+    "authored_relative_to",
     "authored_route",
     "authored_route_pose",
     "authored_timing",
@@ -99,6 +102,7 @@ __all__ = [
     "parse_relative_vertices",
     "parse_route_vertices",
     "parse_vertices",
+    "relative_to_form",
     "relative_trajectory_summary",
     "relative_vertex_problems",
     "route_pose",
@@ -934,24 +938,101 @@ def authored_route_pose(route_vertex: Any = None) -> Any:
     return _one_place(parse_route_vertices(route_vertex), "a route pose")
 
 
+#: The keys of a ``relative_to`` record that place it in the reference
+#: entity's frame, and those that place it along its lane (#4525).
+RELATIVE_FRAME_KEYS: tuple[str, ...] = ("dx", "dy")
+RELATIVE_LANE_KEYS: tuple[str, ...] = ("d_lane", "ds", "offset")
+
+
+def relative_to_form(record: Mapping[str, Any]) -> str:
+    """Which form a ``relative_to`` record is written in: ``"lane"`` with any
+    of ``d_lane``, ``ds``, ``offset``; else ``"frame"`` (``dx``, ``dy``, or
+    none: at the entity itself).
+
+    Raises:
+        ValueError: For a record that gives keys of both forms.
+    """
+    frame = [key for key in RELATIVE_FRAME_KEYS if record.get(key) is not None]
+    lane = [key for key in RELATIVE_LANE_KEYS if record.get(key) is not None]
+    if frame and lane:
+        raise ValueError(
+            "relative_to is in the entity's frame (dx, dy) or along its lane "
+            f"(d_lane, ds, offset), not both: it gives {frame + lane}"
+        )
+    return "lane" if lane else "frame"
+
+
+def authored_relative_to(record: Any = None) -> Any:
+    """A ``spawn`` or ``teleport`` card's ``relative_to``: a place against
+    where the entity it names is when the action fires; ``None`` when unset.
+
+    ``{entity, dx, dy, dyaw}`` is a
+    :class:`~.relative_to.RelativeObjectPose` in the entity's frame (``dx``
+    ahead, ``dy`` to its left, m; turned ``dyaw`` rad from its heading,
+    counter-clockwise); ``{entity, d_lane, ds, offset, dyaw}`` a
+    :class:`~.model.RelativeLanePose` along its lane (``ds`` m on along it,
+    ``d_lane`` lanes across, +1 left; ``offset`` m left of that lane's
+    centre; turned ``dyaw`` from the lane).  A key left out is 0 (``dyaw``:
+    the entity's heading, or along the lane).
+
+    Raises:
+        ValueError: For a record with no entity, keys of both forms, or a
+            value that is no finite number (``d_lane`` no whole one).
+    """
+    from .relative_to import RelativeObjectPose  # noqa: PLC0415
+
+    if record is None:
+        return None
+    entity = record.get("entity")
+    if entity is None or not str(entity).strip():
+        raise ValueError("relative_to names no entity")
+    yaw = record.get("dyaw")
+    dyaw = None if yaw is None else _field_float("relative_to.dyaw", yaw)
+
+    def number(key: str) -> float:
+        value = record.get(key)
+        return 0.0 if value is None else _field_float(f"relative_to.{key}", value)
+
+    if relative_to_form(record) == "lane":
+        d_lane = record.get("d_lane")
+        return RelativeLanePose(
+            ds=number("ds"),
+            offset=number("offset"),
+            d_lane=0 if d_lane is None else _field_int("relative_to.d_lane", d_lane),
+            yaw=dyaw,
+            entity_ref=str(entity),
+        )
+    return RelativeObjectPose(
+        dx=number("dx"), dy=number("dy"), yaw=dyaw, entity_ref=str(entity)
+    )
+
+
 def authored_place(
     lanelet_id: Optional[int] = 0,
     s: Optional[float] = 0.0,
     t: Optional[float] = 0.0,
     heading: Optional[float] = 0.0,
     route_vertex: Any = None,
+    relative_to: Any = None,
 ) -> Any:
-    """A ``spawn`` or ``place_clear`` card's place: the route pose its
-    ``route_pose`` names (one route vertex, as a ``route_vertices`` row),
-    placed on the scenario's route when it is used; else *s* metres along
-    lanelet *lanelet_id*, *t* off its centreline, turned *heading*.
+    """A ``spawn``, ``teleport`` or ``place_clear`` card's place: the place
+    against another entity its ``relative_to`` names
+    (:func:`authored_relative_to`), resolved when the action fires; else the
+    route pose its ``route_pose`` names (one route vertex, as a
+    ``route_vertices`` row), placed on the scenario's route when it is used;
+    else *s* metres along lanelet *lanelet_id*, *t* off its centreline,
+    turned *heading*.
 
     Raises:
         ValueError: For a ``route_pose`` of more than one vertex, or one
-            with a lane shift's bounds.
+            with a lane shift's bounds; a ``relative_to`` that
+            :func:`authored_relative_to` refuses.
     """
     from ..coordinate.poses import Lanelet2Pose  # noqa: PLC0415
 
+    relative = authored_relative_to(relative_to)
+    if relative is not None:
+        return relative
     place = _one_place(parse_route_vertices(route_vertex), "a place")
     if place is not None:
         return place

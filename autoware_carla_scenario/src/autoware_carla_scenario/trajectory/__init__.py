@@ -5,6 +5,9 @@
 * :mod:`.resolve` -- placing one in CARLA world coordinates;
 * :mod:`.relative_lane` -- resolving a lane-relative vertex
   (:class:`~.model.RelativeLanePose`) to a lanelet pose;
+* :mod:`.relative_to` -- a spawn's or teleport's place against where another
+  entity is as it fires (:class:`~.relative_to.RelativeObjectPose`, in its
+  frame, or a ``RelativeLanePose``);
 * :mod:`.authoring` -- building one from what a scenario document states;
 * :mod:`.authored` -- the typed builders :mod:`.authoring` re-exports (a
   goal, via lanelets, timing, a lanelet path);
@@ -40,11 +43,13 @@ from .model import (
     TrajectoryTiming,
     TrajectoryVertex,
 )
+from .relative_to import RelativeObjectPose
 
 __all__ = [
     "MapPose",
     "ReferenceContext",
     "RelativeLanePose",
+    "RelativeObjectPose",
     "ResolvedTrajectory",
     "RouteCrossingPose",
     "RouteCrosswalkPose",

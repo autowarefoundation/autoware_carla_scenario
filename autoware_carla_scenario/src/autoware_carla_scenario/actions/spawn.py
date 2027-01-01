@@ -25,7 +25,9 @@ the next one starts, as it clears the entities.  (PropAction until 1.0.)
 **Its place** is written in any frame a trajectory vertex takes
 (:data:`~..trajectory.model.TrajectoryPosition`: CARLA's, Lanelet2's,
 OpenDRIVE's, Autoware's ``map``, relative to an entity's lane, or along the
-ego's route).  Whether to wait for the place to be clear is the trigger's to
+ego's route), or in another entity's own frame
+(:class:`~..trajectory.relative_to.RelativeObjectPose`, a card's
+``relative_to``).  Whether to wait for the place to be clear is the trigger's to
 say (a ``place_clear`` condition on the same place).  If a road user stands
 there all the same when it fires -- the trigger gave up waiting -- the thing is
 put on the nearest clear place up to *shift_max* metres on along its lane (a
@@ -62,6 +64,7 @@ from ..trajectory.model import (
     placed_against_entity,
 )
 from ..route.active import lane_place
+from ..trajectory.relative_to import RelativeObjectPose, check_relative_to, in_frame_of
 from ..trajectory.gap import Box, actor_box, has_gap, settle_gap_in_run
 from ..trajectory.resolve import (
     heading_without_yaw,
@@ -282,9 +285,14 @@ class SpawnAction(BaseAction):
             heading is the position's (a Lanelet2 pose's is along its lane
             turned by its ``heading``; one with none faces along the lane it
             is on -- a :class:`~..trajectory.model.RelativeLanePose` or a
-            route pose -- and 0 where it is on none).  A place written
-            against an entity (a ``RelativeLanePose``'s ``entity_ref``; the
-            ego, for a route pose without an ``anchor``) is placed against
+            route pose -- and 0 where it is on none); or a
+            :class:`~..trajectory.relative_to.RelativeObjectPose`, in another
+            entity's frame, facing its heading turned by its ``yaw``, on the
+            road surface under it.  A place written
+            against an entity (a ``RelativeLanePose``'s or a
+            ``RelativeObjectPose``'s ``entity_ref``, never the entity
+            spawned; the ego, for a route pose without an ``anchor``) is
+            placed against
             where that entity stands when the action fires -- or, brought in
             by a SpawnAction on that very frame (which the world shows only
             from the next tick on), where it was put; while it is not in the
@@ -338,7 +346,8 @@ class SpawnAction(BaseAction):
             of *entity_name* and *name* (a blank one is none); a prop with
             no *position*, or one on lanelet 0 or less; a negative,
             non-finite or boolean *shift_max*, *speed*, *length* or *width*;
-            a prop *blueprint* or *actor_prop* that is not one
+            a place relative to the entity spawned itself; a prop
+            *blueprint* or *actor_prop* that is not one
             ``static.prop.*`` id (a glob, a vehicle, a walker); an
             *actor_prop* with no *entity_name*; *lanes* that are not lanelet ids above 0
             (a string, a boolean, a fraction) (#3298).  A scenario with a
@@ -354,6 +363,8 @@ class SpawnAction(BaseAction):
     _actor_prop: Optional[str]
     # The position, held as a vertex.
     _at: Optional[TrajectoryVertex]
+    # A place in another entity's frame, resolved as it fires (no vertex).
+    _relative_object: Optional[RelativeObjectPose]
     _shift_max: float
     _speed: float
     _given_speed: float
@@ -388,6 +399,7 @@ class SpawnAction(BaseAction):
                 OpenDrivePose,
                 MapPose,
                 RelativeLanePose,
+                RelativeObjectPose,
                 RouteLanePose,
                 RouteOppositePose,
                 RouteCrossingPose,
@@ -431,6 +443,7 @@ class SpawnAction(BaseAction):
             raise ValueError(f"{label}: the ego is in the scene from the start")
         if role == "" and position is None:
             raise ValueError(f"{label}: adding prop '{prop_name}' needs a position")
+        check_relative_to(label, role, position)
         # NaN passes `< 0.0` and would reach the placement and the speed.  A
         # boolean is refused too: True would be read as 1 m or 1 m/s (#2532).
         if isinstance(shift_max, bool) or not is_finite(shift_max) or shift_max < 0.0:
@@ -476,7 +489,10 @@ class SpawnAction(BaseAction):
         self._name = prop_name
         self._actor_prop = actor_prop
         at: Optional[TrajectoryVertex] = None
-        if position is not None:
+        self._relative_object = None
+        if isinstance(position, RelativeObjectPose):
+            self._relative_object = position
+        elif position is not None:
             at = TrajectoryVertex(position)
             if role == "":
                 placed: TrajectoryVertex = at
@@ -898,7 +914,7 @@ class SpawnAction(BaseAction):
         pose on lanelet 0 or less (an entity's declared spawn)."""
         vertex = self._at
         if vertex is None:
-            return False
+            return self._relative_object is not None
         at: TrajectoryVertex = vertex
         position = at.position
         if isinstance(position, Lanelet2Pose):
@@ -1009,7 +1025,9 @@ class SpawnAction(BaseAction):
         centre off its origin, with no actor yet (:meth:`_entry_place`)."""
         vertex = self._at
         if vertex is None:
-            return None
+            vertex = self._in_frame_vertex(world)
+            if vertex is None:
+                return None
         at: TrajectoryVertex = vertex
         position = at.position
         if isinstance(position, Lanelet2Pose):
@@ -1019,6 +1037,24 @@ class SpawnAction(BaseAction):
         return self._place_vertex(
             world, at, None, actor_id, half_length, half_width, box, offset=offset
         )
+
+    def _in_frame_vertex(self, world: "carla.World") -> Optional[TrajectoryVertex]:
+        """A place in another entity's frame (*relative_to*), resolved against
+        where that entity is now (:class:`_BroughtInReferences`) as a CARLA
+        pose on the road surface under it; ``None`` with no such place, or
+        while that entity is not in the scene (said)."""
+        relative = self._relative_object
+        if relative is None:
+            return None
+        pose: RelativeObjectPose = relative
+        reference = _BroughtInReferences(world)
+        try:
+            x, y, z, yaw = in_frame_of(pose, reference.pose(pose.entity_ref))
+        except ValueError as exc:
+            logger.warning("%s: no place to spawn at: %s", self.label, exc)
+            return None
+        ground = road_height_near(world, x, y, z)
+        return TrajectoryVertex(CarlaWorldPose(x, y, ground, yaw=yaw))
 
     def _place_vertex(
         self,

@@ -2433,6 +2433,7 @@ def build_spawn_action(
         t=params["t"],
         heading=params["heading"],
         route_vertex=params["route_pose"],
+        relative_to=params["relative_to"],
     )
     return SpawnAction(
         entity_name=compiled.actor_role,
@@ -2485,15 +2486,16 @@ def build_teleport_action(
 ) -> "BaseAction":
     """Build a :class:`TeleportAction`."""
     from ..actions import TeleportAction  # noqa: PLC0415
-    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+    from ..trajectory.authoring import authored_place  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
-    position = Lanelet2Pose(
+    position = authored_place(
         lanelet_id=params["lanelet_id"],
         s=params["s"],
         t=params["t"],
         heading=params["heading"],
+        relative_to=params["relative_to"],
     )
     return TeleportAction(
         entity_name=compiled.actor_role,

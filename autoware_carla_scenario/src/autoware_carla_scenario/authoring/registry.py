@@ -2334,6 +2334,37 @@ register_action_spec(
     )
 )
 
+
+def _relative_to_field(takes: str) -> FieldSpec:
+    """A Spawn or Teleport card's ``relative_to``: a place against where
+    another entity is when the card fires (#4525), in its frame or along its
+    lane; it takes the place of *takes*."""
+    return FieldSpec(
+        name="relative_to",
+        label="Relative to an entity",
+        kind="record",
+        default=None,
+        required=False,
+        help=(
+            "A place against where another entity is as the card fires, "
+            f"taking the place of {takes}: dx, dy in its frame (m ahead, m "
+            "to its left), or d_lane, ds, offset along its lane (lanes "
+            "across, +1 left; m on along it; m left of that lane's centre) "
+            "-- one form, not both. dyaw turns it from the entity's heading "
+            "or the lane (rad, counter-clockwise). Not the entity placed."
+        ),
+        item_fields=(
+            FieldSpec("entity", "Entity", "entity", None),
+            FieldSpec("dx", "Ahead", "number", None, unit="m", required=False),
+            FieldSpec("dy", "Left", "number", None, unit="m", required=False),
+            FieldSpec("d_lane", "Lanes across", "int", None, required=False),
+            FieldSpec("ds", "Along its lane", "number", None, unit="m", required=False),
+            FieldSpec("offset", "Offset", "number", None, unit="m", required=False),
+            FieldSpec("dyaw", "Turned", "number", None, unit="rad", required=False),
+        ),
+    )
+
+
 register_action_spec(
     ActionSpec(
         type_id="teleport",
@@ -2346,7 +2377,7 @@ register_action_spec(
         builds=(
             BuiltArgument(
                 kwarg="position",
-                target="..coordinate:Lanelet2Pose",
+                target="..trajectory.authoring:authored_place",
                 parts=(
                     BuiltPart(
                         args=(
@@ -2354,18 +2385,23 @@ register_action_spec(
                             ("s", "s"),
                             ("t", "t"),
                             ("heading", "heading"),
+                            ("relative_to", "relative_to"),
                         ),
                     ),
                 ),
             ),
         ),
         fields=(
+            _relative_to_field("lanelet, s, t and heading"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The lanelet the entity is put on.",
+                help=(
+                    "The lanelet the entity is put on; 0 with a place "
+                    "relative to an entity."
+                ),
             ),
             FieldSpec(name="s", label="s", kind="number", default=0.0, unit="m"),
             FieldSpec(
@@ -2438,12 +2474,14 @@ register_action_spec(
                             ("t", "t"),
                             ("heading", "heading"),
                             ("route_vertex", "route_pose"),
+                            ("relative_to", "relative_to"),
                         ),
                     ),
                 ),
             ),
         ),
         fields=(
+            _relative_to_field("lanelet, s, t, heading and route pose"),
             FieldSpec(
                 name="route_pose",
                 label="Route pose",
