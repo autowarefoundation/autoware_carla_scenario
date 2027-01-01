@@ -348,7 +348,8 @@ def test_an_ecu_value_refuses_a_huge_int_as_text(value: str) -> None:
     ],
 )
 def test_an_ecu_value_a_float_holds_is_taken(value: Any, expected: Any) -> None:
-    # A 64-bit counter is finite as a float; a bool and a text are no number.
+    # A counter as big as 2**64 is finite as a float; a bool and a text are no
+    # number.
     condition = EcuValueCondition("status", "speed", value, label="t")
     assert condition.get_details()["value"] == expected
     assert EcuSendAction("VCU", {"gain": value}).fields == {"gain": expected}

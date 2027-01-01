@@ -27,7 +27,8 @@ def ecu_value(value: object, where: str) -> EcuValue:
     :class:`~autoware_carla_scenario.conditions.EcuValueCondition` compares
     it as a float, whose ``float()`` raised an ``OverflowError`` on every
     check (#4601), and no field hilspy encodes carries one (its integers
-    have at most 64 bits; ``2**64`` is finite as a float and taken).
+    have at most 64 bits; an integer that big is finite as a float and
+    taken).
 
     Raises:
         ValueError: *value* is none of :data:`EcuValue`, or is not finite.

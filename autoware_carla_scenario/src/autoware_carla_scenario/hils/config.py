@@ -945,7 +945,7 @@ def _step(
                 )
             # The bridge compares a number as a float (bridge._matches): an
             # int too big for one raised an OverflowError in its receiver,
-            # and a NaN or an infinity matched any number (#4601).
+            # and a NaN matched any number (#4601).
             if not isinstance(expected, (str, bool)) and not is_finite(expected):
                 raise HilsConfigError(
                     f"{where}.fields.{key}: expected a finite number, "
