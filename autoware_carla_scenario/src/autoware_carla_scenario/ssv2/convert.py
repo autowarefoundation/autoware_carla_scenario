@@ -156,6 +156,26 @@ _TURN_INDICATORS = {
     "ENABLE_LEFT": "LEFT",
     "ENABLE_RIGHT": "RIGHT",
 }
+#: Autoware control_evaluator's metric topics a UserDefinedValueCondition may
+#: read (``/control/control_evaluator/metrics/<name>``) that the document
+#: measures itself: the distance from the ego's body to the nearest
+#: uncrossable boundary on its left or right, as an area_distance condition
+#: to the linestrings of :data:`UNCROSSABLE_BOUNDARY_ATTRIBUTES` on that side.
+#: Every other metric topic is left out.
+_CONTROL_EVALUATOR_METRICS = "/control/control_evaluator/metrics/"
+_UNCROSSABLE_BOUNDARY_SIDES = {
+    "left_uncrossable_boundary_distance": "left",
+    "right_uncrossable_boundary_distance": "right",
+}
+#: The linestrings that are Autoware's uncrossable boundaries, as an area's
+#: ``attributes``: boundary_departure_checker's default uncrossable types
+#: (``get_uncrossable_linestrings_near_pose``), ``road_border`` alone, matched
+#: on the linestring's ``type``, which control_evaluator leaves as they are.
+UNCROSSABLE_BOUNDARY_ATTRIBUTES = "type=road_border"
+#: The rules that hold at a large distance, where Autoware reads its search
+#: distance for no boundary in reach and the area_distance condition reads
+#: nothing, and so does not hold.
+_HOLDS_FAR_RULES = ("greaterThan", "greaterOrEqual")
 #: A phase ssv2 holds (``duration: INF``) as a document's phase: long enough
 #: that no run sees it end (:meth:`_Translation._phase_duration`).
 _HELD_PHASE_S = 1.0e7
@@ -3248,6 +3268,10 @@ class _Translation:
                     " which alone starts a minimum risk maneuver",
                 )
                 return _always(holds)
+        if name.startswith(_CONTROL_EVALUATOR_METRICS):
+            return self._control_evaluator_metric(
+                name[len(_CONTROL_EVALUATOR_METRICS) :], body, path
+            )
         indicators = re.fullmatch(r"(.+)\.currentTurnIndicatorsState", name)
         if indicators:
             # Autoware's TurnIndicatorsReport: what the vehicle shows, as the
@@ -3264,6 +3288,52 @@ class _Translation:
             )
             return shown if rule == "equalTo" else _node("not", [shown])
         raise Unsupported(f"the user-defined value {name!r}")
+
+    def _control_evaluator_metric(
+        self, metric: str, body: Node, path: str
+    ) -> "ConditionNode":
+        """A metric of Autoware's control_evaluator the document measures
+        itself: the distance from the ego's body to the nearest uncrossable
+        boundary on its left or right, as an area_distance condition to the
+        road borders on that side, in plan, by the same rule and value.
+        Autoware reads it from the footprint its vehicle_info gives; the
+        condition from the ego's bounding box.
+
+        Raises:
+            Unsupported: Any other metric, or no ego to measure.
+        """
+        v = self.values
+        side = _UNCROSSABLE_BOUNDARY_SIDES.get(metric)
+        if side is None:
+            raise Unsupported(f"the control_evaluator metric {metric!r}")
+        ego = self._ego_id()
+        if ego is None:
+            raise Unsupported(f"the control_evaluator metric {metric!r} with no ego")
+        rule = v.text(attr(body, "rule"))
+        if rule in _HOLDS_FAR_RULES:
+            self.warn(
+                path,
+                f"{metric} {rule}: Autoware reads its search distance (its "
+                "largest footprint offset plus 5 m) where no uncrossable "
+                "boundary is in reach, which this rule holds at; "
+                "the document measures to the nearest road border on that "
+                "side however far, and with none there it does not hold",
+            )
+        return self._rule(
+            attr(body, "rule"),
+            lambda r: _node(
+                "area_distance",
+                entity=ego,
+                ground="LINESTRING",
+                attributes=UNCROSSABLE_BOUNDARY_ATTRIBUTES,
+                side=side,
+                # control_evaluator measures in plan, without heights: a
+                # border on a road above or below is as near as in plan.
+                levels="plan",
+                rule=r,
+                distance=v.quantity(attr(body, "value")),
+            ),
+        )
 
     def _entity_at(self, position: Optional[Node]) -> Optional[str]:
         """The document id of the entity *position* is exactly at, if it is
