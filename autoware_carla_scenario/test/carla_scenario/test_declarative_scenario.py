@@ -1083,3 +1083,108 @@ def test_an_autoware_ego_s_goal_is_where_it_stops(driven_by: str, stops: bool) -
         assert is_ego_stop(Lanelet2Pose(lanelet_id=183, s=40.0)) is stops
     finally:
         clear_scenario_route()
+
+
+class TestRoadUsersStopWithinTheirBounds:
+    """A road user's routing run is braked to its stop at the end no harder
+    than the document's ``<kind>_decel_max_mps2`` bound (its max)."""
+
+    @staticmethod
+    def _document_with_a_cyclist(bound: float | None = 4.0):
+        from autoware_carla_scenario.authoring.models import (
+            DocumentParameter,
+            Entity,
+        )
+
+        document = new_document()
+        npc = document.entity("npc1")
+        assert npc is not None
+        cyclist = Entity.model_validate(
+            {
+                **npc.model_dump(exclude_none=True),
+                "id": "cyclist",
+                "kind": "bicycle",
+                "vehicle_type": "vehicle.bh.crossbike",
+            }
+        )
+        document.entities.append(cyclist)
+        document.parameters.append(
+            DocumentParameter(
+                name="bicycle_lateral_accel_max_mps2", default=1.0, max=2.0
+            )
+        )
+        if bound is not None:
+            document.parameters.append(
+                DocumentParameter(
+                    name="bicycle_decel_max_mps2", default=bound / 2, max=bound
+                )
+            )
+        return document
+
+    @staticmethod
+    def _follow_run(entity: str, **kwargs: Any) -> Any:
+        from autoware_carla_scenario.actions import RoutingAction, RoutingMode
+        from autoware_carla_scenario.coordinate.poses import CarlaWorldPose
+        from autoware_carla_scenario.trajectory.model import (
+            Trajectory,
+            TrajectoryVertex,
+        )
+
+        line = Trajectory(
+            "line",
+            [
+                TrajectoryVertex(CarlaWorldPose(x, 0.0, 0.0, yaw=0.0), None)
+                for x in (0.0, 20.0)
+            ],
+        )
+        return RoutingAction(entity, trajectory=line, mode=RoutingMode.FOLLOW, **kwargs)
+
+    def test_the_bounds_are_the_max_of_each_kind_s_parameter(self) -> None:
+        from autoware_carla_scenario.declarative import road_user_decelerations
+
+        document = self._document_with_a_cyclist(4.0)
+        # The starter's vehicle bound, and the cyclist's: the max, not the
+        # default a case draws.
+        assert road_user_decelerations(document) == {"vehicle": 9.81, "bicycle": 4.0}
+
+    def test_a_road_user_s_run_is_bound_by_its_kind(self) -> None:
+        scenario = _scenario(document=self._document_with_a_cyclist(4.0))
+        cyclist, car, ego = (
+            self._follow_run("cyclist"),
+            self._follow_run("npc1"),
+            self._follow_run("ego"),
+        )
+        scenario._bound_end_braking("cyclist", cyclist)
+        scenario._bound_end_braking("npc1", car)
+        scenario._bound_end_braking("ego", ego)
+        assert cyclist.end_deceleration == 4.0
+        assert car.end_deceleration == 9.81
+        assert ego.end_deceleration is None
+
+    def test_a_tighter_bound_of_the_action_s_own_is_kept(self) -> None:
+        scenario = _scenario(document=self._document_with_a_cyclist(4.0))
+        tighter = self._follow_run("cyclist", end_deceleration=2.5)
+        looser = self._follow_run("cyclist", end_deceleration=6.0)
+        scenario._bound_end_braking("cyclist", tighter)
+        scenario._bound_end_braking("cyclist", looser)
+        assert tighter.end_deceleration == 2.5
+        assert looser.end_deceleration == 4.0
+
+    def test_a_kind_with_no_braking_bound_is_braked_as_before(self) -> None:
+        scenario = _scenario(document=self._document_with_a_cyclist(None))
+        run = self._follow_run("cyclist")
+        scenario._bound_end_braking("cyclist", run)
+        scenario._bound_end_braking(None, run)
+        scenario._bound_end_braking("nobody", run)
+        assert run.end_deceleration is None
+
+    def test_an_action_that_runs_no_trajectory_is_left_alone(self) -> None:
+        scenario = _scenario(document=self._document_with_a_cyclist(4.0))
+
+        class _NotARun:
+            end_deceleration = None
+
+            def bound_end_deceleration(self, deceleration: Any) -> None:
+                raise AssertionError("only a trajectory run is bound")
+
+        scenario._bound_end_braking("cyclist", _NotARun())

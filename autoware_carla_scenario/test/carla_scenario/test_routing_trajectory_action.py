@@ -9,6 +9,7 @@ decisions -- where it puts the vehicle, when, and when it says it is done.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import math
 from collections.abc import Iterator
@@ -1653,6 +1654,166 @@ class _Creeping(_Actor):
             heading = math.radians(self.yaw)
             self.speed = 0.5
             self.vx, self.vy = 0.5 * math.cos(heading), 0.5 * math.sin(heading)
+
+
+def _stronger_brakes(actor: _Actor, factor: float) -> None:
+    """Give *actor* brakes *factor* times what its physics control reads:
+    a vehicle the powertrain model misjudges."""
+    model = actor.powertrain
+    actor.powertrain = dataclasses.replace(
+        model,
+        wheel_brake_torques_nm=tuple(
+            factor * torque for torque in model.wheel_brake_torques_nm
+        ),
+    )
+
+
+class TestFollowStopsWithinItsBound:
+    """With an end_deceleration (the scenario's bound for its kind of road
+    user), the stop at the end is braked no harder than it."""
+
+    def _bounded(self, bound: float, **kwargs: Any) -> RoutingAction:
+        return _route(
+            "npc1",
+            _line(length=40.0, duration=None),
+            mode=RoutingMode.FOLLOW,
+            end_deceleration=bound,
+            **kwargs,
+        )
+
+    def test_it_brakes_no_harder_than_the_bound_and_stops_past_the_end(
+        self, moving: _Resumed
+    ) -> None:
+        """8 m/s at a 3 m/s² bound: no tick slows it harder, and it comes to
+        rest v²/2a = 10.7 m on from where it began to brake, not the 4.5 m
+        of full brake."""
+        action = self._bounded(3.0)
+        actor = moving.actor
+        worst, _, finished_at = _drive_to_the_end(action, actor, 12.0)
+        assert finished_at is not None
+        assert action.state is ActionState.COMPLETE
+        assert worst <= 3.0 * 1.001
+        assert actor.speed == 0.0
+        # Braked from the arrival band (1 m short of the end).
+        assert 39.0 + 8.0**2 / (2 * 3.0) - 0.5 < actor.x < 39.0 + 8.0**2 / 6.0 + 0.5
+        # At rest: held on full brake, which takes nothing more off.
+        assert (actor.control.throttle, actor.control.brake) == (0.0, 1.0)
+        assert actor.target_velocities == []
+        assert moving.resumed == 0
+
+    def test_it_stops_as_soon_as_the_bound_allows(self, moving: _Resumed) -> None:
+        """Braked at the bound, not under it: at rest within a tick or two of
+        v0 / a."""
+        action = self._bounded(4.0)
+        actor = moving.actor
+        world, elapsed, began = _World(), 0.0, None
+        while not action.finished and elapsed < 12.0:
+            action.tick(world, elapsed)
+            if began is None and action._braking_to_end:
+                began = elapsed
+            actor.step(_DT, driven=True)
+            elapsed += _DT
+        assert began is not None and action.finished
+        assert elapsed - began == pytest.approx(8.0 / 4.0, abs=3 * _DT)
+
+    def test_a_vehicle_the_model_misjudges_is_still_held_to_the_bound(
+        self, moving: _Resumed
+    ) -> None:
+        """Brakes half again as strong as the model reads: after the first
+        tick at the end (braked by the model alone), the brake is scaled down
+        to what gives the bound, to within 1 %."""
+        actor = moving.actor
+        _stronger_brakes(actor, 1.5)
+        action = self._bounded(3.0)
+        world, elapsed, slowed = _World(), 0.0, []
+        while not action.finished and elapsed < 12.0:
+            before, braking = actor.speed, action._braking_to_end
+            action.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            if braking and action._braking_to_end:
+                slowed.append((before - actor.speed) / _DT)
+            elapsed += _DT
+        assert action.finished
+        assert actor.speed == 0.0
+        assert max(slowed) <= 3.0 * 1.01
+
+    def test_a_bound_past_what_its_brakes_give_is_full_brake(
+        self, moving: _Resumed
+    ) -> None:
+        """A bound harder than the MKZ's 7 m/s²: braked as without one."""
+        action = self._bounded(20.0)
+        actor = moving.actor
+        world, elapsed = _World(), 0.0
+        while not action._braking_to_end and elapsed < 9.0:
+            action.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            elapsed += _DT
+        action.tick(world, elapsed)
+        assert (actor.control.throttle, actor.control.brake) == (0.0, 1.0)
+        _drive_to_the_end(action, actor, 3.0)
+        assert 40.0 < actor.x < 45.0
+
+    def test_taken_over_as_it_brakes_it_is_left_on_the_bounded_brake(
+        self, moving: _Resumed
+    ) -> None:
+        """An action taking it over mid-stop finds it on the brake that held
+        it to the bound, not on full brake."""
+        action = self._bounded(3.0)
+        actor = moving.actor
+        world, elapsed = _World(), 0.0
+        while not action._braking_to_end and elapsed < 9.0:
+            action.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            elapsed += _DT
+        action.tick(world, elapsed)
+        braked = actor.control.brake
+        assert 0.0 < braked < 1.0
+        action._stop_overridden(world, "another")
+        assert actor.control.brake == pytest.approx(braked)
+        assert action.finished
+
+    def test_one_that_never_comes_to_rest_ends_when_it_should_have_stopped(
+        self, moving: _Resumed, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Pushed along at 0.5 m/s: the run ends, left on the brake, once
+        braked v0 / a and two ticks from where it began to brake."""
+        creeping = _Creeping(speed=8.0)
+        moving.actor = creeping
+        action = self._bounded(3.0)
+        world, elapsed, began, arrived = _World(), 0.0, None, 0.0
+        while not action.finished and elapsed < 12.0:
+            if began is None:
+                arrived = creeping.speed
+            action.tick(world, elapsed)
+            if began is None and action._braking_to_end:
+                began = elapsed
+            creeping.step(_DT, driven=True)
+            elapsed += _DT
+        assert began is not None and action.finished
+        assert creeping.speed >= 0.5
+        assert elapsed - began == pytest.approx(arrived / 3.0 + 2 * _DT, abs=1.5 * _DT)
+        assert "still moving" in caplog.text
+
+    def test_no_bound_is_full_brake_as_before(self, moving: _Resumed) -> None:
+        action = _route(
+            "npc1", _line(length=40.0, duration=None), mode=RoutingMode.FOLLOW
+        )
+        assert action.end_deceleration is None
+        worst, _, _ = _drive_to_the_end(action, moving.actor, 9.0)
+        assert worst > 6.0
+        assert 40.0 < moving.actor.x < 45.0
+
+    @pytest.mark.parametrize("bound", [0.0, -1.0, math.nan, math.inf, True, "3"])
+    def test_a_bound_that_is_no_positive_number_is_refused(self, bound: Any) -> None:
+        with pytest.raises(ValueError, match="end_deceleration"):
+            self._bounded(bound)
+
+    def test_a_bound_is_set_and_cleared(self) -> None:
+        action = _route("npc1", _line(), mode=RoutingMode.FOLLOW)
+        action.bound_end_deceleration(2)
+        assert action.end_deceleration == 2.0
+        action.bound_end_deceleration(None)
+        assert action.end_deceleration is None
 
 
 class TestFollowBrakingAtTheEnd:

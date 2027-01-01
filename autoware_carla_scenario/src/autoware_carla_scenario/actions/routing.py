@@ -390,7 +390,13 @@ class RoutingAction(TrajectoryRun):
             when the run starts; ``driver``: its driver's).
         stop_at_end: Brake a vehicle to a stop where a ``follow`` or
             ``position`` run ends (default; ``follow``: on its own brakes,
-            a little past the end, the run ending once it is at rest).
+            a little past the end, the run ending once it is at rest, no
+            harder than *end_deceleration*).
+        end_deceleration: ``follow``: the hardest (m/s², > 0) a vehicle
+            is braked at to its stop at the end -- the scenario's bound for
+            its kind of road user, which a declarative scenario gives it
+            (``<kind>_decel_max_mps2``); ``None`` (default) brakes it on
+            full brake (see :class:`~._trajectory_run.TrajectoryRun`).
         stop_for_walkers: In ``follow`` mode, brake a vehicle for a walker
             in its way, as the TrafficManager would (default); ``False``
             drives it on along its route whatever is in its way (a test's
@@ -508,6 +514,7 @@ class RoutingAction(TrajectoryRun):
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
         lane_offset_m: Optional[float] = None,
+        end_deceleration: Optional[float] = None,
     ) -> None:
         # A name as text ("POSITION") is not DRIVER and matched no mode (#3296).
         mode = enum_setting("mode", RoutingMode, mode)
@@ -639,6 +646,7 @@ class RoutingAction(TrajectoryRun):
             initial_speed=initial_speed,
             acceleration=acceleration,
             stop_for_walkers=stop_for_walkers,
+            end_deceleration=end_deceleration,
         )
         self._goal = goal
         self._stop_at_goal = bool_setting("stop_at_goal", stop_at_goal)

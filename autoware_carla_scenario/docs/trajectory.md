@@ -424,10 +424,23 @@ which a plan that ends at the end of the path makes a correction spike), on
 every tick until it is at rest (below
 0.1 m/s), and the run ends once it is: braked from the speed it arrived at, it
 stops a little past the end, `v²/2a` on (about 4.5 m from 8 m/s at the 7 m/s²
-of the unit tests' MKZ), rather than stopping dead in one tick. A vehicle that
-does not come to rest (pushed, or its speed noisy) ends its run all the same
-after `max(2 s, v0 / 3 m/s² + 1 s)` of braking from the speed `v0` it arrived
-at, left on the brake, with a warning. While it brakes there the run still
+of the unit tests' MKZ), rather than stopping dead in one tick. On full brake,
+unless the run has an `end_deceleration` (m/s²): then it is braked no harder
+than that, on the brake the vehicle's powertrain model gives for it, scaled
+tick by tick by how hard the last one actually slowed it, and stops `v²/2a`
+on at that `a`, at rest once below `a × tick` (the full brake it is then
+left on takes no more off in its last tick). A declarative
+scenario gives every road user's run the bound its document sets for that
+kind of road user, the max of its `<kind>_decel_max_mps2` parameter (the
+same bound the STL driver is told other road users brake within); a kind
+with no such bound is braked on full brake. A vehicle that
+does not come to rest (pushed, or its speed noisy) ends its run all the same,
+left on the brake, with a warning: on full brake after
+`max(2 s, v0 / 3 m/s² + 1 s)` of braking from the speed `v0` it arrived at;
+within a bound `a`, after `v0 / min(a, full) + 2 ticks`, the time to stop at
+the least its brake gives (`full` the least its full brake gives, by the
+powertrain model), a tick on the model's brake before the correction and the
+tick that reads it at rest. While it brakes there the run still
 holds the vehicle's movement domain, but yields it: an action that fires to
 command the vehicle takes it over without `overrides` (no
 `ControlConflictError`), and the run ends as an arrived one does -- through
