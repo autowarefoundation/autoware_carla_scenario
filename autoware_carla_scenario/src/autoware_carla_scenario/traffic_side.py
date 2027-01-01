@@ -4,8 +4,10 @@ The one model of "a side named by the traffic" for the whole package (#3783):
 :class:`SideByTraffic` (``KERB`` / ``OFFSIDE``) and :meth:`SideByTraffic.resolve`,
 which turns one into ``"left"`` or ``"right"`` by the :class:`TrafficSide` --
 the side a lane's opposite traffic keeps to.  Lanelet2 placements, route
-searches, turn indicators and the OpenDRIVE lane helpers all resolve through
-it; none re-derives the left/right mapping.
+searches, turn indicators and the OpenDRIVE kerb-side helpers resolve
+through it.  ``utils.light_lanes`` and ``traffic.sumo.network`` still read an
+OpenDRIVE rule themselves: they take any rule but ``LHT`` for right-hand
+traffic, where :meth:`TrafficSide.from_opendrive_rule` refuses one.
 
 Documents keep their own spellings and are mapped onto the enum only where
 they are parsed (:meth:`SideByTraffic.parse`):
