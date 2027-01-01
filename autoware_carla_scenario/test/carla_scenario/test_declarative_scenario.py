@@ -1059,3 +1059,27 @@ class TestTheGateRecord:
         retitled = document.model_copy(deep=True)
         retitled.title = "Another"
         assert document_digest(document) != document_digest(retitled)
+
+
+@pytest.mark.parametrize(
+    ("driven_by", "stops"), [("autoware", True), ("autopilot", False)]
+)
+def test_an_autoware_ego_s_goal_is_where_it_stops(driven_by: str, stops: bool) -> None:
+    # Autoware stops at its goal: a driver standing in for it is shown the road
+    # ending there. An ego the TrafficManager drives is routed on through it.
+    from autoware_carla_scenario.authoring.models import GoalSpec
+    from autoware_carla_scenario.route.active import (
+        clear_scenario_route,
+        is_ego_stop,
+    )
+
+    document = new_document()
+    assert document.ego is not None
+    document.ego.driven_by = driven_by  # type: ignore[assignment]
+    document.ego.goal = GoalSpec(lanelet_id=183, s=40.0)
+    scenario = _scenario(document=document)
+    try:
+        scenario._prepare_route()
+        assert is_ego_stop(Lanelet2Pose(lanelet_id=183, s=40.0)) is stops
+    finally:
+        clear_scenario_route()
