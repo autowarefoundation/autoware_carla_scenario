@@ -57,6 +57,7 @@ from ..trajectory.model import (
     TrajectoryFollowingMode,
     TrajectoryTiming,
     TrajectoryVertex,
+    shifts_lanes,
 )
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..waypoint_arrival import WaypointArrival
@@ -438,7 +439,9 @@ class RoutingAction(TrajectoryRun):
             in ``driver`` mode, a *lane_offset_m* that is not a finite number
             (a boolean included), or given in a mode other than ``driver``, a
             *cross_factor* that is a boolean or outside 0..1, a *mode* that
-            names no :class:`RoutingMode`, or what
+            names no :class:`RoutingMode`, a lane shift
+            (:attr:`~autoware_carla_scenario.trajectory.RouteLanePose.lateral_speed`)
+            in ``driver`` mode, or what
             :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
@@ -582,6 +585,19 @@ class RoutingAction(TrajectoryRun):
                 f"{label}: a speed profile (acceleration, initial_speed) is "
                 "followed in follow or position mode; driver mode sets its "
                 "driver's target speed only"
+            )
+        if (
+            mode is RoutingMode.DRIVER
+            and trajectory is not None
+            and any(shifts_lanes(vertex.position) for vertex in trajectory.vertices)
+        ):
+            # Its driver changes lanes its own way: the shift's path is for
+            # a run that follows or places the entity on it.
+            raise ValueError(
+                f"{label}: a lane shift (lateral_speed, lateral_acceleration) "
+                "is drawn for an entity that follows or is placed along the "
+                "trajectory; in driver mode its driver changes lanes its own "
+                "way: choose follow or position mode, or drop the lateral bounds"
             )
         kept_offset: Optional[float] = None
         if lane_offset_m is not None:
