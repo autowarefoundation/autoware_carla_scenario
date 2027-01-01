@@ -1469,6 +1469,25 @@ def _signed_crime_measures() -> dict[str, type]:
             return None
         return None if heading is None else float(heading)
 
+    def across_lane(state: Any, heading: float, name: str) -> float:
+        # The component of a state's velocity or acceleration (its x and
+        # _y, the point mass's components in the frame) across the lane of
+        # *heading*, positive to the left as the curvilinear frame's d.
+        x = float(getattr(state, name))
+        y = float(getattr(state, f"{name}_y", 0.0) or 0.0)
+        return -x * math.sin(heading) + y * math.cos(heading)
+
+    def steer_clear(a_one_side: float, a_other_side: float) -> float:
+        # ALatReq's magnitude from Jansson's accelerations that put the ego
+        # just clear of the other on either side at TTC: the nearer side's,
+        # the lesser in magnitude.  Where both have the same sign, the ego's
+        # path already ends clear of the other (one drifting out of it, or
+        # offset by more than the two half widths): it needs none, where
+        # Jansson's formula would have it steer onto the other's edge.
+        if a_one_side * a_other_side >= 0.0:
+            return 0.0
+        return min(abs(a_one_side), abs(a_other_side))
+
     def ego_along(state: Any, heading: float, name: str) -> float:
         # CriMe's TTC reading of the ego: its magnitude, signed as its
         # first component, along the lane.
@@ -1701,7 +1720,9 @@ def _signed_crime_measures() -> dict[str, type]:
             # CriMe 0.4's, but reading the lane headings on the ego's lanelet
             # as _best_lanelet picks it (the one the frame was turned for)
             # rather than the first one found under the ego, which in a
-            # junction can be a turning connecting lanelet (#2211).
+            # junction can be a turning connecting lanelet (#2211), and with
+            # the lateral terms read across the lane, the other road user's
+            # offset from the ego among them (#3404, below).
             if not self.validate_update_states_log(vehicle_id, time_step, verbose):
                 return np.nan
             if self._except_obstacle_in_same_lanelet(expected_value=0.0, verbose=verbose):
@@ -1736,21 +1757,29 @@ def _signed_crime_measures() -> dict[str, type]:
                     # lateral acceleration avoids it.
                     self.value = math.inf
                     return self.value
-                a_obj_lat = math.sqrt(
-                    state_other.acceleration_y**2 + state_other.acceleration**2
-                ) * math.sin(other_orientation)
-                # CriMe's, ego to ego, kept as it is.
-                d_rel_lat = utils_sol.compute_clcs_distance(
-                    self.clcs, state.position, state.position
-                )[1]
-                v_rel_lat = (
-                    math.sqrt(state_other.velocity**2 + state_other.velocity_y**2)
-                    * math.sin(other_orientation)
-                    - math.sqrt(state.velocity**2 + state.velocity_y**2)
-                ) * math.sin(ego_orientation)
-                self.value = min(
-                    abs(self._compute_a_lat(a_obj_lat, d_rel_lat, v_rel_lat, ttc, "left")),
-                    abs(self._compute_a_lat(a_obj_lat, d_rel_lat, v_rel_lat, ttc, "right")),
+                # Jansson's (2005, Sec. 5.3.8), the formula CriMe cites,
+                # with each term across the lane (#3404): the other road
+                # user's offset from the ego (CriMe measures the ego from
+                # itself, 0), and the lateral velocity and the other's
+                # lateral acceleration as the components of the state's
+                # vectors across the lane where each is (CriMe scales their
+                # magnitudes by the sine of the lane's heading, which is
+                # about 0 in the turned frame, so both vanished here).
+                try:
+                    d_rel_lat = utils_sol.compute_clcs_distance(
+                        self.clcs, state.position, state_other.position
+                    )[1]
+                except ValueError:
+                    # Out of the reference path's domain: far away.
+                    self.value = 0.0
+                    return self.value
+                a_obj_lat = across_lane(state_other, other_orientation, "acceleration")
+                v_rel_lat = across_lane(state_other, other_orientation, "velocity") - across_lane(
+                    state, ego_orientation, "velocity"
+                )
+                self.value = steer_clear(
+                    self._compute_a_lat(a_obj_lat, d_rel_lat, v_rel_lat, ttc, "left"),
+                    self._compute_a_lat(a_obj_lat, d_rel_lat, v_rel_lat, ttc, "right"),
                 )
             if self.value != math.inf:
                 self.value = utils_gen.int_round(self.value, 2)

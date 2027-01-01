@@ -1424,6 +1424,23 @@ a few metres before a truck at 2.2 m/s over a ramp squeezed to 6 m, the ego
 arrived yawed against a route-aligned footprint and crept by short of the
 side margin (#4193).
 
+Too close from rest, no pass gets by, and the driver has no reverse gear to
+make more room (`no_reverse`). The ego's and the obstacle's discs
+(`collision_free`; 0.6 m of `collision_margin_m` in #4208) asked for some 0.3
+m more than their boxes, and from rest too close behind the obstacle no move a
+car can steer forward, even at full lock, keeps them apart: every moving plan
+breaks `collision_free`, the standing plan wins, and the ego stands behind the
+obstacle for good, the stall widening its shift as far as
+`passing.max_shift_m` to no avail (a wider shift only needs a longer move).
+Behind an 8.0 x 2.9 m truck parked 0.65 m off the lane centre, a 4.55 x 2.10 m
+car gets round from rest with its rig 7.6 m behind the truck's rear and stands
+from 7.4 m or less; coming up at 6.85 m/s, the core's plan stops it 7.75 m
+back, but a CARLA car braking at some 4.5 m/s^2 stopped at 6.44 m and timed
+out (#4208). A scenario that stops its ego behind a stopped vehicle -- or sets
+the vehicle down close ahead of it -- should leave the stopping distance from
+the ego's speed plus that room from rest between them: for this truck at 6.85
+m/s, its rear some 13 m or more ahead of the ego's rig.
+
 The road a pass is kept on goes on across an unmapped painted area between
 lanelets, up to `road_bridge_m` (2.5 m) wide, to the road beyond it: where
 the road as read cuts a shift back, the policy asks the map again past that

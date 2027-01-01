@@ -86,6 +86,28 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
+## `crime_a_lat_req_mps2` and `crime_stn` read the road user's lateral offset and motion
+
+`crime_a_lat_req_mps2` (CriMe's ALatReq), and `crime_stn` derived from it,
+depended on TTC and the two road users' widths alone: CriMe 0.4 measures the
+lateral distance from the ego to itself, and the worker's turned frame
+zeroed the lateral velocity and acceleration (#3404). The worker now
+computes the formula CriMe cites (Jansson 2005, Sec. 5.3.8) with the other
+road user's offset from the ego and the lateral velocity and acceleration
+across the lane ([CommonRoad metrics](metrics.md#commonroad-metrics)), so
+the values change wherever the road user ahead is off the ego's line or
+moving across the lane.
+
+- **Off-centre**: a car stopped 30 m ahead of an ego at 10 m/s (TTC 2.55 s)
+  reads 0.55 m/s^2 centred, as before, but 0.18 m/s^2 1.2 m to either side
+  (it was 0.55): the ego steers clear on the near side.
+- **Moving across the lane**: drifting right at 0.3 m/s, the same car reads
+  0.32 m/s^2; one that leaves the ego's path by TTC (drifting right at
+  2 m/s) reads `0`.
+- **Conditions and sweeps**: a threshold on either metric, or a `max` read
+  over a run, may now hold on other frames; re-check results you compare
+  with earlier releases.
+
 ## A turn pocket before an intersection is outside the junction
 
 Autoware tags a turn pocket or turn-only lane before an intersection with
