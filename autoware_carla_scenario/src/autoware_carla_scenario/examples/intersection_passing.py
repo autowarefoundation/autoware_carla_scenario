@@ -100,9 +100,9 @@ def _is_junction_lanelet(lanelet_id: int) -> bool:
 
 def _junction_turn(lanelet_id: int) -> Optional[str]:
     """The lanelet's ``turn_direction`` tag as the map has it (``"left"``,
-    ``"right"``, ``"straight"``), or ``None`` for a lanelet with none -- one
-    not in a junction
-    (:func:`~autoware_carla_scenario.lanelet_junction.is_junction_lanelet`)."""
+    ``"right"``, ``"straight"``), or ``None`` for an untagged lanelet
+    (:func:`~autoware_carla_scenario.lanelet_junction.is_junction_lanelet`
+    reads a tagged one as in a junction)."""
     attributes = (
         MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id].attributes
     )
@@ -120,43 +120,59 @@ def check_turn_matches_route(
 
     The ego drives ``expected_route_lanelet_ids`` (#4617), so
     ``turn_direction`` -- what the indicator checks judge the turn by -- has
-    to be the movement of the junction it takes: the ``turn_direction`` tag of
-    the route's first junction lanelet (*junction_turn* reads a lanelet's tag,
-    ``None`` for an untagged one), the junction those checks measure from.
+    to be the movement of the junction it takes first: that junction is the
+    route's first run of consecutive tagged lanelets (*junction_turn* reads a
+    lanelet's ``turn_direction`` tag, ``None`` for an untagged one), the one
+    those checks measure from.  A junction may be drawn as a chain of tagged
+    lanelets -- a short ``straight`` one into the ``right`` one that turns,
+    say -- so the config is accepted when *any* lanelet of that run carries
+    the configured direction, and refused only when none does.
     ``"straight"`` is a movement like the others, matched against a
     ``straight`` tag.  ``None`` names no movement, and no check judges one, so
     it is never refused; nor is a route with no tagged lanelet, which names no
     movement to compare against (logged).
 
     Raises:
-        ValueError: If *turn_direction* is not the junction lanelet's tag,
-            naming the lanelet and both directions.
+        ValueError: If no lanelet of that run is tagged *turn_direction*,
+            listing the run's lanelets and their tags.
     """
     if turn_direction is None:
         return
     ids = [int(i) for i in route_lanelet_ids]
-    tagged = next(
-        ((i, turn) for i in ids if (turn := junction_turn(i)) is not None), None
-    )
-    if tagged is None:
+    run: list[tuple[int, str]] = []
+    for lanelet_id in ids:
+        tag = junction_turn(lanelet_id)
+        if tag is not None:
+            run.append((lanelet_id, tag))
+        elif run:
+            break
+    if not run:
         logger.info(
             "scenario.expected_route_lanelet_ids %s has no lanelet with a "
-            "turn_direction tag (none in a junction): turn_direction %r is not "
-            "checked against the map",
+            "turn_direction tag: turn_direction %r is not checked against the "
+            "map",
             ids,
             turn_direction,
         )
         return
-    lanelet_id, tag = tagged
-    if tag != turn_direction:
-        raise ValueError(
-            f"scenario.turn_direction is {turn_direction!r}, but the junction "
-            f"lanelet {lanelet_id} of scenario.expected_route_lanelet_ids {ids} "
-            f"is tagged turn_direction {tag!r} on the map: the ego drives the "
-            "route, so the indicator checks would judge the wrong turn. Set "
-            f"scenario.turn_direction to {tag!r}, or route through a "
-            f"{turn_direction!r} junction lanelet."
-        )
+    tags = [tag for _, tag in run]
+    if turn_direction in tags:
+        return
+    shown_run = ", ".join(f"{i} ({tag!r})" for i, tag in run)
+    choices = list(dict.fromkeys(tags))
+    fix = (
+        repr(choices[0])
+        if len(choices) == 1
+        else "one of " + ", ".join(repr(c) for c in choices)
+    )
+    raise ValueError(
+        f"scenario.turn_direction is {turn_direction!r}, but no lanelet of the "
+        f"first junction of scenario.expected_route_lanelet_ids {ids} is tagged "
+        f"turn_direction {turn_direction!r} on the map: its lanelets are tagged "
+        f"{shown_run}. The ego drives the route, so the indicator checks would "
+        f"judge the wrong turn. Set scenario.turn_direction to {fix}, or route "
+        f"through a {turn_direction!r} junction lanelet."
+    )
 
 
 #: The indicator a turn is signalled with.
