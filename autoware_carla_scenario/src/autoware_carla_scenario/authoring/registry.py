@@ -1649,6 +1649,98 @@ register_action_spec(
     )
 )
 
+register_action_spec(
+    ActionSpec(
+        type_id="reverse",
+        title="Reverse",
+        category="Vehicle / Motion",
+        builder="build_reverse_action",
+        target="..actions:ReverseAction",
+        argmap=(("distance_m", "distance"), ("speed_ms", "speed")),
+        visual_kind="continuous",
+        builds=(
+            BuiltArgument(
+                kwarg="path",
+                target="..actions.reverse:reverse_path",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("path_source", "path_source"),
+                            ("vertices", "vertices"),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        fields=(
+            FieldSpec(
+                name="distance_m",
+                label="Distance",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=5.0,
+                unit="m",
+                help=(
+                    "How far to back up, along the path it takes (at its "
+                    "offset from the lane's centre); the card ends once it "
+                    "is covered."
+                ),
+            ),
+            FieldSpec(
+                name="speed_ms",
+                label="Speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=1.5,
+                unit="m/s",
+                help="How fast to back up.",
+            ),
+            FieldSpec(
+                name="path_source",
+                label="Path",
+                kind="select",
+                default="lane",
+                required=False,
+                options=(
+                    SelectOption("lane", "Back along its lane"),
+                    SelectOption("vertices", "Through vertices (map frame)"),
+                ),
+                help=(
+                    "Its lane: back along the lane it is on, keeping its "
+                    "offset from the centre and its heading to the lane (the "
+                    "way the lane goes, if it faces against it). "
+                    "Vertices: from where it stands through the points below "
+                    "-- out of a parking space or a driveway onto the road."
+                ),
+            ),
+            FieldSpec(
+                name="vertices",
+                label="Vertices",
+                kind="trajectory",
+                default=None,
+                required=False,
+                help=(
+                    "One point per line, x, y[, yaw] in the map frame (m, "
+                    "rad), backed through in order from where the vehicle "
+                    "stands; they lie behind it (one ahead turns it round).  A "
+                    "yaw is the way it faces there (the lane's, at the last "
+                    "point); empty faces away from the way it goes.  Ignored "
+                    "backing along the lane."
+                ),
+            ),
+        ),
+        description=(
+            "Back a vehicle up for a distance at a speed, in reverse gear "
+            "with its reverse lights on, from where it stands when the card "
+            "starts: along its lane, or through points written out.  It keeps "
+            "facing the way it faced, and is placed along the path (as a "
+            "Position route is) rather than driven on its own pedals.  The "
+            "card ends once the distance is covered, the vehicle stopped on "
+            "the brake there."
+        ),
+    )
+)
+
 _BACKGROUND_CONSTRAINTS_HELP = (
     "Lanelet constraints, as a sweep writes them, in one line of YAML: "
     "a list, every item of which has to hold."

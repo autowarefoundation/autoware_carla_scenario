@@ -28,6 +28,7 @@ from .turn_indicator import TurnIndicatorAction
 from .vehicle_lights import VehicleLightsAction
 from .background_traffic import TrafficSinkAction, TrafficSourceAction
 from .replay_traffic import ReplayTrafficAction
+from .reverse import ReverseAction
 from .traffic_parameters import TrafficParametersAction
 from .walk_straight import WalkStraightAction
 
@@ -50,6 +51,7 @@ __all__ = [
     "PerceptionFaultInjectionAction",
     "PlayMotionAction",
     "ReplayTrafficAction",
+    "ReverseAction",
     "RoutingAction",
     "RoutingMode",
     "SetSpeedAction",

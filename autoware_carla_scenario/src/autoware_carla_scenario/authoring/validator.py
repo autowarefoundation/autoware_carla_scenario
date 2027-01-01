@@ -1292,6 +1292,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_ecu_send(out, path, node)
     if node.type == "routing":
         _check_routing(out, path, node)
+    if node.type == "reverse":
+        _check_reverse(out, path, node)
     if node.type == "spawn":
         _check_spawn(out, path, node)
     if node.type in ("spawn", "despawn"):
@@ -1440,6 +1442,34 @@ def _vertex_count(node: ActionNode) -> Optional[int]:
     except ValueError:
         return 0
     return None
+
+
+def _check_reverse(out: _Collector, path: str, node: ActionNode) -> None:
+    """Check a *Reverse* card's path: backing through vertices needs one
+    (the path starts where the vehicle stands, and goes on through them),
+    and backing along the lane reads none, so vertices written then are
+    ignored (a warning)."""
+    vertices = node.params.get("vertices")
+    if _value(node, "path_source") != "vertices":
+        if not _is_blank(vertices) and vertices != []:
+            out.warn(
+                f"{path}.vertices",
+                "Backing along the lane reads no vertices: these are "
+                "ignored. Choose Through vertices to back through them.",
+                node.id,
+            )
+        return
+    if _vertex_count(node) != 0:
+        return
+    try:
+        parse_vertices(vertices)
+    except ValueError:
+        return  # said against the field itself
+    out.error(
+        f"{path}.vertices",
+        "Backing through vertices needs at least one vertex to back to.",
+        node.id,
+    )
 
 
 def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
@@ -2937,19 +2967,29 @@ def _paces_by_speed(action: ActionNode) -> bool:
     )
 
 
+def _speed_paced_actors(document: ScenarioDocument) -> set[str]:
+    """The actors a card moves along a path paced by a speed: a *Set Goal*
+    card in Follow or Position mode, untimed and ungated, or a *Reverse*
+    card (a Position run at its speed), which a *Change Path Speed* or an
+    *Arrive Together* card can retime."""
+    return {
+        str(action.actor)
+        for action in document.actions
+        if action.actor is not None
+        and (
+            action.type == "reverse"
+            or (action.type == "routing" and _paces_by_speed(action))
+        )
+    }
+
+
 def _check_path_speed_cards(out: _Collector, document: ScenarioDocument) -> None:
     """A *Change Path Speed* card retimes the path run of a *Set Goal* card
     on the same entity (``FollowSpeedAction``): one on an entity no such card
     drives along a speed-paced path -- Follow or Position mode, untimed and
     ungated -- only warns at run time and changes nothing.  A warning here:
     which card holds the entity when it fires is the run's to say."""
-    pacing = {
-        str(action.actor)
-        for action in document.actions
-        if action.type == "routing"
-        and action.actor is not None
-        and _paces_by_speed(action)
-    }
+    pacing = _speed_paced_actors(document)
     for index, action in enumerate(document.actions):
         if action.type != "follow_speed" or action.actor is None:
             continue
@@ -2998,13 +3038,7 @@ def _check_arrive_together_cards(out: _Collector, document: ScenarioDocument) ->
     card (a warning: the run waits for one), and offsets only where they are
     read (a warning).  Route poses are checked against the route search with
     the other route rows (:func:`validate_document`)."""
-    pacing = {
-        str(action.actor)
-        for action in document.actions
-        if action.type == "routing"
-        and action.actor is not None
-        and _paces_by_speed(action)
-    }
+    pacing = _speed_paced_actors(document)
     for index, action in enumerate(document.actions):
         if action.type != "arrive_together":
             continue

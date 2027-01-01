@@ -914,6 +914,89 @@ pedestrian, a CPTA-style pedestrian on a turning VUT's exit road) are
 written out in
 [Logical Scenarios from Routes](logical_scenarios.md#arriving-together-timing-a-road-user-to-reach-its-point-when-another-reaches-its-own).
 
+### Backing up: `ReverseAction`
+
+A vehicle backing out in front of or behind the ego -- out of a parking
+space, a driveway, or back along its lane -- is a **Reverse** card
+(`type: reverse`; `ReverseAction(entity_name, distance, speed, ...)`). It
+backs the vehicle up `distance_m` metres at `speed_ms` m/s (both above zero)
+from where it stands when the card fires, and the card ends once the
+distance is covered. The vehicle keeps facing the way it faced: it travels
+backwards and does not turn round.
+
+```yaml
+- id: car_backs_out
+  type: reverse
+  actor: car
+  params: {distance_m: 8.0, speed_ms: 1.5}
+  trigger:
+    type: entity_distance
+    params: {source: car, target: ego, rule: less_than, distance: 25.0}
+```
+
+The path is, by `path_source`,
+
+- `lane` (the default): back along the lane the vehicle is on, through the
+  lanelets before it (the lane that leads in, as a lane-relative vertex with
+  a negative `ds` goes), a vertex every metre so it keeps to a bend, at the
+  vehicle's own offset from the centreline and its own heading to the lane:
+  a vehicle standing angled to its lane stays as angled all the way back. A
+  vehicle facing against its lane (a one-way road or parking aisle, stood
+  the wrong way round) backs the way the lane goes, still against the way it
+  faces. `distance_m` is measured along the path the vehicle takes -- at its
+  offset, so round a bend it is not the centreline's distance. A lane that
+  ends behind the vehicle short of it is an error when the card fires,
+  saying how far back the lane ends and how much of `distance_m` is left;
+- `vertices`: from where the vehicle stands through the map-frame points
+  `vertices` lists (`x, y[, yaw]`, straight legs between them), in order --
+  out of a parking space onto the road. The points are to lie behind the
+  vehicle: a first point ahead of it (the first leg within 90 degrees of the
+  way it faces) turns it round, and the run warns so. A point with a `yaw` is where the
+  vehicle faces that way (the lane's, at the last point), and it turns
+  towards it along the way; a point without one faces away from the way the
+  path goes there. The path is cut at `distance_m`; one shorter ends the run
+  at its end, with a warning.
+
+```yaml
+# Back out of a bay beside the road, ending in the lane facing along it.
+- id: car_leaves_bay
+  type: reverse
+  actor: car
+  params:
+    distance_m: 9.0
+    speed_ms: 1.2
+    path_source: vertices
+    vertices:
+    - [81240.0, 50120.0]
+    - [81244.0, 50114.0, 1.57]
+```
+
+It is a trajectory run in `position` mode, as a `position` route is: the
+vehicle is placed along the path every tick at the speed, its velocity
+pointing backwards, with its controls in reverse gear (`reverse=True`, no
+throttle, no brake) and its reverse lights (CARLA's
+`VehicleLightState.Reverse`, the other lights as they are) on. The
+controller behind `follow` mode drives forward gear only, so the vehicle is
+not driven backwards on its own pedals. At the end it stands there with its
+velocity zeroed, on the brake, out of reverse, its reverse lights back as
+they were before the card (off, unless something else had them on). An
+`until` condition (Python) or another card overriding it ends the run
+sooner, and the vehicle is stopped and handed back to its traffic backend, as
+a route's is. A repeating card (`once: false`) starts each run from where
+the vehicle then stands. It is for a vehicle: a pedestrian is refused (a
+document error, and at run time one warning), and so is an ego its own
+stack drives. With `path_source: lane`, vertices written in the card are
+ignored, and the validator warns so.
+
+Its run is paced by its speed, as an untimed `position` route's is, so the
+cards that retime such a route retime it too: a **Change Path Speed** card
+(`type: follow_speed`) ramps its pace to another speed, or to 0, which stops
+the vehicle where it is on its path and holds it there (the card then runs
+until its `until`, or the end of the scenario, since the distance is never
+covered); an **Arrive Together** card (`type: arrive_together`) times it to
+reach its point when its partner reaches its own. See
+[Speed profiles](#speed-profiles-accelerating-and-braking-along-the-path).
+
 ### When a road user leaves: `DespawnAction`
 
 A route's end is where the road user's recording ends, but its driver does not
