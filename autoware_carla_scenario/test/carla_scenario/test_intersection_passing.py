@@ -94,6 +94,14 @@ class _Turn:
             turn = config.get("turn_direction")
             tags = {411: turn} if junction and turn is not None else {}
         monkeypatch.setattr(module, "_junction_turn", tags.get)
+        # The run's movement by the framework's own rule, over these tags.
+        tagged = tags
+        features = SimpleNamespace(turn=lambda i: tagged.get(i) or "")
+        monkeypatch.setattr(
+            module,
+            "_run_movement",
+            lambda ids: module.junction_turn(features, list(ids)),  # type: ignore[arg-type]
+        )
         monkeypatch.setattr(
             module,
             "route_road_ids",
@@ -616,11 +624,10 @@ def test_a_turn_the_route_does_not_take_is_refused(
 ) -> None:
     with pytest.raises(
         ValueError,
-        match=rf"^scenario\.turn_direction is '{direction}', but no lanelet of "
-        rf"the first junction of scenario\.expected_route_lanelet_ids "
-        rf"\[502, 193\] is tagged turn_direction '{direction}' on the map: its "
-        rf"lanelets are tagged 502 \('{tag}'\)\. .* Set scenario\.turn_direction "
-        rf"to '{tag}', or route",
+        match=rf"^scenario\.turn_direction is '{direction}', but the first "
+        rf"junction of scenario\.expected_route_lanelet_ids \[502, 193\] -- "
+        rf"lanelets 502 \('{tag}'\) -- makes the movement '{tag}'\. .* Set "
+        rf"scenario\.turn_direction to '{tag}', or route",
     ):
         _Turn(
             monkeypatch,
@@ -642,7 +649,7 @@ def test_the_first_junction_lanelet_of_the_route_is_the_one_compared(
         turn_direction="right",
     )
     assert turn.scenario.goal_pose == Lanelet2Pose(lanelet_id=207, s=0.0)
-    with pytest.raises(ValueError, match=r"tagged 502 \('right'\)\. "):
+    with pytest.raises(ValueError, match=r"lanelets 502 \('right'\) -- makes"):
         _Turn(
             monkeypatch,
             route=(502, 193, 411, 207),
@@ -712,16 +719,18 @@ def test_each_shipped_config_s_turn_is_its_route_s(fixture_map: Any, name: str) 
         scenario["turn_direction"],
         scenario["expected_route_lanelet_ids"],
         module._junction_turn,
+        module._run_movement,
     )
 
 
 # --- A junction drawn as a chain of tagged lanelets ---
 
 
-def test_any_lanelet_of_the_first_tagged_run_may_carry_the_turn(
+def test_a_straight_lanelet_into_a_turn_is_that_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A short straight lanelet into the one that turns is one junction."""
+    """A short straight lanelet into the one that turns is one junction, and
+    its movement is the turn."""
     turn = _Turn(
         monkeypatch,
         route=(1, 600, 502, 193),
@@ -731,24 +740,63 @@ def test_any_lanelet_of_the_first_tagged_run_may_carry_the_turn(
     assert [p.lanelet_id for p in turn.scenario.waypoint_poses] == [600, 502]
 
 
-def test_a_turn_in_no_lanelet_of_the_run_is_refused_listing_its_tags(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("direction", ["straight", "left"])
+def test_a_direction_the_run_does_not_make_is_refused_naming_its_movement(
+    monkeypatch: pytest.MonkeyPatch, direction: str
 ) -> None:
+    """A straight lanelet into a right one is a right turn: ``straight`` would
+    switch every indicator check off."""
     with pytest.raises(
         ValueError,
-        match=r"its lanelets are tagged 600 \('straight'\), 502 \('right'\)\. "
-        r".* Set scenario\.turn_direction to one of 'straight', 'right', or route",
+        match=r"lanelets 600 \('straight'\), 502 \('right'\) -- makes the "
+        r"movement 'right'\. .* Set scenario\.turn_direction to 'right', or route",
     ):
         _Turn(
             monkeypatch,
             route=(600, 502, 193),
             tags={600: "straight", 502: "right"},
-            turn_direction="left",
+            turn_direction=direction,
         )
 
 
-#: The fixture map's junctions drawn as a chain of tagged lanelets: the chain,
-#: the lane it leads onto, and the turn it makes.
+def test_an_all_straight_run_is_straight(monkeypatch: pytest.MonkeyPatch) -> None:
+    turn = _Turn(
+        monkeypatch,
+        route=(600, 460, 265),
+        tags={600: "straight", 460: "straight"},
+        turn_direction="straight",
+    )
+    assert [p.lanelet_id for p in turn.scenario.waypoint_poses] == [600, 460]
+
+
+@pytest.mark.parametrize("direction", ["left", "right", "straight"])
+def test_a_run_that_turns_both_ways_is_refused(
+    monkeypatch: pytest.MonkeyPatch, direction: str
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"lanelets 600 \('left'\), 502 \('right'\) -- turns both ways "
+        r"\(movement 'mixed'\)",
+    ):
+        _Turn(
+            monkeypatch,
+            route=(600, 502, 193),
+            tags={600: "left", 502: "right"},
+            turn_direction=direction,
+        )
+
+
+def test_no_turn_direction_is_not_refused_on_a_mixed_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Turn(monkeypatch, route=(600, 502, 193), tags={600: "left", 502: "right"})
+
+
+#: The fixture map's junctions drawn as a chain of tagged lanelets -- a
+#: ``straight`` lanelet and one that turns, in either order (554 turns left
+#: into the straight 3001220) -- then the lanelet after, and the movement the
+#: chain makes.  On three of them that third lanelet is tagged with the turn
+#: too and is part of the chain; after 3001220 it is the untagged lane out.
 _CHAINS = [
     ((554, 3001220, 579), "left"),
     ((3002028, 3002147, 3002088), "left"),
@@ -763,15 +811,24 @@ def test_the_fixture_map_s_chained_turns_are_accepted(
 ) -> None:
     tags = [module._junction_turn(i) for i in route[:2]]
     assert sorted(t for t in tags if t is not None) == sorted([turn, "straight"])
-    module.check_turn_matches_route(turn, list(route), module._junction_turn)
-    # Going straight is a movement of that run too.
-    module.check_turn_matches_route("straight", list(route), module._junction_turn)
+    module.check_turn_matches_route(
+        turn, list(route), module._junction_turn, module._run_movement
+    )
 
 
 @pytest.mark.parametrize(("route", "turn"), _CHAINS, ids=[str(r) for r, _ in _CHAINS])
-def test_the_fixture_map_s_chained_turns_refuse_the_other_side(
-    fixture_map: Any, route: tuple[int, ...], turn: str
+@pytest.mark.parametrize("wrong", ["straight", "opposite"])
+def test_the_fixture_map_s_chained_turns_refuse_straight_and_the_other_side(
+    fixture_map: Any, route: tuple[int, ...], turn: str, wrong: str
 ) -> None:
-    other = "right" if turn == "left" else "left"
-    with pytest.raises(ValueError, match=rf"its lanelets are tagged {route[0]} "):
-        module.check_turn_matches_route(other, list(route), module._junction_turn)
+    other = (
+        "straight" if wrong == "straight" else ("right" if turn == "left" else "left")
+    )
+    with pytest.raises(
+        ValueError,
+        match=rf"lanelets {route[0]} \('(straight|{turn})'\), .* makes the movement "
+        rf"'{turn}'\. .* Set scenario\.turn_direction to '{turn}'",
+    ):
+        module.check_turn_matches_route(
+            other, list(route), module._junction_turn, module._run_movement
+        )

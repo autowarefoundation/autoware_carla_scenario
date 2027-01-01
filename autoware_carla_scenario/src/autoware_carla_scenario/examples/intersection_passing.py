@@ -17,8 +17,9 @@ the lane it takes through the junction is its driver's (an Autoware ego plans
 the route's, a TrafficManager ego picks the connector inside the junction
 itself).  The optional ``turn_direction`` (``"left"`` / ``"right"`` /
 ``"straight"``) names the movement, which the indicator checks below judge; it
-does not steer, and it must be the ``turn_direction`` tag of the route's
-junction lanelet (:func:`check_turn_matches_route`).  An optional
+does not steer, and it must be the movement of the route's first junction
+-- its first run of tagged lanelets, read as the framework's route search
+reads it (:func:`check_turn_matches_route`).  An optional
 ``min_speed_kmh`` adds a :class:`~autoware_carla_scenario.SpeedCondition` fail
 condition.
 
@@ -85,6 +86,7 @@ from autoware_carla_scenario.lanelet_junction import TURN_DIRECTION_TAG
 from autoware_carla_scenario.coordinate import MapManager, route_road_ids
 from autoware_carla_scenario.metrics import STEERING_REVERSALS, TURN_INDICATOR_CHANGES
 from autoware_carla_scenario.odd import lanelet_in_junction
+from autoware_carla_scenario.route.geometry import junction_turn
 from .configs import IntersectionPassingConfig
 
 logger = logging.getLogger(__name__)
@@ -111,37 +113,52 @@ def _junction_turn(lanelet_id: int) -> Optional[str]:
     return str(attributes[TURN_DIRECTION_TAG])
 
 
+def _run_movement(lanelet_ids: Sequence[int]) -> str:
+    """The movement a run of junction lanelets makes, as the framework's route
+    search reads it (:func:`~autoware_carla_scenario.route.geometry.junction_turn`):
+    ``"straight"``, the one non-straight tag, or ``"mixed"``."""
+    manager = MapManager.get_instance()
+    layer = manager.lanelet_map.laneletLayer
+    return junction_turn(manager.features, [layer[int(i)] for i in lanelet_ids])
+
+
 def check_turn_matches_route(
     turn_direction: Optional[str],
     route_lanelet_ids: Sequence[int],
-    junction_turn: Callable[[int], Optional[str]],
+    junction_tag: Callable[[int], Optional[str]],
+    run_movement: Callable[[Sequence[int]], str],
 ) -> None:
     """Refuse a ``turn_direction`` that is not the route's movement.
 
     The ego drives ``expected_route_lanelet_ids`` (#4617), so
     ``turn_direction`` -- what the indicator checks judge the turn by -- has
-    to be the movement of the junction it takes first: that junction is the
-    route's first run of consecutive tagged lanelets (*junction_turn* reads a
-    lanelet's ``turn_direction`` tag, ``None`` for an untagged one), the one
-    those checks measure from.  A junction may be drawn as a chain of tagged
+    to be the movement of the junction it takes first: the route's first run
+    of consecutive tagged lanelets (*junction_tag* reads a lanelet's
+    ``turn_direction`` tag, ``None`` for an untagged one), the one those
+    checks measure from.  A junction may be drawn as a chain of tagged
     lanelets -- a short ``straight`` one into the ``right`` one that turns,
-    say -- so the config is accepted when *any* lanelet of that run carries
-    the configured direction, and refused only when none does.
-    ``"straight"`` is a movement like the others, matched against a
-    ``straight`` tag.  ``None`` names no movement, and no check judges one, so
-    it is never refused; nor is a route with no tagged lanelet, which names no
-    movement to compare against (logged).
+    say -- so the run's movement is what *run_movement* reads off the whole
+    run, the framework's rule
+    (:func:`~autoware_carla_scenario.route.geometry.junction_turn`):
+    ``straight`` only when every lanelet is, else its one non-straight tag,
+    else ``mixed``.  The config is accepted only when ``turn_direction`` is
+    that movement: ``straight`` on a turning chain would switch every
+    indicator check off.  A ``mixed`` run, turning both ways, is no movement
+    ``turn_direction`` can name, and is refused.  ``None`` names no movement,
+    and no check judges one, so it is never refused; nor is a route with no
+    tagged lanelet, which names no movement to compare against (logged).
 
     Raises:
-        ValueError: If no lanelet of that run is tagged *turn_direction*,
-            listing the run's lanelets and their tags.
+        ValueError: If *turn_direction* is not the run's movement, or the run
+            is ``mixed``, naming the run's lanelets, their tags and its
+            movement.
     """
     if turn_direction is None:
         return
     ids = [int(i) for i in route_lanelet_ids]
     run: list[tuple[int, str]] = []
     for lanelet_id in ids:
-        tag = junction_turn(lanelet_id)
+        tag = junction_tag(lanelet_id)
         if tag is not None:
             run.append((lanelet_id, tag))
         elif run:
@@ -155,23 +172,26 @@ def check_turn_matches_route(
             turn_direction,
         )
         return
-    tags = [tag for _, tag in run]
-    if turn_direction in tags:
+    movement = run_movement([i for i, _ in run])
+    if movement == turn_direction:
         return
     shown_run = ", ".join(f"{i} ({tag!r})" for i, tag in run)
-    choices = list(dict.fromkeys(tags))
-    fix = (
-        repr(choices[0])
-        if len(choices) == 1
-        else "one of " + ", ".join(repr(c) for c in choices)
+    where = (
+        f"the first junction of scenario.expected_route_lanelet_ids {ids} -- "
+        f"lanelets {shown_run}"
     )
+    if movement == "mixed":
+        raise ValueError(
+            f"scenario.turn_direction is {turn_direction!r}, but {where} -- "
+            "turns both ways (movement 'mixed'), which no turn_direction "
+            "names. Route through a junction that turns one way."
+        )
     raise ValueError(
-        f"scenario.turn_direction is {turn_direction!r}, but no lanelet of the "
-        f"first junction of scenario.expected_route_lanelet_ids {ids} is tagged "
-        f"turn_direction {turn_direction!r} on the map: its lanelets are tagged "
-        f"{shown_run}. The ego drives the route, so the indicator checks would "
-        f"judge the wrong turn. Set scenario.turn_direction to {fix}, or route "
-        f"through a {turn_direction!r} junction lanelet."
+        f"scenario.turn_direction is {turn_direction!r}, but {where} -- makes "
+        f"the movement {movement!r}. The ego drives the route, so the "
+        "indicator checks would judge the wrong turn. Set "
+        f"scenario.turn_direction to {movement!r}, or route through a "
+        f"{turn_direction!r} junction."
     )
 
 
@@ -205,8 +225,10 @@ class IntersectionPassingScenario(BaseScenario):
        without stopping.
     3. ``turn_direction`` names the movement the route takes: the indicator
        checks below judge it.  It steers nothing, and a config whose
-       ``turn_direction`` is not the route's junction lanelet's
-       ``turn_direction`` tag is refused (:func:`check_turn_matches_route`).
+       ``turn_direction`` is not the movement of the route's first junction
+       (its first run of tagged lanelets: ``straight`` only if every one is,
+       else the one non-straight tag; ``mixed`` is refused) is refused
+       (:func:`check_turn_matches_route`).
     4. Registers a pass condition: an :class:`AndCondition` of sticky
        :class:`EntityLanePositionCondition` instances, one per expected road.
     5. If ``min_speed_kmh`` is set, registers a :class:`SpeedCondition` that
@@ -247,7 +269,10 @@ class IntersectionPassingScenario(BaseScenario):
         # The ego drives the route, so the movement the indicator checks
         # judge has to be the route's.
         check_turn_matches_route(
-            cfg.turn_direction, cfg.expected_route_lanelet_ids, _junction_turn
+            cfg.turn_direction,
+            cfg.expected_route_lanelet_ids,
+            _junction_turn,
+            _run_movement,
         )
 
         # --- Route the ego to the end of the route this scenario asserts ---

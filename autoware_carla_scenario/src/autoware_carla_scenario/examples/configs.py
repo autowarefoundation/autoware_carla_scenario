@@ -252,7 +252,9 @@ class IntersectionPassingConfig:
     turn_direction: str | None = None
 
     #: From this many metres before the junction (the start of the route's
-    #: first lanelet, where its stop line is) until it is on that lanelet,
+    #: first junction lanelet, where its stop line is; the route's first
+    #: lanelet when none is tagged ``turn_direction``) until it is on that
+    #: lanelet,
     #: the ego must show the turn indicator of ``turn_direction``; the run
     #: fails once it has not for ``turn_indicator_grace_seconds``, and as it
     #: enters the junction if it never showed it on that approach (one fast
