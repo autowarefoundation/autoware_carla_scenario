@@ -65,14 +65,24 @@ class _Lane:
     first time a road user is found on it or goes along it (Lanelet2's
     computed centreline is the costly part, and a map has thousands)."""
 
-    __slots__ = ("_points", "box", "junction", "outline", "view")
+    __slots__ = ("_bounds", "_points", "box", "junction", "outline", "view")
 
     def __init__(self, view: _View, junction: bool) -> None:
         self.view = view
         self._points: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._bounds: tuple[np.ndarray, np.ndarray] | None = None
         self.outline = np.asarray(view.outline(), dtype=np.float64).reshape(-1, 2)
         self.box = np.array([*self.outline.min(axis=0), *self.outline.max(axis=0)])
         self.junction = junction
+
+    def bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        """Its left and right bounds, ``(K, 2)`` each, the way it runs."""
+        if self._bounds is None:
+            self._bounds = (
+                np.asarray(self.view.left.points, dtype=np.float64).reshape(-1, 2),
+                np.asarray(self.view.right.points, dtype=np.float64).reshape(-1, 2),
+            )
+        return self._bounds
 
     def _centreline(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if self._points is None:
@@ -105,6 +115,24 @@ class _Lane:
         feet = a + t[:, None] * d
         i = int(np.argmin(np.hypot(*(feet - point).T)))
         return i, float(self.stations[i] + t[i] * math.sqrt(length2[i]))
+
+
+def _signed_distance(line: np.ndarray, p: np.ndarray) -> float:
+    """How far ``p`` is from the polyline ``line`` (``(K, 2)``), positive to
+    its left: by the segment nearest it, past its ends along the end ones."""
+    if len(line) < 2:
+        return 0.0
+    a, d = line[:-1], np.diff(line, axis=0)
+    length2 = np.einsum("ij,ij->i", d, d)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.where(length2 > 0.0, np.einsum("ij,ij->i", p - a, d) / length2, 0.0)
+    feet = a + np.clip(t, 0.0, 1.0)[:, None] * d
+    i = int(np.argmin(np.hypot(*(feet - p).T)))
+    length = math.sqrt(length2[i])
+    if length <= 0.0:
+        return 0.0
+    away = p - a[i]
+    return float((d[i, 0] * away[1] - d[i, 1] * away[0]) / length)
 
 
 class LanePaths:
@@ -314,17 +342,17 @@ class LanePaths:
         return False
 
     def _lateral(self, k: int, p: np.ndarray) -> tuple[float, float]:
-        """Where ``p`` is along lane ``k``'s centreline: the station of its
-        foot and its signed distance from it, positive to the left."""
+        """Where ``p`` is along lane ``k``: the station of its foot on the
+        lane's centreline, and how far left of the middle between the lane's
+        bounds it is -- half the sum of its signed distances from the two,
+        positive to the left of each. Not its distance from the centreline:
+        Lanelet2's runs straight on past where a lane tapers, when its bounds
+        have points far apart (a lane narrowing to a merge), and a route down
+        the middle of the lane would read as moving across it."""
         lane = self._lanes[k]
-        i, station = lane.project(p)
-        a, b = lane.points[i], lane.points[i + 1]
-        d = b - a
-        length = math.hypot(d[0], d[1])
-        if length <= 0.0:
-            return station, 0.0
-        away = p - a
-        return station, float((d[0] * away[1] - d[1] * away[0]) / length)
+        _, station = lane.project(p)
+        left, right = lane.bounds()
+        return station, 0.5 * (_signed_distance(left, p) + _signed_distance(right, p))
 
     def _moved_across(self, was: int, now: int, before: np.ndarray, after: np.ndarray) -> float:
         """How far a route moves across, positive left, from ``before`` on

@@ -456,3 +456,69 @@ def test_straight_through_a_junction_a_turn_overlaps_keeps_its_lane(tmp_path, tu
         start_y=LANE_WIDTH_M,
     )
     _lit_once_across(log, TurnIndicator.ENABLE_RIGHT, LANE_WIDTH_M, 0.0)
+
+
+def test_a_route_off_its_lane_s_centre_is_signalled_from_where_it_moves(tmp_path):
+    """A route 0.15 m off its lane's centre all the way -- more than it
+    takes for a move across to have begun -- is lit from the lead before
+    where it starts to move, not from as far as the route reaches."""
+    path = _split(tmp_path / "off.osm", [200.0], to_x=300.0)
+    log = _drive_through(path, lambda q: 0.15 + _moved_across(q, 100.0, 130.0), 4.0, "off", 150.0)
+    first = next(x for x, _, _, _, c in log if c == TurnIndicator.ENABLE_LEFT)
+    assert 55.0 < first < 100.0, first
+    _lit_once_across(log, TurnIndicator.ENABLE_LEFT, 0.15, LANE_WIDTH_M)
+
+
+def test_a_lane_tapering_to_a_merge_is_signalled_from_where_the_route_moves(tmp_path):
+    """The right-hand lane narrows to its end, its right bound coming in
+    across 60 m (drawn with many points, its left bound with two, so
+    Lanelet2's centreline runs straight on past where it tapers). A route
+    down its middle, moving onto the lane to its left from x = 45, is lit
+    from the lead before it moves, not while the lane only narrows."""
+    h = LANE_WIDTH_M / 2.0
+    xs = np.linspace(-40.0, 80.0, 61)
+    right = [(x, -h + (0.0 if x < 20.0 else (x - 20.0) / 60.0 * (LANE_WIDTH_M - 0.3))) for x in xs]
+    bounds = {
+        1: right,
+        2: [(-40.0, h), (80.0, h)],
+        3: [(-40.0, 3 * h), (80.0, 3 * h)],
+        12: [(80.0, h), (300.0, h)],
+        13: [(80.0, 3 * h), (300.0, 3 * h)],
+    }
+    path = _write(tmp_path / "merge.osm", bounds, {1: (2, 1), 2: (3, 2), 4: (13, 12)})
+
+    def ry(q: float) -> float:
+        middle = (h + right_y(q)) / 2.0
+        w = min(max((q - 45.0) / 30.0, 0.0), 1.0)
+        s = w * w * (3.0 - 2.0 * w)
+        return (1.0 - s) * middle + s * LANE_WIDTH_M
+
+    def right_y(q: float) -> float:
+        return -h + (0.0 if q < 20.0 else (min(q, 80.0) - 20.0) / 60.0 * (LANE_WIDTH_M - 0.3))
+
+    # Down the middle of the narrowing lane: on it, not moving across.
+    found = _lanes(path).route_lanes(np.array([[q, ry(q)] for q in np.arange(-4.0, 44.0)]))
+    assert found is not None
+    assert max(abs(o) for o in found.offsets_m) < 0.02
+    log = _drive_through(path, ry, 4.0, "merge", 100.0)
+    first = next(x for x, _, _, _, c in log if c == TurnIndicator.ENABLE_LEFT)
+    assert first > 5.0, first
+    _lit_once_across(log, TurnIndicator.ENABLE_LEFT, 0.0, LANE_WIDTH_M)
+
+
+def test_a_lane_change_back_at_once_is_signalled_after_the_first(tmp_path):
+    path = _split(tmp_path / "back.osm", [], to_x=300.0)
+
+    def ry(q: float) -> float:
+        return _moved_across(q, 40.0, 70.0) - _moved_across(q, 72.0, 102.0)
+
+    log = _drive_through(path, ry, 4.0, "back", 130.0)
+    sent = [(x, y, c) for x, y, _, _, c in log if c != TurnIndicator.NO_COMMAND]
+    assert [c for *_, c in sent] == [
+        TurnIndicator.ENABLE_LEFT,
+        TurnIndicator.ENABLE_RIGHT,
+        TurnIndicator.DISABLE,
+    ], sent
+    # The right one not before the ego is across to the left.
+    assert sent[1][1] > LANE_WIDTH_M - 0.5, sent
+    assert abs(log[-1][1]) < 0.05

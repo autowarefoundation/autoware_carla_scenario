@@ -104,9 +104,9 @@ pub struct RouteLaneChange {
 /// lane beside) from the centre of one lane to that of the next, at least
 /// `min_m` apart, that the ego is not yet within `settled_m` of the end of
 /// -- measured on the lanes' centres (`centres`), not on the route's
-/// wobble about them. One the other way starting within `lead_m` ahead
-/// comes before the one under way: the route gave that up, or turns back
-/// soon. A second lane change, back or on, is the next one,
+/// wobble about them. One the other way starting within `lead_m` ahead,
+/// before the route has settled on the new lane, comes before the one under
+/// way: the route gave that up. A second lane change, back or on, is the next one,
 /// not part of the first. `None` when the offsets and centres are not one
 /// per waypoint, not finite, or the route makes no such change.
 #[allow(clippy::too_many_arguments)]
@@ -169,32 +169,51 @@ pub fn route_lane_change(
             if arc[c] <= station && (to_m - ego_m).abs() < settled_m {
                 return None;
             }
-            // Where it leaves the lane it sets out from: the first waypoint
-            // of those before it that are off that lane's centre.
+            let side = if to_m > from_m { 1.0 } else { -1.0 };
+            // Where it leaves the lane it sets out from: where it is
+            // `ROUTE_LANE_CHANGE_START_M` towards the new lane from where
+            // it ran along that lane -- the median of its offsets there,
+            // since the last lane change, whatever it wobbles or however
+            // far off the lane's centre it runs -- the last such waypoint
+            // before it.
+            let since = changes_at
+                .iter()
+                .copied()
+                .filter(|&p| p < c)
+                .max()
+                .unwrap_or(0);
+            let mut along: Vec<f64> = offsets[since..c].iter().map(|o| side * o).collect();
+            along.sort_by(f64::total_cmp);
+            let settled = along[along.len() / 2];
             let mut start = c;
-            while start > 0 && (offsets[start - 1] - from_m).abs() >= ROUTE_LANE_CHANGE_START_M {
+            while start > since && side * offsets[start - 1] > settled + ROUTE_LANE_CHANGE_START_M {
                 start -= 1;
             }
-            Some(RouteLaneChange {
-                start_m: arc[start] - station,
-                route_m: to_m - at_ego_m,
-                at_ego_m,
-                from_m,
-                to_m,
-                side: if to_m > from_m { 1.0 } else { -1.0 },
-                under_way: false,
-            })
+            Some((
+                c,
+                RouteLaneChange {
+                    start_m: arc[start] - station,
+                    route_m: to_m - at_ego_m,
+                    at_ego_m,
+                    from_m,
+                    to_m,
+                    side,
+                    under_way: false,
+                },
+            ))
         });
-    // A lane change the route makes the other way within `lead_m` comes
-    // first: the route gave up the one under way, or is back soon.
-    if let (Some(side), Some(change)) = (under_way, next) {
-        if change.side != side && change.start_m <= lead_m {
-            return next;
-        }
-    }
     if let Some(side) = under_way {
         let to_m = centres[segment];
-        if side * (to_m - ego_m) > settled_m {
+        // A lane change the route makes the other way within `lead_m`
+        // before it has settled on the new lane comes first: the route gave
+        // up the one under way. One after it has is the next one, made once
+        // this one is done.
+        let given_up = next.is_some_and(|(c, change)| {
+            change.side != side
+                && change.start_m <= lead_m
+                && !(segment..c.max(segment)).any(|j| (offsets[j] - to_m).abs() < settled_m)
+        });
+        if !given_up && side * (to_m - ego_m) > settled_m {
             return Some(RouteLaneChange {
                 start_m: -station,
                 route_m: to_m - at_ego_m,
@@ -206,7 +225,7 @@ pub fn route_lane_change(
             });
         }
     }
-    next
+    next.map(|(_, change)| change)
 }
 
 /// How far the road reaches either side of each route waypoint, as a map

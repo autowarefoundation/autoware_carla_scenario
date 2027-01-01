@@ -1221,8 +1221,10 @@ is never there, and the route's swing alone (a few degrees) signals
 nothing. An ego whose route changed lanes so drove across unsignalled. With
 a Lanelet2 map the policy reads the route along the map's lanes
 (`stl_driver.lane_paths`, `LanePaths.route_lanes`): each waypoint's offset
-from the lane the route's first waypoint is on, measured on along the lanes
-it goes through however they are cut into lanelets
+from the lane the route's first waypoint is on -- from the middle between a
+lane's bounds, not Lanelet2's centreline, which runs straight on past where
+a lane tapers -- measured on along the lanes it goes through however they
+are cut into lanelets
 (`lane_change_offsets_m`), and the waypoints where it moves onto the lane
 beside -- a lanelet sharing a bound with it, the same way round, as the
 routing graph relates the two sides of a lane change, not a lanelet
@@ -1235,7 +1237,11 @@ onto (`lane_centres_m`, read off the lanes, not the route: a route drawn off
 a map's points wobbles about them by millimetres, and a waypoint may come
 twice): a second one, back or on, is the next lane change, not part of this
 one, and one the other way within the lead comes first (the route gave the
-first up). Of lanelets that leave one edge and overlap -- a junction's
+first up, before it settled on the new lane; after, it is the next). The
+move sets out where the route has moved `ROUTE_LANE_CHANGE_START_M` (0.1 m)
+towards the new lane from where it ran along the old one (the median of its
+offsets there), so a route running off its lane's centre is lit no earlier.
+Of lanelets that leave one edge and overlap -- a junction's
 straight way and a turn off it -- the route is read along the one it keeps
 to the centre of. From `turn_lead_m` before the
 route's move across begins, or as far as the ego goes in

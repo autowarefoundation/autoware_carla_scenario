@@ -923,6 +923,50 @@ fn a_lane_change_the_route_gives_up_is_let_go() {
     }
 }
 
+/// A route that runs off its lane's centre all along -- by more than it
+/// takes for a move across to have begun -- still sets out where it starts
+/// to move: the move is read off the route's own offsets, against where it
+/// ran along its lane, not off the lane's centre.
+#[test]
+fn a_route_off_its_lane_s_centre_is_signalled_from_where_it_moves() {
+    let y = |x: f64| 0.15 + moved_across(x, 40.0, 70.0, 1.0);
+    // The lanes' centres at y 0 and 3.5, the route 0.15 m left of them.
+    let input = lanes_step(&y, (-60.0, 0.15), 0.0, 8.0, 0.0, true);
+    assert!(input.lane_centres_m.iter().all(|c| *c == 0.0 || *c == 3.5));
+    let change = read_change(&input, None).unwrap();
+    assert!(
+        (100.0..106.0).contains(&change.start_m),
+        "{}",
+        change.start_m
+    );
+    let log = lane_change_loop(&|q, _| y(q), 95.0, &|_, _| {});
+    let first_lit = log
+        .iter()
+        .find(|e| e.4 == TurnIndicator::EnableLeft)
+        .unwrap();
+    // From `turn_lead_m` (and the ego's front) before x 43, not 100 m out.
+    assert!(first_lit.0 > 5.0, "{first_lit:?}");
+}
+
+/// Two lane changes the other way close together -- left, and at once back
+/// right -- are signalled one after the other: the right one not while the
+/// ego is still on its way left.
+#[test]
+fn a_lane_change_back_right_at_once_waits_for_the_one_left() {
+    let y = |q: f64, _: f64| moved_across(q, 40.0, 70.0, 1.0) + moved_across(q, 72.0, 102.0, -1.0);
+    let log = lane_change_loop(&y, 130.0, &|_, _| {});
+    for e in &log {
+        if e.0 < 70.0 && e.1 < 3.0 {
+            assert_ne!(e.2, TurnIndicator::EnableRight, "right at {:?}", (e.0, e.1));
+        }
+    }
+    assert!(log
+        .iter()
+        .any(|e| e.2 == TurnIndicator::EnableRight && e.1 > 3.0));
+    let last = log.last().unwrap();
+    assert!(last.1.abs() < 0.05, "{last:?}");
+}
+
 /// Lit early enough, the route's lane change is not held at all: the ego
 /// drives on along its route across.
 #[test]
