@@ -212,10 +212,12 @@ most of an import's time, so:
   folder…*) into jobs: each scenario with the catalogs, a distribution with
   the scenario its `ScenarioFile` names, by the last part of its path as the
   converter takes it (`$(find-pkg-share pkg)/scenario/a.xosc` is `a.xosc`),
-  else the scenarios whose file name its text holds, else every other file;
-  a scenario paired so is not converted on its own. Of a folder's files of
-  one name (in different subfolders) the first by path is used, and the
-  report says which were left out. The worker writes every file once
+  and that scenario is not converted on its own. A distribution whose path
+  names no dropped file is given the scenarios whose whole file name its
+  text holds, else every other file, and those scenarios are still
+  converted on their own too. Of a folder's files of one name (in different
+  subfolders) the shallowest is used, then the first by its path's code
+  points (`firstOfEachName`), and the report says which were left out. The worker writes every file once
   (`preview/ssv2Import.ts`) and calls `boot.import_ssv2` once; it answers one
   result per job, in order, each the job's documents or its error, so one
   scenario that fails does not stop the others (`ssv2/editor.py`'s

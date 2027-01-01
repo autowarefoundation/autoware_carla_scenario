@@ -85,21 +85,19 @@ export function ssv2Batch(files: TextFile[]): Ssv2Batch | null {
   }
   const catalogs = open.filter((f) => !scenarios.includes(f)).map((f) => f.name);
   const plain = scenarios.filter((f) => !isDistribution(f));
-  // The scenarios a distribution varies: the one its ScenarioFile names,
-  // else those whose file name its text holds.
-  const varied = (d: TextFile): TextFile[] => {
-    const target = distributionTarget(d.text);
-    const named = target ? plain.filter((f) => f.name === target) : [];
-    return named.length ? named : plain.filter((f) => d.text.includes(f.name));
-  };
   const jobs: Ssv2Job[] = [];
+  // Only the scenario a distribution's ScenarioFile names, found, is
+  // converted through it alone; any other is converted on its own too.
   const paired = new Set<TextFile>();
   for (const d of scenarios.filter(isDistribution)) {
-    const v = varied(d);
-    for (const f of v) paired.add(f);
-    // None found: every other file, for the converter to find it among.
-    const others = v.length
-      ? [...catalogs, ...v.map((f) => f.name)]
+    const target = distributionTarget(d.text);
+    const named = target ? plain.filter((f) => f.name === target) : [];
+    for (const f of named) paired.add(f);
+    // Else the scenarios its text names, else every other file, for the
+    // converter to find its scenario among.
+    const mentioned = named.length ? named : plain.filter((f) => mentions(d.text, f.name));
+    const others = mentioned.length
+      ? [...catalogs, ...mentioned.map((f) => f.name)]
       : open.filter((f) => f !== d).map((f) => f.name);
     jobs.push({ scenario: d.name, others: others.sort() });
   }
@@ -112,16 +110,29 @@ export function ssv2Batch(files: TextFile[]): Ssv2Batch | null {
   return { files: open, jobs };
 }
 
-/** Of *files* (a folder's, in its subfolders too), the first of each file
- *  name, in the order given; the others, which the import leaves out (the
- *  converter knows a file by its name). */
-export function firstOfEachName<T extends { name: string }>(
+/** Whether *text* names the file *name* whole: bounded by the start or end
+ *  of the text, whitespace, a quote or a `/` (so `a.yaml` is not named by
+ *  `data.yaml`). */
+export function mentions(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[\\s/"'])${escaped}(?=$|[\\s"'])`).test(text);
+}
+
+/** Of *files* (a folder's, in its subfolders too, each with its path in
+ *  the folder), the one of each file name the import uses -- the shallowest,
+ *  then the first by its path's code points -- in that order; and the
+ *  others, which it leaves out (the converter knows a file by its name). */
+export function firstOfEachName<T extends { name: string; path: string }>(
   files: T[],
 ): { kept: T[]; skipped: T[] } {
+  const depth = (f: T) => f.path.split("/").length;
+  const sorted = [...files].sort(
+    (a, b) => depth(a) - depth(b) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+  );
   const seen = new Set<string>();
   const kept: T[] = [];
   const skipped: T[] = [];
-  for (const f of files) {
+  for (const f of sorted) {
     if (seen.has(f.name)) skipped.push(f);
     else {
       seen.add(f.name);

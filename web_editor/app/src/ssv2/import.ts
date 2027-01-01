@@ -76,11 +76,17 @@ export function ssv2Report(
  *  folder -- in one call on the open draft's map; whether there were any.
  *  *notes* (what was left out before) go into the report. */
 export async function importSsv2(files: TextFile[], notes: string[] = []): Promise<boolean> {
+  // What was left out before, with a message the import stops on.
+  const noted = (text: string) => (notes.length ? `${text}. ${notes.join("; ")}` : text);
   let found: ReturnType<typeof ssv2Batch>;
   try {
     found = ssv2Batch(files);
   } catch (e) {
-    toast(e instanceof Error ? e.message : String(e), "error");
+    toast(
+      noted(e instanceof Error ? e.message : String(e)),
+      "error",
+      notes.length ? 12000 : undefined,
+    );
     return true;
   }
   if (!found) return false;
@@ -89,11 +95,13 @@ export async function importSsv2(files: TextFile[], notes: string[] = []): Promi
   const { map } = app.get();
   if (!map?.xodr) {
     toast(
-      `${what}: scenario_simulator_v2 ${one ? "scenario" : "scenarios"}: load the map ` +
-        `${one ? "its" : "their"} lanelet ids are on (the .osm and its .xodr) first, ` +
-        `then drop ${one ? "it" : "them"} again`,
+      noted(
+        `${what}: scenario_simulator_v2 ${one ? "scenario" : "scenarios"}: load the map ` +
+          `${one ? "its" : "their"} lanelet ids are on (the .osm and its .xodr) first, ` +
+          `then drop ${one ? "it" : "them"} again`,
+      ),
       "error",
-      9000,
+      notes.length ? 12000 : 9000,
     );
     return true;
   }
@@ -122,7 +130,7 @@ export async function importSsv2(files: TextFile[], notes: string[] = []): Promi
     ssv2Store.set({ status: null, report });
   } catch (e) {
     ssv2Store.set({ status: null });
-    toast(`${what}: ${e instanceof Error ? e.message : String(e)}`, "error", 12000);
+    toast(noted(`${what}: ${e instanceof Error ? e.message : String(e)}`), "error", 12000);
   }
   return true;
 }

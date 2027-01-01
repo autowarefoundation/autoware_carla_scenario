@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { distributionTarget, firstOfEachName, isOpenScenario, ssv2Batch } from "../src/ssv2/files";
+import {
+  distributionTarget,
+  firstOfEachName,
+  isOpenScenario,
+  mentions,
+  ssv2Batch,
+} from "../src/ssv2/files";
 import { mapBlock, ssv2Report } from "../src/ssv2/import";
 
 const scenario = {
@@ -121,12 +127,16 @@ describe("ssv2Batch pairs a distribution with its scenario", () => {
     ]);
   });
 
-  it("through a file name its text holds, when the path names no dropped file", () => {
+  it("given a file name its text holds, when the path names no dropped file", () => {
     const d = {
       name: "d.xosc",
       text: "<OpenSCENARIO><ParameterValueDistribution><!-- varies lane_change.xosc --><ScenarioFile/></ParameterValueDistribution></OpenSCENARIO>",
     };
-    expect(ssv2Batch([base, d])?.jobs).toEqual([{ scenario: "d.xosc", others: [base.name] }]);
+    // Which is still converted on its own.
+    expect(ssv2Batch([base, d])?.jobs).toEqual([
+      { scenario: base.name, others: [] },
+      { scenario: "d.xosc", others: [base.name] },
+    ]);
   });
 
   it("with every other file, when it names none of them", () => {
@@ -139,15 +149,64 @@ describe("ssv2Batch pairs a distribution with its scenario", () => {
 });
 
 describe("firstOfEachName", () => {
-  it("keeps the first of each name and leaves out the rest", () => {
+  it("keeps the shallowest of each name, then the first by code point", () => {
     const files = [
-      { name: "a.yaml", path: "x/a.yaml" },
+      { name: "a.yaml", path: "x/deep/a.yaml" },
       { name: "b.yaml", path: "x/b.yaml" },
-      { name: "a.yaml", path: "y/a.yaml" },
+      { name: "a.yaml", path: "x/a.yaml" },
+      { name: "b.yaml", path: "X/b.yaml" },
+      { name: "c.yaml", path: "y/c.yaml" },
     ];
     const { kept, skipped } = firstOfEachName(files);
-    expect(kept.map((f) => f.path)).toEqual(["x/a.yaml", "x/b.yaml"]);
-    expect(skipped.map((f) => f.path)).toEqual(["y/a.yaml"]);
+    // "X" (U+0058) sorts before "x" (U+0078), which localeCompare would not.
+    expect(kept.map((f) => f.path)).toEqual(["X/b.yaml", "x/a.yaml", "y/c.yaml"]);
+    expect(skipped.map((f) => f.path)).toEqual(["x/b.yaml", "x/deep/a.yaml"]);
+    // Whatever order the files came in.
+    expect(firstOfEachName([...files].reverse())).toEqual({ kept, skipped });
+  });
+});
+
+describe("mentions", () => {
+  it("finds a whole file name only", () => {
+    expect(mentions('filepath="dir/a.yaml"', "a.yaml")).toBe(true);
+    expect(mentions("a.yaml", "a.yaml")).toBe(true);
+    expect(mentions("# like a.yaml\n", "a.yaml")).toBe(true);
+    expect(mentions("filepath: data.yaml", "a.yaml")).toBe(false);
+    expect(mentions("filepath: a.yaml.bak", "a.yaml")).toBe(false);
+    expect(mentions("filepath: a+yaml", "a.yaml")).toBe(false);
+  });
+});
+
+describe("ssv2Batch converts every scenario a distribution does not name", () => {
+  const Y = (name: string) => ({
+    name,
+    text: "OpenSCENARIO:\n  FileHeader: {}\n  Storyboard:\n    Init: {}\n",
+  });
+  const DY = (scenarioFile: string) => ({
+    name: "d.yaml",
+    text: `OpenSCENARIO:\n  ParameterValueDistribution:\n    ${scenarioFile}\n`,
+  });
+
+  it("when its target is not dropped, even if its text names another", () => {
+    const found = ssv2Batch([
+      Y("a.yaml"),
+      Y("b.yaml"),
+      DY("ScenarioFile:\n filepath: missing.yaml  # like b.yaml"),
+    ]);
+    expect(found?.jobs).toEqual([
+      { scenario: "a.yaml", others: [] },
+      { scenario: "b.yaml", others: [] },
+      { scenario: "d.yaml", others: ["b.yaml"] },
+    ]);
+  });
+
+  it("when it has no ScenarioFile, and a name is part of another", () => {
+    const found = ssv2Batch([Y("a.yaml"), Y("data.yaml"), DY("Deterministic: {} # data.yaml")]);
+    expect(found?.jobs).toEqual([
+      { scenario: "a.yaml", others: [] },
+      { scenario: "data.yaml", others: [] },
+      { scenario: "d.yaml", others: ["data.yaml"] },
+    ]);
   });
 });
 
