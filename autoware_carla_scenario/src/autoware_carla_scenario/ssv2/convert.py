@@ -60,13 +60,12 @@ from typing import (
     Union,
 )
 
-import yaml
-
 from ..action_state import ActionState
 from ..authoring.road_user_bounds import (
     EGO_DECEL_PARAMETER,
     EGO_PACE_DECEL_PARAMETER,
 )
+from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
@@ -204,46 +203,6 @@ def _lane_offset_given(position: Optional[Node], values: Any) -> bool:
     if kind not in ("LanePosition", "RelativeLanePosition"):
         return False
     return bool(values.number(attr(body, "offset", "0")) != 0)
-
-
-def _vehicle_info_axles(info: Union[str, Path, Mapping[str, Any]]) -> dict[str, float]:
-    """The wheelbase, track and turning radius an Autoware ``vehicle_info``
-    (a ``vehicle_info.param.yaml``, or its parameters) gives, as
-    :class:`~..authoring.models.SpecifiedVehicle` fields.
-
-    Raises:
-        ValueError: It lacks ``wheel_base``, ``wheel_tread`` or
-            ``max_steer_angle``, or one is out of range.
-    """
-    if not isinstance(info, Mapping):
-        loaded = yaml.safe_load(Path(info).read_text(encoding="utf-8"))
-        info = loaded if isinstance(loaded, Mapping) else {}
-    params: Mapping[str, Any] = info
-    # A ROS 2 parameter file nests them under a node pattern.
-    for node in info.values() if "wheel_base" not in info else ():
-        if isinstance(node, Mapping) and isinstance(
-            node.get("ros__parameters"), Mapping
-        ):
-            params = node["ros__parameters"]
-            break
-    try:
-        wheelbase = float(params["wheel_base"])
-        tread = float(params["wheel_tread"])
-        steering = float(params["max_steer_angle"])
-    except (KeyError, TypeError, ValueError) as why:
-        raise ValueError(
-            f"the vehicle_info has no usable wheel_base, wheel_tread and max_steer_angle: {why}"
-        ) from None
-    if not (wheelbase > 0 and tread > 0 and 0 < steering < math.pi / 2):
-        raise ValueError(
-            "the vehicle_info's wheel_base, wheel_tread or max_steer_angle is out of range"
-        )
-    return {
-        "wheelbase_m": wheelbase,
-        "wheel_tread_m": tread,
-        # The outer front wheel's centre, at full lock, as from the axles.
-        "minimum_turning_radius_m": round(wheelbase / math.sin(steering), 3),
-    }
 
 
 def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "ConditionNode":

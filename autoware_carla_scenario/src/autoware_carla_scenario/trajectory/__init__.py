@@ -12,6 +12,9 @@
   off typed rows.
 * :mod:`.gap` -- settling a route pose placed by the gap between two
   bounding boxes (``gap=``, ``ref=``) to the origin's ``ds``.
+* :mod:`.lane_shift` -- the stretch arriving at a route vertex with
+  ``lateral_speed`` / ``lateral_acceleration``, drawn as the quickest
+  sideways move those bounds allow at the run's speed.
 
 Reading a recorded scene (a T4 dataset) into trajectories is left to tools
 outside the framework, such as ``scene_to_scenario_transpiler``.

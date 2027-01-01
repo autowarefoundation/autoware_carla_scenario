@@ -90,6 +90,28 @@ class TestTheStopLineGoingIn:
             60.0 - _ROUNDING, abs=1e-9
         )
 
+    def test_a_twin_of_the_lanelet_holding_the_light_stops_at_its_line(
+        self,
+    ) -> None:
+        """A route taking ``TWIN_LEFT``, the twin of the W left turn that no
+        element names, stops at the line of the light the left turn holds,
+        at the junction's start (route s 60)."""
+        road = _road(junction_stop_x=-10.0, twin_left=True)
+        search = {
+            "segments": [
+                {"kind": "lane", "length": {"max": 60}},
+                {"kind": "junction", "turn": "left"},
+                {"kind": "lane", "length": {"max": 50}},
+            ]
+        }
+        (match,) = [
+            m
+            for m in find_route_matches(parse_route_search(search), *road)
+            if rm.TWIN_LEFT in m.lanelet_ids
+        ]
+        frame = RouteFrame(match, *road)
+        assert route_anchor_s(frame, "junction:0:stop") == pytest.approx(60.0, abs=1e-6)
+
 
 class TestAMatchWhoseAnchorDoesNotResolve:
     def test_is_skipped_by_the_placement(self) -> None:

@@ -477,6 +477,130 @@ def test_the_command_writes_one_scene(
     assert f"Wrote {out / 'document.yaml'}" in capsys.readouterr().out
 
 
+def _specified(document: ScenarioDocument) -> Any:
+    assert document.ego is not None
+    return document.ego.specified_vehicle
+
+
+def _vehicle_info(tmp_path: Path, wheel_base: float = 2.8) -> Path:
+    """An Autoware vehicle_info.param.yaml, as a ROS 2 parameter file."""
+    path = tmp_path / "vehicle_info.param.yaml"
+    path.write_text(
+        "/**:\n  ros__parameters:\n"
+        f"    wheel_base: {wheel_base}\n    wheel_tread: 1.6\n"
+        "    max_steer_angle: 0.7\n"
+    )
+    return path
+
+
+def test_without_a_radius_or_a_vehicle_info_the_import_says_how_to_give_one(
+    tmp_path: Path,
+) -> None:
+    imported = import_t4_scene(SceneCase(_write(tmp_path)), tmp_path / "out")
+    vehicle = _specified(load_document(imported.document))
+    assert vehicle is not None and vehicle.minimum_turning_radius_m is None
+    assert any(
+        "--vehicle-info" in note and "--minimum-turning-radius" in note
+        for note in imported.notes
+    )
+
+
+def test_the_ego_turns_as_the_vehicle_info_given(tmp_path: Path) -> None:
+    imported = import_t4_scene(
+        SceneCase(_write(tmp_path)),
+        tmp_path / "out",
+        vehicle_info=_vehicle_info(tmp_path),
+    )
+    document = load_document(imported.document)
+    assert document.ego is not None
+    vehicle = document.ego.specified_vehicle
+    assert vehicle is not None
+    # The outer front wheel's centre, the rear axle's on a circle of L / tan.
+    radius = round(math.hypot(2.8, 2.8 / math.tan(0.7) + 0.8), 3)
+    assert vehicle.minimum_turning_radius_m == radius
+    assert (vehicle.wheelbase_m, vehicle.wheel_tread_m) == (2.8, 1.6)
+    assert any(
+        "vehicle_info" in note and str(radius) in note for note in imported.notes
+    )
+    assert not any("differs" in note for note in imported.notes)
+    # A preview takes it with no --minimum-turning-radius, and turns as
+    # tight as the bicycle model does: tan(max_steer_angle) / wheel_base.
+    limits = preview_policy_settings(document)["config"]["limits"]
+    assert limits["max_curvature_per_m"] == pytest.approx(math.tan(0.7) / 2.8, rel=1e-3)
+
+
+def test_the_recorded_wheelbase_stays_and_another_is_noted(tmp_path: Path) -> None:
+    imported = import_t4_scene(
+        SceneCase(_write(tmp_path)),
+        tmp_path / "out",
+        vehicle_info=_vehicle_info(tmp_path, wheel_base=3.2),
+    )
+    document = load_document(imported.document)
+    vehicle = _specified(document)
+    assert vehicle is not None
+    # One vehicle: the recorded wheelbase, steered as the vehicle_info says.
+    assert vehicle.wheelbase_m == 2.8
+    assert vehicle.minimum_turning_radius_m == round(
+        math.hypot(2.8, 2.8 / math.tan(0.7) + 0.8), 3
+    )
+    assert any(
+        "wheelbase, 3.2 m, differs from the scene's, 2.8 m" in note
+        for note in imported.notes
+    )
+    limits = preview_policy_settings(document)["config"]["limits"]
+    assert limits["max_curvature_per_m"] == pytest.approx(math.tan(0.7) / 2.8, rel=1e-3)
+
+
+def test_a_radius_given_comes_before_the_vehicle_info_s(tmp_path: Path) -> None:
+    imported = import_t4_scene(
+        SceneCase(_write(tmp_path)),
+        tmp_path / "out",
+        minimum_turning_radius_m=5.0,
+        vehicle_info=_vehicle_info(tmp_path),
+    )
+    vehicle = _specified(load_document(imported.document))
+    assert vehicle is not None
+    assert vehicle.minimum_turning_radius_m == 5.0
+    assert vehicle.wheel_tread_m == 1.6
+    assert any(
+        "--minimum-turning-radius" in note and "over the vehicle_info's" in note
+        for note in imported.notes
+    )
+
+
+def test_the_command_takes_a_vehicle_info(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path)
+    out = tmp_path / "out"
+    args = ["import-t4scene", str(tmp_path / "index.json"), "-o", str(out)]
+    assert main([*args, "--vehicle-info", str(_vehicle_info(tmp_path))]) == 0
+    vehicle = _specified(load_document(out / "document.yaml"))
+    assert vehicle is not None and vehicle.minimum_turning_radius_m is not None
+    assert "from the vehicle_info's" in capsys.readouterr().err
+    bad = tmp_path / "bad.param.yaml"
+    bad.write_text("wheel_base: 2.8\n")
+    assert main([*args, "--vehicle-info", str(bad)]) == 1
+    assert "max_steer_angle" in capsys.readouterr().err
+    assert main([*args, "--vehicle-info", str(tmp_path / "none.yaml")]) == 1
+    malformed = tmp_path / "malformed.param.yaml"
+    malformed.write_text("wheel_base: [2.8\n")
+    assert main([*args, "--vehicle-info", str(malformed)]) == 1
+    assert f"Error: {malformed}: not a vehicle_info" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "line", ["wheel_base: .inf", "wheel_base: .nan", "wheel_base: true"]
+)
+def test_a_vehicle_info_s_numbers_are_finite_numbers(tmp_path: Path, line: str) -> None:
+    info = tmp_path / "vehicle_info.param.yaml"
+    info.write_text(f"{line}\nwheel_tread: 1.6\nmax_steer_angle: 0.7\n")
+    with pytest.raises(ValueError, match="wheel_base"):
+        import_t4_scene(
+            SceneCase(_write(tmp_path)), tmp_path / "out", vehicle_info=info
+        )
+
+
 def test_a_document_says_nothing_of_an_opendrive_not_generated(tmp_path: Path) -> None:
     document = _import(_write(tmp_path), tmp_path / "out")
     assert document.to_yaml_dict()["map"]["generate_xodr"] is True

@@ -15,6 +15,20 @@ a card that did not validate, now imports as one that runs (#4665).
 - **Nothing to change** in a document that validated before: the combination
   was never accepted.
 
+## An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
+
+`--vehicle-info` (the ssv2 import's `vehicle_info` option) used to give the
+ego's `specified_vehicle.minimum_turning_radius_m` as
+`wheel_base / sin(max_steer_angle)`, the front axle's centre's circle, which a
+preview reads as the outer front wheel's. It is now the outer front wheel's
+centre's, with the rear axle's centre on a circle of
+`wheel_base / tan(max_steer_angle)`, as Autoware's bicycle model steers, so a
+preview's driver turns as tight as Autoware's vehicle model and no tighter
+(#4644). `import-t4scene` takes the same file (`--vehicle-info`).
+
+- **Re-import** an ssv2 scenario imported with a `vehicle_info` to get the
+  new radius; one imported before keeps the old, tighter-driven number.
+
 ## An entity distance along the road can be measured between the boxes
 
 `entity_distance` with `measure: lane` and `edge_to_edge: true`
@@ -114,6 +128,24 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   metrics, the SLURM panel's helpers, `slurm.queue.availability` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
+
+## The STL driver holds a low velocity limit from above
+
+`stl_driver`'s `makes_progress` no longer pays for distance past what the
+target speed allows: holding it over the horizon, or, above it, slowing down
+to it as `speed_limit`'s reference does (`stl_driver/docs/RULES.md`,
+`makes_progress`; #3631). Under a low velocity limit -- a `set_speed` card's
+`velocity_limit_mps` -- the ego used to settle about 1 m/s over it, from
+either side: at 2 m/s, about 3 m/s from 12 m/s and 3.1
+from rest (in the core's closed loop). It now settles within the 0.5 m/s
+tolerance from either side.
+
+- **A run with a `set_speed` card** drives nearer the speed set, and, at a
+  low one, reaches a given point later; a criterion timed on the old, faster ego
+  may need its time loosened.
+- **Cruising with no velocity limit** is unchanged: the distance asked for
+  there leaves the surplus saturated well within what the target allows.
+  No setting changed.
 
 ## The road ahead along the ego's lane ends at the horizon, one point more
 
