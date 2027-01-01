@@ -677,6 +677,25 @@
           "additionalProperties": {
             "$ref": "#/$defs/TrafficLightState"
           }
+        },
+        "light_arrows": {
+          "description": "The traffic lights whose arrow lamps lit green changed since the last written tick, keyed by actor id as a decimal string: the arrows lit now, `[]` when they went out. None is lit before the first, and absent when none changed, so a reader carries each light's arrows forward. Arrows go out when their light shows another state.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ActorIdKey"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right",
+                "straight"
+              ]
+            },
+            "uniqueItems": true
+          }
         }
       },
       "required": [

@@ -1676,6 +1676,7 @@ def build_traffic_signal_action(
         route_junction=params["route_junction"],
         route_approach=str(params["route_approach"]),
         route_turn=str(params["route_turn"]),
+        green_arrows=params["green_arrows"],
     )
 
 

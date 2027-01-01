@@ -86,6 +86,7 @@ from typing import Any, Optional
 import typesafe_carla.carla as carla
 
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
+from ..coordinate.traffic_light_arrows import set_green_arrows
 from ..kinematics.walker_motion import world_seconds
 from ..number_settings import finite_number_setting
 from ..value_text import shown
@@ -640,6 +641,8 @@ def _apply(phase: Phase, world: "carla.World", controller_name: str) -> None:
         for light in lights:
             light.set_state(state)
             light.freeze(True)
+            # A phase lights no arrows: the ones an action lit go out.
+            set_green_arrows(light, state, ())
 
     if unresolved:
         # Warned rather than debugged: a phase that names a signal the map does

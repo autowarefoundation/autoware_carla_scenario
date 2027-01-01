@@ -48,6 +48,7 @@ from ..kinematics.vector import Vector3
 from ..kinematics.walker_motion import WalkerVelocities, is_walker
 from ..perception_fault import PerceivedCategory, perception_fault, renderer_type_id
 from ..utils.clearance import BODY_PATTERNS, HIDDEN_BELOW_M
+from ..coordinate.traffic_light_arrows import green_arrows
 from ..utils.traffic_light import traffic_light_state_name
 from ..route.sight import static_background
 from .actor_visibility import ActorFootprint, visible_actors
@@ -101,6 +102,13 @@ _LIGHT_STATES: Dict[str, "carla_driver_pb2.TrafficLightState"] = {
     "Yellow": carla_driver_pb2.TRAFFIC_LIGHT_STATE_YELLOW,
     "Green": carla_driver_pb2.TRAFFIC_LIGHT_STATE_GREEN,
     "Off": carla_driver_pb2.TRAFFIC_LIGHT_STATE_OFF,
+}
+
+#: Proto arrows by the runtime's names for them.
+_LIGHT_ARROWS: Dict[str, "carla_driver_pb2.TrafficLightArrow"] = {
+    "left": carla_driver_pb2.TRAFFIC_LIGHT_ARROW_LEFT,
+    "right": carla_driver_pb2.TRAFFIC_LIGHT_ARROW_RIGHT,
+    "straight": carla_driver_pb2.TRAFFIC_LIGHT_ARROW_STRAIGHT,
 }
 
 #: Weather fields, read defensively in case a CARLA build lacks one.
@@ -261,6 +269,7 @@ class RendererDataBuilder:
             map_name=str(self._map.name),
             weather=self._weather(),
             ego_traffic_light=self._light_state(light),
+            ego_traffic_light_green_arrows=self._light_arrows(light),
             ego_traffic_light_distance_m=self._light_distance(light, ego_pose),
             speed_limit_mps=self._speed_limit_mps(),
             actors=(
@@ -342,6 +351,7 @@ class RendererDataBuilder:
                 opendrive_id=opendrive_id,
                 state=self._light_state(light),
                 stop_points=stops,
+                green_arrows=self._light_arrows(light),
             )
             for light, opendrive_id, stops in self._lights
         ]
@@ -356,6 +366,15 @@ class RendererDataBuilder:
             traffic_light_state_name(light.get_state()),
             carla_driver_pb2.TRAFFIC_LIGHT_STATE_UNKNOWN,
         )
+
+    def _light_arrows(
+        self, light: Optional["carla.TrafficLight"]
+    ) -> List["carla_driver_pb2.TrafficLightArrow"]:
+        """The arrows lit green on *light*
+        (:mod:`~autoware_carla_scenario.coordinate.traffic_light_arrows`)."""
+        if light is None:
+            return []
+        return [_LIGHT_ARROWS[arrow] for arrow in green_arrows(light)]
 
     def _light_distance(
         self, light: Optional["carla.TrafficLight"], ego_pose: Pose

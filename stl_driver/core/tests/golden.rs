@@ -987,6 +987,7 @@ fn rewrite_the_rollout_and_search_fixtures() {
             num(&case["accel_mps2"]),
             anchor.as_ref(),
             previous.as_ref(),
+            None,
         );
         let expected = case["light"].as_object_mut().unwrap();
         for (key, got) in [
@@ -1435,6 +1436,7 @@ fn forecasts_are_pythons() {
                 &config.limits,
                 num(&case["speed_mps"]),
                 num(&case["accel_mps2"]),
+                None,
             ),
             case["requires_stop"].as_bool().unwrap(),
             "light {k}"
@@ -1447,6 +1449,7 @@ fn forecasts_are_pythons() {
             num(&case["accel_mps2"]),
             anchor.as_ref(),
             previous.as_ref(),
+            None,
         );
         let expected = &case["light"];
         // Python keeps a held line's station as the float32 it was read at.

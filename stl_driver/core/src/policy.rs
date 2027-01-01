@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::StlDriverConfig;
-use crate::crosswalk::{read_crosswalk, CrosswalkMemory, CrosswalkObservation};
+use crate::crosswalk::{arrow_crosswalks, read_crosswalk, CrosswalkMemory, CrosswalkObservation};
 use crate::fallback::{hold_plan, trajectory, PlanPoint};
 use crate::frenet::{
     distance_behind_start, shift_route, turnable_room, turnable_shift, RouteTable, P2,
@@ -29,8 +29,8 @@ use crate::passing::{
     PassingHistory, SetOut, ShiftRoom, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
-    actors_in_rig, coming_from_behind, forecast_actors, pad_actors, read_traffic_light,
-    standing_aside, Actor, LightObservation, TrafficLight,
+    actors_in_rig, coming_from_behind, forecast_actors, goes_on_green_arrow, pad_actors,
+    read_traffic_light, standing_aside, Actor, LightObservation, TrafficLight,
 };
 use crate::road::{offsets_on_road, PrecomputedExtents, RoadMap};
 use crate::rollout::{
@@ -1519,8 +1519,26 @@ impl StlDriver {
             accel_mps2,
             Some(anchor),
             self.memory.light.as_ref(),
+            input.junction_turn,
         );
         self.memory.light = Some(light);
+        // The crosswalks crossed going on a green arrow, taken as the ego
+        // sets out on it -- inside the junction no light governs us -- and
+        // kept while they are ahead; a light that stops us ends them.
+        let on_arrow = &mut self.memory.crosswalk.on_arrow;
+        if goes_on_green_arrow(input.traffic_light.as_ref(), input.junction_turn) {
+            if let Some(junction) = input.junction() {
+                *on_arrow = arrow_crosswalks(&input.crosswalks, &junction);
+            }
+        } else if light.active {
+            on_arrow.clear();
+        }
+        on_arrow.retain(|id| {
+            input
+                .crosswalks
+                .iter()
+                .any(|c| c.id == *id && table.route_start_m + c.route_m - *station0 >= 0.0)
+        });
         let sign = read_stop_line(
             &input.stop_lines,
             table,

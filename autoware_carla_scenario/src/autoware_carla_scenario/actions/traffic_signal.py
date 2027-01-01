@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Optional, Sequence, Union
 from ..enum_settings import bool_setting
 from ..conditions.base import BaseCondition
 from ..coordinate.traffic_light import find_traffic_lights_for_lanelet2_id
+from ..coordinate.traffic_light_arrows import arrows_setting, set_green_arrows
 from ..utils.traffic_light import (
     traffic_light_state_name,
     traffic_light_state_setting,
@@ -72,6 +73,14 @@ class TrafficSignalAction(BaseAction):
             CARLA traffic manager does not override the state.
         route_junction / route_approach / route_turn: The route target;
             ``route_junction`` is a whole number from 0 (``2.0`` read as 2).
+        green_arrows: The arrow lamps lit green beside ``state`` -- ``left``,
+            ``right``, ``straight``, as a list or joined by ``+``
+            (``"left+straight"``; ``"none"``: none)
+            (:mod:`~..coordinate.traffic_light_arrows`):
+            ``state="Red", green_arrows=["right"]`` is a red with a green arrow
+            for the right turn. Empty (the default) puts the lights' arrows out.
+            They go out with the state: once a light shows another, it shows
+            none.
 
     Raises:
         ValueError: For a ``state`` that is no state (an unknown name, a
@@ -79,8 +88,8 @@ class TrafficSignalAction(BaseAction):
             ``route_junction`` that is a boolean, a fraction, NaN, infinite
             or negative, or ``lanelet2_traffic_light_ids`` that is neither a
             target nor a sequence of whole numbers (a string, a single id, a
-            boolean or a fractional id), checked here rather than when the
-            action fires.
+            boolean or a fractional id), or ``green_arrows`` that is not a
+            list of arrows, checked here rather than when the action fires.
     """
 
     _state: "carla.TrafficLightState"
@@ -92,6 +101,7 @@ class TrafficSignalAction(BaseAction):
     _route_junction: int
     _route_approach: str
     _route_turn: Optional[str]
+    _green_arrows: tuple[str, ...]
 
     def __init__(
         self,
@@ -108,6 +118,7 @@ class TrafficSignalAction(BaseAction):
         route_junction: int = 0,
         route_approach: str = "same",
         route_turn: str = "any",
+        green_arrows: Optional[Sequence[str]] = None,
     ) -> None:
         from ..route.model import PATH_APPROACHES, PATH_TURNS  # noqa: PLC0415
 
@@ -125,6 +136,7 @@ class TrafficSignalAction(BaseAction):
         elif lanelet2_traffic_light_ids is not None:
             self._lanelet2_ids = _traffic_light_ids(label, lanelet2_traffic_light_ids)
         self._freeze = bool_setting("freeze", freeze)
+        self._green_arrows = arrows_setting(label, green_arrows)
         if route_approach not in PATH_APPROACHES:
             raise ValueError(
                 f"{label}: route_approach must be one of {list(PATH_APPROACHES)}"
@@ -221,19 +233,27 @@ class TrafficSignalAction(BaseAction):
             )
         return ids
 
+    def _shown_state(self) -> str:
+        """The state set, with its arrows: ``Red with green arrows right``."""
+        # Its name: str() of the IntEnum is "0" from Python 3.11 on.
+        name = traffic_light_state_name(self._state)
+        if self._green_arrows:
+            name += f" with green arrows {', '.join(self._green_arrows)}"
+        return name
+
     def _set_all(self, world: "carla.World") -> None:
         """Set every traffic light actor in the world."""
         count = 0
         for actor in world.get_actors().filter("traffic.traffic_light*"):
             actor.set_state(self._state)
             actor.freeze(self._freeze)
+            set_green_arrows(actor, self._state, self._green_arrows)
             count += 1
         logger.info(
             "TrafficSignalAction [%s]: set %d traffic lights to %s (freeze=%s)",
             self.label,
             count,
-            # Its name: str() of the IntEnum is "0" from Python 3.11 on.
-            traffic_light_state_name(self._state),
+            self._shown_state(),
             self._freeze,
         )
 
@@ -270,6 +290,7 @@ class TrafficSignalAction(BaseAction):
                 seen.add(light_id)
                 light.set_state(self._state)
                 light.freeze(self._freeze)
+                set_green_arrows(light, self._state, self._green_arrows)
                 count += 1
 
         # A repeating action fires on every tick its trigger holds, and the
@@ -301,7 +322,7 @@ class TrafficSignalAction(BaseAction):
             "for Lanelet2 IDs %s (freeze=%s)",
             self.label,
             count,
-            traffic_light_state_name(self._state),
+            self._shown_state(),
             list(lanelet2_ids),
             self._freeze,
         )

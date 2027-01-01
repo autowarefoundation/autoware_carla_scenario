@@ -284,6 +284,11 @@ this is the line that notices.
 ```
 While a red or amber light governs us, never cross its stop line.
 
+A green arrow lamp lit beside it for the route's way through the junction
+the light governs (`green_arrows`, the turn the map tags that way with,
+`junction_turn`) lets us go whatever the round lamp shows: the light does
+not govern us. A turn the map does not tag goes on no arrow.
+
 `light_gate` is a signed constant of ±20 m rather than a boolean, and the
 magnitude is chosen, not arbitrary.  `Implies(a, b)` evaluates to
 `max(-ρ_a, ρ_b)`, so one number controls two things: an inactive light makes
@@ -497,6 +502,14 @@ Two things say a pedestrian beyond an end is no longer waiting:
   crossing and goes on.  They are not waited for again while they stay
   where they are; one who steps onto the crosswalk is.
 
+Going on a green arrow, a junction's pedestrians are held at a red while
+the arrow is lit. With `crosswalk.waiting_on_green_arrow` `proceed`, the
+ego does not wait for pedestrians only waiting beyond the ends of the
+crosswalks it crosses in that junction -- those whose near edge is before
+the junction's end, taken as it sets out on the arrow and kept while they
+are ahead -- and still gives way to any on them. `yield`, the default,
+waits for them as at any crosswalk.
+
 No Lanelet2 map, no crosswalk on the route or no pedestrian at one, and
 the rule is silent.  The debug scalars say which crosswalk is yielded at
 (`crosswalk_id`), how many pedestrians are on it, walking at its ends or
@@ -509,6 +522,7 @@ standing there, and how long the patience has run (`crosswalk_waited_s`).
 | `crosswalk.kerb_patience_s` | 5.0 | how long the ego stands for pedestrians who only stand beyond the ends, s |
 | `crosswalk.standstill_mps` | 0.1 | the speed at or under which the ego stands, m/s |
 | `crosswalk.at_stop_m` | 2.0 | how far short of its stop station a standstill still counts as at the crosswalk, m |
+| `crosswalk.waiting_on_green_arrow` | `yield` | going on a green arrow, whether to wait for pedestrians only waiting at the crosswalks of that junction (`yield`) or go on (`proceed`) |
 
 **A hook.**  The same stop gives way to a pedestrian or two-wheeler coming up
 from behind on the side of a turn the ego is about to make through a

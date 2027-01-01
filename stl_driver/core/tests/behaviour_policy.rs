@@ -292,6 +292,7 @@ fn at_a_signalised_junction_the_turn_starts_at_the_stop_line() {
     let mut driver = StlDriver::new(config()).unwrap();
     assert_eq!(driver.step(&input).turn_indicator, TurnIndicator::NoCommand);
     input.traffic_light = Some(LightObservation {
+        green_arrows: Default::default(),
         state: LightState::Green,
         distance_m: 25.0,
     });
@@ -809,11 +810,13 @@ fn drive_for(car: Actor, red: bool, seconds: f64) -> StepOutput {
         input.speed_limit_mps = 13.9;
         input.traffic_light = Some(if red {
             LightObservation {
+                green_arrows: Default::default(),
                 state: LightState::Red,
                 distance_m: 30.0,
             }
         } else {
             LightObservation {
+                green_arrows: Default::default(),
                 state: LightState::None,
                 distance_m: -1.0,
             }

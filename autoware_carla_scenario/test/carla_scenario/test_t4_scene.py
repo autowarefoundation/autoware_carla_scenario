@@ -1243,6 +1243,62 @@ def test_a_light_colours_the_regulatory_element_of_the_lanelet_it_governs(
     np.testing.assert_array_equal(_numeric(lights.values.element_confidences), 1.0)
 
 
+def test_a_green_arrow_is_a_lamp_beside_the_round_one_while_it_is_lit(
+    tmp_path: Path, fixture_map: tuple[Any, tuple[float, float]]
+) -> None:
+    lanelet_map, (ox, oy) = fixture_map
+    line = _stop_lines(lanelet_map)[0]
+    stop = line.segments[0].mean(axis=0)
+    x, y, yaw = stop[0] - ox, -(stop[1] - oy), -math.degrees(line.heading)
+    record = _map_record((ox, oy), 0.0)
+    record["lanelet2"] = {"path": str(OSM), "sha256": None, "bytes": 0}
+    record["opendrive"] = {"path": str(XODR), "sha256": None, "bytes": 0}
+    red_with_arrows = _tick(100, _state(1, x, y), lights={"9": "Red"})
+    red_with_arrows["light_arrows"] = {"9": ["left", "straight"]}
+    arrows_out = _tick(102, _state(1, x, y), lights={"9": "Green"})
+    arrows_out["light_arrows"] = {"9": []}
+    log = _write_log(
+        tmp_path / "Arrow.trajectory.jsonl",
+        {
+            "type": "traffic_light",
+            "id": 9,
+            "opendrive_id": "999999",
+            "location": [x, y, 0.0],
+            "boxes": [],
+            "stops": [[x, y, 0.0, yaw]],
+        },
+        EGO,
+        red_with_arrows,
+        _tick(101, _state(1, x, y)),
+        arrows_out,
+        map_record=record,
+    )
+    lights = trajectory_log_to_t4_scene(log, step_s=0.05).scene.traffic_lights
+    element = _elements_of(lanelet_map, line.lanelet_id)[0]
+    offsets = list(_numeric(lights.group_offsets))
+    groups = _numeric(lights.values.group_ids).tolist()
+    elements = list(_numeric(lights.values.element_offsets))
+    lamps = list(
+        zip(
+            _numeric(lights.values.element_colors).tolist(),
+            _numeric(lights.values.element_shapes).tolist(),
+            _numeric(lights.values.element_statuses).tolist(),
+        )
+    )
+    shown = []
+    for a, b in zip(offsets, offsets[1:]):
+        g = next(g for g in range(a, b) if groups[g] == element)
+        shown.append(lamps[elements[g] : elements[g + 1]])
+    # Red, then its green arrows left (2) and up (4), on, carried over the
+    # tick without a change; green alone once they went out.
+    red, green, on = 1, 3, 2
+    assert shown == [
+        [(red, 1, on), (green, 2, on), (green, 4, on)],
+        [(red, 1, on), (green, 2, on), (green, 4, on)],
+        [(green, 1, on)],
+    ]
+
+
 @pytest.mark.parametrize(("before_m", "matched"), [(6.0, True), (None, False)])
 def test_a_light_whose_stop_waypoint_is_before_the_line_colours_its_lanelet(
     tmp_path: Path,

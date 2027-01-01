@@ -162,10 +162,20 @@ fn a_light_turning_red_inside_the_margin_still_leaves_a_plan() {
     let config = config();
     for speed in [4.0, 6.5, 8.0] {
         let observation = LightObservation {
+            green_arrows: Default::default(),
             state: LightState::Red,
             distance_m: config.limits.stop_room_m(speed, 0.0) + 1.0,
         };
-        let light = read_traffic_light(Some(&observation), 0.0, &config, speed, 0.0, None, None);
+        let light = read_traffic_light(
+            Some(&observation),
+            0.0,
+            &config,
+            speed,
+            0.0,
+            None,
+            None,
+            None,
+        );
         let (_, solution) = solve(&Scenario {
             stop_station_m: light.stop_station_m,
             light_active: true,

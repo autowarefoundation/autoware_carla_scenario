@@ -60,7 +60,10 @@ One JSON object per line, in CARLA's (left-handed) frame, metres/degrees
   "lights": {id: "Red"|"Yellow"|"Green"|"Off"|"Unknown"}}`` -- ``t`` is the
   scenario's simulated time (the clock pass/fail conditions report);
   ``control`` only for the ego; ``lights`` only the lights whose state changed
-  since the last written tick (all of them in the first).  A walker's
+  since the last written tick (all of them in the first); ``light_arrows``
+  (``{id: ["left"|"right"|"straight", ...]}``) only those whose arrow lamps lit
+  green changed -- ``[]`` when they went out -- and none lit before the first
+  (:mod:`~autoware_carla_scenario.coordinate.traffic_light_arrows`).  A walker's
   ``vx, vy, vz`` is measured from where it stood the tick before (one
   walking on CARLA's walker controller reports 0), every other actor's is
   what CARLA reports.  An ego's tick
@@ -170,6 +173,7 @@ from .ego_route import EgoRoute
 from .maps.source import redacted_url
 from .kinematics.angle import normalize_angle_deg
 from .kinematics.walker_motion import WalkerVelocities, is_walker
+from .coordinate.traffic_light_arrows import green_arrows
 from .utils.traffic_light import traffic_light_state_name
 from .utils.turn_indicator import turn_indicator_state
 from .waypoint_arrival import WaypointArrival
@@ -461,6 +465,8 @@ class TrajectoryRecorder:
         self._egos: dict[int, Any] = {}
         self._lights: list[Any] = []
         self._shown: dict[int, str] = {}
+        #: The arrows each light was last written with (none until then).
+        self._shown_arrows: dict[int, tuple[str, ...]] = {}
         # Each recorded vehicle's turn indicators as last written; None once
         # the world could not say (its light states are then left out).
         self._indicators: Optional[dict[int, str]] = {}
@@ -1179,13 +1185,18 @@ class TrajectoryRecorder:
                 continue
             control[str(actor_id)] = [_r(c.throttle), _r(c.steer), _r(c.brake), c.gear]
         changed = {}
+        changed_arrows: dict[str, list[str]] = {}
         for tl in self._lights:
             try:
                 state = _light_state(tl)
+                arrows = green_arrows(tl, tl.state)
             except RuntimeError:
                 continue
             if self._shown.get(tl.id) != state:
                 self._shown[tl.id] = changed[str(tl.id)] = state
+            if self._shown_arrows.get(tl.id, ()) != arrows:
+                self._shown_arrows[tl.id] = arrows
+                changed_arrows[str(tl.id)] = list(arrows)
         record: dict[str, Any] = {
             "type": "tick",
             "frame": snapshot.frame,
@@ -1199,6 +1210,8 @@ class TrajectoryRecorder:
             record["acceleration"] = accelerations
         if changed:
             record["lights"] = changed
+        if changed_arrows:
+            record["light_arrows"] = changed_arrows
         self._emit(record)
         self._record_turn_indicators(world, present, elapsed)
 

@@ -1020,11 +1020,25 @@ search does not have is a validation error; a path with no light there is
 said and changes nothing. `freeze` (default on) keeps CARLA's own cycle off
 those lights.
 
+`green_arrows` lights arrow lamps green beside the state: `left`, `right`,
+`straight`, several joined by `+` (`left+straight`), `none` (the default) for
+none. A red with a green arrow for the right turn lets the right turn go and
+holds the rest. CARLA's light has one lamp, so the runtime keeps the arrows
+(`coordinate.traffic_light_arrows`): it tells them to the driver
+(`ego_traffic_light_green_arrows`, [Driver interface](driver_interface.md)),
+writes them to the trajectory log (`light_arrows`) and to a T4Scene (an arrow
+lamp beside the round one). They go out when the light shows another state,
+and a card or a phase that sets the light without them puts them out.
+
 ```yaml
 - id: ego_light_red        # no trigger: on the first tick
   type: traffic_signal
   params: {state: Red, target: route, route_junction: 0, route_approach: same,
            route_turn: any, freeze: true}
+- id: ego_right_arrow      # red, with a green arrow for the right turn
+  type: traffic_signal
+  params: {state: Red, green_arrows: right, target: route, route_junction: 0,
+           route_approach: same, route_turn: right}
 ```
 
 On a light one of the scenario's signal controllers drives, a card's state

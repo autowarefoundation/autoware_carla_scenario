@@ -251,7 +251,7 @@ always has the map it names beside it.
 | `current_index` | `--current-index` (default 0: the whole run is the recorded future) |
 | `ego` | The actor whose role is `ego` or `hero` (a log has exactly one: one with none or more than one is refused), its motion in the contract's 3D fields, all in the scene's axes: `poses_3d` at its `base_link`, `velocities_3d` of its `base_link` (below), `angular_velocities_3d` (rad/s, from the ticks' `angular_velocity`); a reader derives the planar pose, velocity and longitudinal speed from them (the contract has no planar ego fields). Then `available`, `turn_indicators` (the log's `turn_indicators` records: disabled 1, left 2, right 3, hazard 4; unknown before the first), and its `shape` |
 | `annotations` | Every other vehicle and walker within `--max-distance` (default 100 m) of the ego, as a box (the `boxes` group): its box's centre, size `(width, length, height)`, heading and quaternion, velocity, `labels` (`vehicle` 1, `bicycle` 6 for CARLA's bicycle blueprints, `pedestrian` 7) and `track_ids` (the CARLA actor id) |
-| `traffic_lights` | One group per traffic light regulatory element of the map, its one element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's `Off`, else unknown), confidence 1. A consumer derives each lanelet's state from the map, as for any source |
+| `traffic_lights` | One group per traffic light regulatory element of the map, its first element the round lamp of the CARLA light it shows: colour (red 1, yellow 2, green 3, else unknown 0), shape circle, status on (off for CARLA's `Off`, else unknown), confidence 1. Each arrow lamp the runtime lit green beside it (the log's `light_arrows`) follows as another element: green, shape left, right or up arrow, on. A consumer derives each lanelet's state from the map, as for any source |
 | `map` | The `MapResource`'s SHA-256, `scope` full, with elevation, `map_id` `lanelet2-sha256:{the .osm file's SHA-256}` |
 | `routes` | With a map, use the latest live route at or before each row, including route changes and explicit clears. Each segment names its sole lane as preferred. Older logs use `route` events, falling back to the path driven only for logs without route information. Omitted with `--no-route`. |
 
@@ -267,7 +267,8 @@ What the log does not hold is left out, never made up:
   `base_type` that says car, truck or bus.  CARLA's bicycles are the
   exception: their blueprints are known (`constants.CARLA_BICYCLE_BLUEPRINTS`,
   as WOSAC tells a cyclist), so they are `bicycle` (6).
-- **A light's bulbs** beyond its one round lamp: CARLA's light has one state.
+- **A light's bulbs** beyond its round lamp and the arrows lit green: CARLA's
+  light has one state, and the runtime keeps only the lit arrows.
 - **An entity spawned hidden** is on the scene from its `spawn` record to its
   `despawn` record, both ticks included where they show it (a pre-tick spawn
   moved it before its tick, a post-tick despawn destroyed it after), not

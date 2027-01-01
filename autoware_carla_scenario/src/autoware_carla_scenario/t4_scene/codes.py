@@ -21,6 +21,8 @@ from t4scene.taxonomy import PerceptionLabelV1
 from ..constants import CARLA_BICYCLE_BLUEPRINTS
 
 __all__ = [
+    "ARROW_COLOR",
+    "ARROW_SHAPES",
     "BICYCLE",
     "CIRCLE",
     "COLORS",
@@ -49,6 +51,15 @@ COLORS: dict[str, int] = {
 }
 #: ``TrafficLights.element_shapes``: CARLA's lamp is one round bulb.
 CIRCLE = SignalShape.CIRCLE.value
+#: The arrow lamps the runtime lights beside it
+#: (:mod:`~autoware_carla_scenario.coordinate.traffic_light_arrows`), by name.
+ARROW_SHAPES: dict[str, int] = {
+    "left": SignalShape.LEFT_ARROW.value,
+    "right": SignalShape.RIGHT_ARROW.value,
+    "straight": SignalShape.UP_ARROW.value,
+}
+#: The colour an arrow lamp is lit in.
+ARROW_COLOR = SignalState.GREEN.value
 #: ``TrafficLights.element_statuses``.
 STATUS_UNKNOWN = SignalStatus.UNKNOWN.value
 STATUS_OFF = SignalStatus.OFF.value

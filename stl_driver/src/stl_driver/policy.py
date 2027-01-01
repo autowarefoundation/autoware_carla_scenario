@@ -39,7 +39,11 @@ from carla_driver_interface.driver import (
     TurnIndicator,
 )
 from carla_driver_interface.geometry import Pose, Trajectory
-from carla_driver_interface.protocol import CarlaRendererData, TrafficLightState
+from carla_driver_interface.protocol import (
+    CarlaRendererData,
+    TrafficLightArrow,
+    TrafficLightState,
+)
 
 from stl_driver import _core
 from stl_driver.config import (
@@ -1604,6 +1608,12 @@ def _step_input(
                 "TRAFFIC_LIGHT_STATE_"
             ),
             "distance_m": _finite_or(float(data.ego_traffic_light_distance_m), -1.0),
+            # Its arrows lit green, as the turns they point ("right").
+            "green_arrows": [
+                TrafficLightArrow.Name(arrow).removeprefix("TRAFFIC_LIGHT_ARROW_").lower()
+                for arrow in data.ego_traffic_light_green_arrows
+                if arrow != TrafficLightArrow.TRAFFIC_LIGHT_ARROW_UNSPECIFIED
+            ],
         }
         step["speed_limit_mps"] = _finite_or(float(data.speed_limit_mps), 0.0)
         step["velocity_limit_mps"] = _velocity_limit_mps(data)
