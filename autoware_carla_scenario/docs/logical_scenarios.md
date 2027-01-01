@@ -218,7 +218,7 @@ turn pocket):
 | Key | Values | Meaning |
 |-----|--------|---------|
 | `turn` | `any` / `left` / `right` / `straight` / `kerb` / `offside` | The lanelets' `turn_direction`: `straight` when all are straight, else the one non-straight tag (lanelets turning both ways match only `any`). `kerb` is the turn towards the kerb, `offside` the one across opposite traffic ([Sides named by the traffic](#sides-named-by-the-traffic)). |
-| `traffic_light` | `any` / `yes` / `no` | Whether a traffic light governs the way in: the light whose stop line the lane entering it ends at (as `traffic_light_stop_line` reads it), or a traffic light with no stop line at all regulating one of its lanelets. A lane segment's `traffic_light_stop_line` and the junction's `traffic_light` after it therefore never disagree. |
+| `traffic_light` | `any` / `yes` / `no` | Whether a traffic light governs the way in: the light whose stop line the lane entering it ends at (as `traffic_light_stop_line` reads it), or a traffic light with no stop line at all regulating one of its lanelets -- the way's first lanelet read with its twins, the other junction lanelets leaving the same lane that turn the same way ([Stop lines](#stop-lines)): a way taking a twin of the lanelet holding the light is signalised too. A lane segment's `traffic_light_stop_line` and the junction's `traffic_light` after it therefore never disagree. |
 | `traffic_light_arrow` | `any` / `yes` / `no` | Whether such a traffic light has an **arrow bulb for the ego's turn**: a light bulb of its `light_bulbs` (an Autoware map's) whose `arrow` is `left`, `right` or `up` (straight on) for the way the ego turns, or names it among values joined by `_` (`up_left`). A turn at a signal with an arrow for it and one without are different scenarios: the arrow holds the traffic the ego would otherwise yield to. `yes` and `no` both require a signalised junction; only `any` matches an unsignalised one; with `traffic_light: "no"` they match nothing. |
 | `crossing_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a lanelet of the same junction, entering it **from that approach, conflicts** with the ego's way (see *Junctions* below). |
 | `approach_from_left` / `_right` / `_opposite` | `any` / `yes` / `no` | Whether a path through the same junction **enters it from that approach** at all, conflicting with the ego's way or not (see *Junctions* below). Unlike `crossing_from_X: "no"`, `approach_from_X: "no"` does not match a junction whose approach X has a way in that stays clear of the ego's. |
@@ -532,7 +532,7 @@ their defaults. At least two vertices.
 
 | `kind` | Keys (default) | Python class |
 |--------|----------------|--------------|
-| `lane` | `ds` (0), `offset` (0, or `kerb_pass`), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteLanePose` |
+| `lane` | `ds` (0), `offset` (0, or `kerb_pass`), `d_lane` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null), `lateral_speed` (null), `lateral_acceleration` (null) | `RouteLanePose` |
 | `opposite` | `ds` (0), `lane` (1), `offset` (0), `side` (`left`), `yaw` (null), `anchor` (null), `gap` (null), `ref` (null) | `RouteOppositePose` |
 | `crossing` | `junction` (0), `approach` (`left`), `distance` (0), `turn` (null), `offset` (0, or `kerb_pass`), `yaw` (null), `d_lane` (0), `side` (`left`), `path` (null), `origin` (`entry`), `private` (`any`) | `RouteCrossingPose` |
 | `crosswalk` | `junction` (0), `leg` (`entry`), `side` (`right`), `along` (0), `yaw` (null) | `RouteCrosswalkPose` |
@@ -630,9 +630,10 @@ the path between them runs along those lanelets' centrelines, a point every
 the next's: round a curved approach road, through a turn across a junction
 on the turn's own lanelet. A stretch the lanes do not join (a lane change, a
 `crosswalk` or `roadside` vertex, a way along the lanes more than twice the
-straight line plus 20 m) is a straight line, as is every stretch of a closed
-path or of one whose vertices wait on a time or a condition (they count the
-vertices as written). So a target needs no vertex added at its junction
+straight line plus 20 m) is a straight line -- unless it is a
+[lane shift](#a-lane-shift-lateral_speed-and-lateral_acceleration) -- as
+is every stretch of a closed path or of one whose vertices wait on a time or
+a condition (they count the vertices as written). So a target needs no vertex added at its junction
 entry to stay on its lane: two vertices, its start and its end, will do.
 
 A pose the map cannot give -- no opposite lane there, no crosswalk on that
@@ -640,6 +641,71 @@ leg, no lanelet from that approach, a `ds` running off the map -- raises when
 the action starts, naming the vertex and what is missing. The validator checks
 what it can without the map: the rows' shape, at least two vertices, and that
 every `anchor` and `junction` index exists in the pattern.
+
+### A lane shift: `lateral_speed` and `lateral_acceleration`
+
+A straight stretch across lanes moves sideways at the run's speed times the
+distance across over the stretch's length: with the length written, a slow
+road user takes many seconds to change lanes and a fast one moves across
+faster than a road user does, and the distance across (the lanes' spacing)
+is the map's, known only when the action starts. A `lane` vertex after the
+first may instead bound how fast its road user moves across:
+
+```yaml
+route_vertices: |
+  lane anchor=start ds=30 gap=6 d_lane=1 side=opposite
+  lane anchor=start ds=36 lateral_speed=1.8 lateral_acceleration=1.6
+  lane anchor=end ds=-1
+```
+
+With `lateral_speed` (m/s, > 0) and/or `lateral_acceleration` (m/s², > 0)
+the stretch arriving at the vertex is a **lane shift**, drawn when the action
+starts:
+
+* **Across.** Both places are measured in the route's frame: route s and
+  the offset to the left of the route's reference line (as
+  [route progress](#route_progress-condition) and the route-frame
+  separation measure an entity). The move starts at the vertex before (route s `s0`, offset
+  `o0`) and crosses `W = |o1 - o0|`, `o1` the vertex's own offset --
+  its lane, `d_lane`, `offset`, `side` -- where the move ends. Where the
+  end moves while it is settled (the lanes widen further on) the largest `W`
+  met is kept, so the move is never timed for less than it crosses.
+* **The profile** is the quickest move within the bounds: sideways
+  acceleration at `lateral_acceleration`, a coast at `lateral_speed`,
+  deceleration to a stop across, `T = W / lateral_speed + lateral_speed /
+  lateral_acceleration` (a triangle, `T = 2 sqrt(W / lateral_acceleration)`,
+  when `W` is less than `lateral_speed² / lateral_acceleration`). With
+  `lateral_speed` alone it is a constant sideways speed, `T = W /
+  lateral_speed`; with `lateral_acceleration` alone the triangle.
+* **Along.** At the run's speed `v` the move takes `v T` metres of route:
+  it ends at route s `s0 + v T`, and the vertex is placed at route s
+  `max(written, s0 + v T)` -- its `ds` (or `gap`) is where it is at the
+  least. Where it is written further on (a slow run), the move is still the
+  quickest and the path then keeps to the vertex's lane up to it. Later
+  vertices keep their places; a vertex moved on past the next one is
+  refused, naming it.
+* **The path** is drawn point by point in the route's frame -- at least 16
+  points to a move, at most 2 m apart, then every 2 m along the vertex's
+  lane -- so the move follows a curved road and, at `v` along the route,
+  its sideways speed and acceleration keep within the bounds. The points
+  face along the path.
+* **The speed** `v` is the run's: the card's `speed_ms`; with an
+  `acceleration_mps2` ramp the larger of its start speed (`initial_speed_ms`,
+  else the entity's own) and `speed_ms`; with no speed given, the entity's own
+  speed when the run starts. A speed changed later (a Follow Speed card)
+  does not redraw it. A run at rest cannot move across: it is refused.
+
+A lane shift is drawn for the one speed a `follow` or `position` run goes
+at, so the validator refuses it on the first vertex, in `driver` mode (the
+driver changes lanes its own way), with a time reference or waypoint
+conditions, and on a place (a Spawn card's `route_pose`, a condition's),
+which has no stretch arriving at it. The bounds are those of the offset from
+the route's reference line over time at `v` along that line: a vehicle going
+at `v` along the path itself moves across a little slower, and on a curve of
+radius `R` its progress along the reference line differs by `R / (R - o)`
+(a few per cent on a road's curves). In Python:
+`RouteLanePose(ds=36.0, anchor="start", lateral_speed=1.8,
+lateral_acceleration=1.6)`.
 
 ### Gaps between boxes: `gap` and `ref`
 
@@ -786,7 +852,7 @@ thing on every map:
 | `junction:K:entry`, `junction:K:exit` | where junction segment `K` (from 0, junction segments only) starts / ends |
 | `junction:K:centre` | the route s nearest junction `K`'s **centre**: the area-weighted centroid of the junction's lanelets (the route's way through it and every other path's junction lanelets, each by its outline) -- the geometric centre of the area its lanes cover, which for a crossroads symmetric about its roads' crossing is that crossing; looked for on junction `K`'s own stretch, as `cross:K:...` is |
 | `segment:K:crosswalk` | where the route crosses the first crosswalk across lane segment `K` away from its junctions (a lane segment's `crosswalk`, [Crosswalks](#crosswalks)); refused when there is none, and by the validator when segment `K` is a junction segment |
-| `junction:K:stop` | where the route crosses the **stop line it stops at going into** junction `K`: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for `stop_line` / `traffic_light_stop_line` as the line of the way in: one across the lane leading in whose element that lane or the junction's first lanelet holds, or one on a junction lanelet ahead of the first point where the way through meets another approach, however far in (of several, the one nearest the junction). A map that tags a turn lane before the junction proper with `turn_direction` starts junction `K` at that lane, and its line lies tens of metres past `junction:K:entry`: measure a stop at the line from here. Refused when the route meets no such line |
+| `junction:K:stop` | where the route crosses the **stop line it stops at going into** junction `K`: the line (a traffic light's, a stop sign's or a road marking's) a lane segment ending there reads for `stop_line` / `traffic_light_stop_line` as the line of the way in: one across the lane leading in whose element that lane or the junction's first lanelet (or a twin of it, [Stop lines](#stop-lines)) holds, or one on a junction lanelet (or such a twin) ahead of the first point where the way through meets another approach, however far in (of several, the one nearest the junction). A map that tags a turn lane before the junction proper with `turn_direction` starts junction `K` at that lane, and its line lies tens of metres past `junction:K:entry`: measure a stop at the line from here. Refused when the route meets no such line |
 | `cross:K:<approach>[:<turn>[:<path>]]` | where the route's reference line **crosses the centreline of the path** through junction `K` that a `crossing` vertex with that `approach` (`same`, `left`, `right`, `opposite`, `kerb`, `offside`), `turn` (`left`, `right`, `straight`, `kerb`, `offside`, or `any`/left out) and `path` (counted within a turn, so only after a turn: `cross:0:left:any:1` is refused) would pick -- the first such point along junction `K`'s own stretch of the route (from the start of the lanelet it is entered from to the end of the one it is left onto), so a route passing the same junction twice finds it on that pass |
 
 `junction:K:centre`, `junction:K:stop`, `segment:K:crosswalk` and `cross:` are placed on the map's geometry, once a run: the validator
@@ -1006,6 +1072,46 @@ params:
 Start the crossing on it, at the partner's own speed, and the partner reaches
 the ego's path `seconds` before the ego does without being paced on the way,
 so it never stops in the road for an ego that slows to let it go.
+
+**An ego that speeds up.** The present speed says an ego that is slow now
+(turning through a junction, pulling away from a stop) is far off in time; if
+it then speeds up it is at the point sooner, and a road user started on the
+present-speed time is too late -- the ego is past before it reaches the
+route. Give `acceleration_mps2` and `max_speed_ms` (both or neither, each
+positive) and the entity's time is its **earliest arrival** were it to speed
+up from its present speed at `acceleration_mps2` to `max_speed_ms` and keep
+that: with `d` to go at speed `v`, `t = (-v + sqrt(v² + 2 a d)) / a` while it
+is still short of the top speed at the point, else
+`(vmax - v) / a + (d - (vmax² - v²) / (2 a)) / vmax`. It is never later than
+the present-speed time.
+
+- An entity already at `max_speed_ms` or faster keeps its own speed: the time
+  is `d / v`, as without them (it is not slowed to the bound).
+- A standing entity gets its earliest time from rest, `sqrt(2 d / a)` short of
+  the top speed: finite, not infinite. So an ego that waits **no longer keeps
+  the event waiting** -- the event fires once the ego is near enough that it
+  could be at the point within `seconds` were it to set off now. A fallback
+  for an ego that stops short of the crossing (an `any` with "the ego near
+  and all but standing") is then seldom the one that fires, but still does
+  no harm.
+
+Against a partner, `less_than_or_equal` with `seconds` = Tgap then reads "the
+ego cannot be due at the partner's crossing sooner than Tgap after the
+partner": the partner reaches the route at least Tgap ahead however the ego
+speeds up within the bound.
+
+```yaml
+type: route_arrival_time
+params:
+  seconds: 1.5                 # Tgap
+  partner: walker
+  partner_speed_ms: 1.4
+  value: -2.4
+  acceleration_mps2: 1.0       # the ego speeding up at up to 1 m/s² ...
+  max_speed_ms: 11.111         # ... to 40 km/h
+```
+
+Either may be an expression (`"${accel}"`), as every number of a card may.
 
 ### Traffic lights: the `traffic_signal` card on a route junction
 
@@ -2389,7 +2495,14 @@ which a test checks against it ([driver_interface.md](driver_interface.md)):
   lane it lies: a junction's entry line (read at the junction's entry, the
   segment's end), or a line across the segment's last lanelet whose element
   that lanelet or the junction's first lanelet holds (the lane's own stop
-  line, or the junction's drawn before its start). Any other line counts
+  line, or the junction's drawn before its start). The junction's first
+  lanelet is read with its **twins**: the other junction lanelets leaving
+  the same lane that turn the same way (`turn_direction`). A map may draw
+  one movement as several near-identical lanelets and tie the light (or
+  sign) to one of them only; a vehicle taking any of them stops at that
+  line, so a twin's entry line, and a line across the lane whose element a
+  twin holds, count too. A junction lanelet turning another way is no twin:
+  its light may be another's (an arrow for one turn only). Any other line counts
   lying no more than half the ego's length plus 1 m (`ego_length_m`, below)
   short of the segment's end, and not past it: where the ego stopping at it
   comes to rest.

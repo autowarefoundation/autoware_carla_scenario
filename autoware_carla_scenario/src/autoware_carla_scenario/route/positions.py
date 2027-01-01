@@ -174,7 +174,9 @@ def junction_stop_s(frame: RouteFrame, index: int) -> float:
     stop sign's or a road marking's -- one on a junction lanelet before the
     way through it meets another approach, or one lying across the lane
     leading in whose element that lane or the junction's first lanelet
-    holds.  Such a line can lie well into the junction (a turn lane the map
+    holds -- that lanelet read with its twins
+    (:meth:`~.stop_index.StopLineIndex.twins`; a twin's line, off the
+    route, is placed where it is abreast of it).  Such a line can lie well into the junction (a turn lane the map
     tags with ``turn_direction`` before the junction proper, and no
     approach lane: beside no untagged lane, and leading into a junction
     lanelet): the route

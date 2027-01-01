@@ -25,6 +25,24 @@ a world position is put on the lanelet the framework puts it on.
   placed one way only (the lane beside ends, or begins, on the way). The
   scenarios in the test data and the parity suite convert as before.
 
+## An ssv2 import's Axles turn the ego as the front axle steers
+
+Without a `vehicle_info`, the ssv2 import used to give the ego's
+`specified_vehicle.minimum_turning_radius_m` from its `Axles` as
+`wheelbase / sin(maxSteering)`, the front axle's centre's circle, which a
+preview reads as the outer front wheel's, so the preview's driver turned
+tighter than the axles steer (and at a large `maxSteering` raised
+`NoEgoTurning`). It is now the outer front wheel's centre's,
+`hypot(wheelbase, wheelbase / tan(maxSteering) + trackWidth / 2)` with the
+front axle's `trackWidth`, as a `vehicle_info` gives it, so a preview turns
+with a curvature of `tan(maxSteering) / wheelbase` (#4671). A front axle
+without a usable (positive) `trackWidth` now keeps the ego's box and
+wheelbase, with a warning, and gives no track and no radius; it used to drop
+the ego's specification whole.
+
+- **Re-import** an ssv2 scenario to get the new radius; one imported before
+  keeps the old, tighter-driven number.
+
 ## An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
 
 `--vehicle-info` (the ssv2 import's `vehicle_info` option) used to give the
@@ -139,6 +157,34 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   metrics, the SLURM panel's helpers, `slurm.queue.availability` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
+
+## A sweep's ODD samples go with the same cases whatever order its keys are in
+
+`sweep.odd_sample` gave its drawn cases the sweep's other cases -- a grid's
+combinations, lanelet cases, route matches -- in turn, in the order the sweep
+wrote them, so the same sweep with two grid keys swapped gave some
+combinations another ODD sample (#4623). The samples now go with the cases in
+a canonical order: each case's overrides sorted by key, then value (a number
+by its value), and the cases sorted by them ([Sampling scenarios from the
+ODD](odd.md#sampling-scenarios-from-the-odd)). So a case gets the same sample
+whatever order the sweep's keys are in. The samples drawn for a seed are as
+before, and so is the order the cases run in (a `sweep.case_index` still
+picks the same case), but a sweep whose cases are not written in that order
+-- a grid whose first key is not the first in sorted order, or whose values
+are not ascending -- pairs them otherwise. That is most sweeps that combine a grid with lanelet
+cases or route matches: their `ego.*` overrides sort before `scenario.*`, so
+the canonical order groups them by lanelet or spawn rather than by grid
+combination.
+
+- **`count` short of the cases**: the cases that run are the first in the
+  canonical order, in the order the sweep writes them.
+- **Where the map decides some of the ODD's attributes**: a drawn case that
+  fits several cases equally well takes the first of them in the canonical
+  order.
+- Re-run a sweep whose pairs you compare with earlier results. Don't
+  `--resume-from` a batch started before the upgrade into a new directory: it
+  goes by case index alone, so it would mix the two pairings
+  (`--resume-into` compares each case's overrides and refuses).
 
 ## The STL driver holds a low velocity limit from above
 

@@ -840,12 +840,13 @@ def _check_route_arrival_partner(
 ) -> None:
     """Reject a ``route_arrival_time`` partner combination its constructor
     refuses (#4217): a partner without a speed, a speed without a partner,
-    or a partner with an anchor.
+    a partner with an anchor, or an acceleration without a top speed or a
+    top speed without an acceleration.
 
     The constructor raises on each at ``DeclarativeScenario`` setup, after the
     world and every entity are up.  A field is given as the compiler builds
-    it: a blank one is ``None`` (:func:`_with_default`, none of the three has
-    a default), and the constructor reads a blank partner or anchor as none
+    it: a blank one is ``None`` (:func:`_with_default`, none of them has a
+    default), and the constructor reads a blank partner or anchor as none
     too.  A speed that is given but not positive and finite is the field
     check's (the field's ``exclusive_minimum``), and an unknown partner too.
     """
@@ -875,6 +876,21 @@ def _check_route_arrival_partner(
             "Route arrival time: a partner gives the point (where it is abreast "
             "of on the route), so there is no anchor with it. Drop the anchor, "
             "or the partner.",
+            node.id,
+        )
+    acceleration = not _is_blank(_value(node, "acceleration_mps2"))
+    top = not _is_blank(_value(node, "max_speed_ms"))
+    if acceleration != top:
+        given, missing = (
+            ("acceleration_mps2", "max_speed_ms")
+            if acceleration
+            else ("max_speed_ms", "acceleration_mps2")
+        )
+        out.error(
+            f"{path}.{missing}",
+            f"Route arrival time: {given} needs {missing} too -- the earliest "
+            "arrival speeds up at the acceleration to the top speed. Give "
+            "both, or neither.",
             node.id,
         )
 
@@ -1567,6 +1583,7 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
         for problem in vertex_problems(route_rows):
             out.error(f"{path}.route_vertices", f"Route vertices: {problem}.", node.id)
         _check_times_for_reference(out, path, node, timed and bool(route_rows))
+        _check_lane_shifts(out, path, node, route_rows, timed)
     elif source == "lanelets":
         if not params.get("lanelet_ids"):
             out.error(
@@ -1604,6 +1621,54 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
             "A lane offset is kept by the entity's driver (Driver mode); in "
             "Follow or Position mode the trajectory says where in the lane "
             "it goes.",
+            node.id,
+        )
+
+
+def _check_lane_shifts(
+    out: _Collector,
+    path: str,
+    node: ActionNode,
+    rows: list[dict[str, Any]],
+    timed: bool,
+) -> None:
+    """A *Set Goal* card's lane shifts (a ``lane`` route vertex's
+    ``lateral_speed`` / ``lateral_acceleration``) are drawn for the one speed
+    a Follow or Position run goes at, on the stretch arriving at a vertex:
+    not on the first vertex, not in Driver mode, not with a time reference
+    or waypoint conditions -- what ``Trajectory`` and ``RoutingAction``
+    refuse otherwise."""
+    shifting = [
+        number
+        for number, row in enumerate(rows, start=1)
+        if row.get("lateral_speed") is not None
+        or row.get("lateral_acceleration") is not None
+    ]
+    if not shifting:
+        return
+    where = f"{path}.route_vertices"
+    if shifting[0] == 1:
+        out.error(
+            where,
+            "Route vertex 1: lateral_speed and lateral_acceleration shape the "
+            "stretch arriving at a vertex, and the first vertex has none.",
+            node.id,
+        )
+    if _value(node, "mode") in (None, "", "driver"):
+        out.error(
+            where,
+            "A lane shift (lateral_speed, lateral_acceleration) is drawn for "
+            "an entity that follows the route or is placed along it: choose "
+            "Follow or Position mode; in Driver mode its driver changes lanes "
+            "its own way.",
+            node.id,
+        )
+    if timed or node.advance_conditions:
+        out.error(
+            where,
+            "A lane shift (lateral_speed, lateral_acceleration) is drawn for "
+            "the one speed the run goes at: it takes no time reference and no "
+            "waypoint conditions.",
             node.id,
         )
 
@@ -4848,6 +4913,19 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                     )
             if problem is None:
                 problem = _gap_problem(row, gap_for, entity_kinds, built)
+            if (
+                problem is None
+                and what != "Route vertices are"
+                and (
+                    row.get("lateral_speed") is not None
+                    or row.get("lateral_acceleration") is not None
+                )
+            ):
+                problem = (
+                    "a place takes no lateral_speed or lateral_acceleration: "
+                    "a lane shift's bounds shape the stretch of a trajectory "
+                    "arriving at a vertex"
+                )
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
                 continue

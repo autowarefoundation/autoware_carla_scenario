@@ -12,6 +12,7 @@ from typing import Any, Iterator
 import pytest
 import yaml
 
+from autoware_carla_scenario.authoring.preview import preview_policy_settings
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.ssv2 import Conversion, MapFiles, convert_text
 from autoware_carla_scenario.ssv2.values import Values
@@ -1010,6 +1011,46 @@ def test_without_a_vehicle_info_the_ego_turns_as_its_axles() -> None:
     vehicle = c.document.ego.specified_vehicle
     assert vehicle is not None
     assert vehicle.wheelbase_m == pytest.approx(2.8)
+
+
+def _with_ego_steering(steering: float) -> dict[str, Any]:
+    tree = _base()
+    axles = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]["Vehicle"]["Axles"]
+    axles["FrontAxle"]["maxSteering"] = steering
+    return tree
+
+
+@pytest.mark.parametrize("steering", [0.2, 0.52, 0.9, 1.3])
+def test_a_preview_turns_the_ego_as_tight_as_its_axles_steer(steering: float) -> None:
+    # maxSteering is the bicycle model's angle: the rear axle's circle is
+    # wheelbase / tan(maxSteering), however tight (#4671).
+    c = _convert(_with_ego_steering(steering))
+    assert c.document.ego is not None
+    vehicle = c.document.ego.specified_vehicle
+    assert vehicle is not None
+    assert vehicle.wheel_tread_m == pytest.approx(1.6)
+    assert vehicle.minimum_turning_radius_m == pytest.approx(
+        math.hypot(2.8, 2.8 / math.tan(steering) + 0.8), abs=1e-3
+    )
+    limits = preview_policy_settings(c.document)["config"]["limits"]
+    assert limits["max_curvature_per_m"] == pytest.approx(
+        math.tan(steering) / 2.8, rel=1e-3
+    )
+
+
+def test_an_ego_whose_front_axle_has_no_track_is_given_no_turning_radius() -> None:
+    tree = _base()
+    axles = tree["OpenSCENARIO"]["Entities"]["ScenarioObject"][0]["Vehicle"]["Axles"]
+    del axles["FrontAxle"]["trackWidth"]
+    c = _convert(tree)
+    assert c.document.ego is not None
+    vehicle = c.document.ego.specified_vehicle
+    # The box and the wheelbase are kept; the outer wheel's circle is unknown.
+    assert vehicle is not None
+    assert vehicle.wheelbase_m == pytest.approx(2.8)
+    assert vehicle.wheel_tread_m is None
+    assert vehicle.minimum_turning_radius_m is None
+    assert any("trackWidth" in str(d) for d in c.diagnostics)
 
 
 def _distance_to_a_position(

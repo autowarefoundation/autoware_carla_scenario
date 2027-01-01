@@ -649,6 +649,63 @@ def test_a_grid_key_or_derived_read_the_odd_sample_sets_is_refused() -> None:
     assert len(expand_sweep(sweep, None, odd=odd, controls=controls)) == 2
 
 
+def _odd_pairs(keys: list[str], count: int) -> list[tuple[tuple[str, ...], str]]:
+    """Each case of a grid over *keys* (each 1 or 2) with *count* ODD
+    samples (seed 1), in run order: its grid overrides, sorted, and its
+    ``++odd_case``."""
+    sweep = {
+        "constraints": {key: _values(1, 2) for key in keys},
+        "odd_sample": {"count": count, "seed": 1},
+    }
+    return [
+        (
+            tuple(sorted(o for o in case if o.split("=")[0] in keys)),
+            next(o for o in case if o.startswith("++odd_case=")),
+        )
+        for case in expand_sweep(sweep, None)
+    ]
+
+
+@pytest.mark.parametrize("count", [4, 3, 6])
+def test_swapping_grid_keys_keeps_each_combination_s_odd_sample(count: int) -> None:
+    """A combination gets the same ODD sample whatever order the grid's keys
+    are written in (#4623); the cases run in the grid's own order."""
+    a, b = "scenario.a", "scenario.b"
+    ab, ba = _odd_pairs([a, b], count), _odd_pairs([b, a], count)
+    assert sorted(ab) == sorted(ba)
+    assert len({odd for _, odd in ab}) == count
+
+    # The grid's order, its first key varying slowest, round by round; a
+    # last round short of a sample for each runs the first in the canonical
+    # order (a first), in the grid's order.
+    def combos(*order: tuple[int, int]) -> list[tuple[str, str]]:
+        return [(f"{a}={x}", f"{b}={y}") for x, y in order]
+
+    a_first = combos((1, 1), (1, 2), (2, 1), (2, 2))
+    b_first = combos((1, 1), (2, 1), (1, 2), (2, 2))
+    if count == 4:
+        assert [c for c, _ in ab] == a_first
+        assert [c for c, _ in ba] == b_first
+    elif count == 3:
+        assert [c for c, _ in ab] == a_first[:3]
+        assert [c for c, _ in ba] == combos((1, 1), (2, 1), (1, 2))
+    else:
+        assert [c for c, _ in ab] == a_first + a_first[:2]
+        assert [c for c, _ in ba] == b_first + combos((1, 1), (1, 2))
+
+
+def test_the_canonical_order_sorts_numbers_by_value_then_text() -> None:
+    from autoware_carla_scenario.sweeper.expand import _canonical_order
+
+    cases = [
+        ["scenario.b=10", "scenario.a=x"],
+        ["scenario.a=x", "scenario.b=9"],
+        ["scenario.b=nan", "scenario.a=x"],
+        ["scenario.a=10"],
+    ]
+    assert _canonical_order(cases) == [3, 1, 0, 2]
+
+
 def test_a_route_case_is_on_its_spawn_not_a_grid_lanelet_key() -> None:
     from autoware_carla_scenario.sweeper.case_choice import case_lanelet
 

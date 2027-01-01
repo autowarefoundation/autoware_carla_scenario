@@ -583,6 +583,8 @@ def build_route_arrival_time_condition(
         tolerance=params["tolerance"],
         partner=(str(params["partner"]) if params["partner"] is not None else None),
         partner_speed_ms=params["partner_speed_ms"],
+        acceleration_mps2=params["acceleration_mps2"],
+        max_speed_ms=params["max_speed_ms"],
         label=compiled.label,
     )
 
