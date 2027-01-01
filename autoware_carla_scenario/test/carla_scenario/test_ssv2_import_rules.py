@@ -1806,3 +1806,86 @@ def test_an_unrouted_vehicle_added_off_the_lane_centre_keeps_it_once_added() -> 
     assert kept.trigger is not None
     assert kept.trigger.params == {"action": spawn.id, "state": "completeState"}
     assert validate_document(c.document).errors == ()
+
+
+def _relative_to_the_ego(lanelet: int, s: float, ds: float, d_lane: int = 0) -> Any:
+    """The base scenario with the ego on *lanelet* at *s* and the NPC placed
+    ``ds`` on along its lane (``dLane`` lanes across) from it."""
+    tree = _base()
+    init = tree["OpenSCENARIO"]["Storyboard"]["Init"]["Actions"]["Private"]
+    ego = init[0]["PrivateAction"][0]["TeleportAction"]["Position"]["LanePosition"]
+    ego["laneId"] = str(lanelet)
+    ego["s"] = s
+    init[1]["PrivateAction"][0]["TeleportAction"]["Position"] = {
+        "RelativeLanePosition": {
+            "entityRef": "ego",
+            "dLane": d_lane,
+            "ds": ds,
+            "offset": 0,
+            "Orientation": {"type": "relative", "h": 0, "p": 0, "r": 0},
+        }
+    }
+    return _convert(tree)
+
+
+def test_a_relative_lane_position_past_a_fork_goes_straight_on_as_ssv2() -> None:
+    """``ds`` past a fork goes on along the lanelet tagged ``turn_direction:
+    straight``, not the first that follows (#4526).  On Nishishinjuku
+    lanelet 552 (159.7 m) forks into 406, a left turn listed first, and 408,
+    straight on."""
+    # The ego's box centre (1.4 m ahead of its rear axle) 50 m before the fork.
+    c = _relative_to_the_ego(552, 159.697 - 50.0 - 1.4, 80)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    assert npc.spawn.lanelet_id == 408
+    # 30 m onto the branch, and the NPC's own box centre 1.4 m ahead of that.
+    assert float(npc.spawn.s.value) == pytest.approx(31.4, abs=0.1)
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_relative_lane_position_back_past_a_merge_comes_from_straight_on() -> None:
+    """``ds`` back past where lanes merge goes back along the lanelet tagged
+    ``turn_direction: straight`` too: on
+    Nishishinjuku lanelet 208 follows 400, a right turn listed first, and
+    409, straight on (56.8 m)."""
+    c = _relative_to_the_ego(208, 10.0 - 1.4, -30)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    assert npc.spawn.lanelet_id == 409
+
+
+def test_a_relative_lane_position_changes_lanes_where_ds_comes_to() -> None:
+    """``dLane`` lanes across from the point ``ds`` comes to, as the framework
+    resolves a ``RelativeLanePosition`` (``trajectory.relative_lane``)."""
+    c = _relative_to_the_ego(183, 10.0 - 1.4, 20, d_lane=1)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    (ego,) = [e for e in c.document.entities if e.id == "ego"]
+    # Lanelet 182 is the lane left of 183, abreast of it there.
+    assert ego.spawn.lanelet_id == 183
+    assert npc.spawn.lanelet_id == 182
+    assert float(npc.spawn.s.value) == pytest.approx(31.4, abs=0.5)
+
+
+def test_a_relative_lane_position_changes_lanes_abreast_where_ds_ends() -> None:
+    """``dLane`` is taken at the point ``ds`` comes to, abreast of it: from
+    Nishishinjuku lanelet 4 (ego box centre at 111 m), 20 m on and one lane
+    left is lanelet 3 about 129.2 m along.  Changing lanes first and walking
+    ``ds`` along lanelet 3, as the importer did, put it at 131.0 m."""
+    c = _relative_to_the_ego(4, 111.0 - 1.4, 20, d_lane=1)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    assert npc.spawn.lanelet_id == 3
+    # The NPC's own box centre is 1.4 m ahead of the place.
+    assert float(npc.spawn.s.value) - 1.4 == pytest.approx(129.2, abs=0.1)
+
+
+def test_a_relative_lane_position_back_changes_lanes_where_ds_ends() -> None:
+    """From the start of lanelet 1, 60 m back and one lane left is lanelet 7
+    about 13.55 m along; the lane left of lanelet 1 itself does not go back
+    that far, and the importer refused the position."""
+    c = _relative_to_the_ego(1, 0.0 - 1.4, -60, d_lane=1)
+    assert _errors(c) == []
+    (npc,) = [e for e in c.document.entities if e.id == "npc"]
+    assert npc.spawn.lanelet_id == 7
+    assert float(npc.spawn.s.value) - 1.4 == pytest.approx(13.55, abs=0.1)
