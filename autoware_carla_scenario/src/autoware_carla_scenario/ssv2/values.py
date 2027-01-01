@@ -362,6 +362,40 @@ def _atomic(expr: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|\(.*\)", expr))
 
 
+def _grouped(expr: str) -> bool:
+    """Whether *expr* is one operand wherever it is put: a name, a number,
+    or one parenthesised group (``(a) + (b)`` is two)."""
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*|[0-9.]+(?:[eE][-+]?[0-9]+)?", expr):
+        return True
+    if not (expr.startswith("(") and expr.endswith(")")):
+        return False
+    depth = 0
+    for i, c in enumerate(expr):
+        depth += (c == "(") - (c == ")")
+        if depth == 0 and i < len(expr) - 1:
+            return False
+    return depth == 0
+
+
+def shifted(value: Any, by: float) -> Any:
+    """*value* -- a number, or a document expression (``"${...}"``, as
+    :meth:`Values.quantity` writes one) -- plus *by*: a number for a number,
+    else the expression with *by* added (``${t0}`` by 2 is ``${t0 + 2}``,
+    ``${a * 2}`` by -1 ``${(a * 2) - 1}``)."""
+    if not isinstance(value, str):
+        return value + by
+    text = value.strip()
+    if not (text.startswith("${") and text.endswith("}")):
+        raise ValueError(f"{value!r} is not a document expression")
+    if not by:
+        return value
+    body = text[2:-1].strip()
+    if not _grouped(body):
+        body = f"({body})"
+    sign = "+" if by > 0 else "-"
+    return "${" + f"{body} {sign} {_format(abs(by))}" + "}"
+
+
 def _is_number(text: Any) -> bool:
     """Whether *text* is a finite number: what a document parameter can hold.
     ``INF`` is read as the value it is, where it is used, and is no
