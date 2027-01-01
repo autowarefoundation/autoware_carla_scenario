@@ -161,18 +161,33 @@ function ScenarioInspector({ doc }: { doc: ScenarioDocument }) {
           {map ? ` · ${Object.keys(map.lanelets.lanelets).length} lanelets` : ""}
         </p>
         <div class="fields">
-          {(["group", "name", "lanelet2_path", "xodr_path"] as const).map((k) => (
-            <Row label={k} key={k}>
-              <TextInput
-                value={doc.map?.[k]}
-                onInput={(v) =>
-                  edit((d) => {
-                    d.map = { ...(d.map ?? {}), [k]: v === "" && k.endsWith("_path") ? null : v };
-                  }, `map.${k}`)
+          {(["group", "name", "source", "directory", "lanelet2_path", "xodr_path"] as const).map(
+            (k) => (
+              <Row
+                label={k}
+                key={k}
+                help={
+                  k === "group" && (doc.map?.source || doc.map?.directory)
+                    ? "Not used: a map named by its source or directory runs through a group of its own."
+                    : undefined
                 }
-              />
-            </Row>
-          ))}
+              >
+                <TextInput
+                  value={doc.map?.[k] ?? ""}
+                  onInput={(v) =>
+                    edit((d) => {
+                      // An empty group stays "": a map named by its source
+                      // or directory has none.  Another empty field is unset.
+                      d.map = {
+                        ...(d.map ?? {}),
+                        [k]: v === "" && k !== "name" && k !== "group" ? null : v,
+                      };
+                    }, `map.${k}`)
+                  }
+                />
+              </Row>
+            ),
+          )}
         </div>
       </Section>
       <Section title="Entities" actions={<AddEntityMenu doc={doc} />}>

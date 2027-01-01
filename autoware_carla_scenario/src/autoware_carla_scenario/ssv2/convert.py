@@ -1191,6 +1191,9 @@ class _Translation:
             out["directory"] = files.directory
         if files.source:
             out["source"] = files.source
+        if not files.group and (out.get("directory") or out.get("source")):
+            # Run through a group of its own: no built-in group's name.
+            out["group"] = ""
         if files.write_paths and not files.group:
             # A map of no group is the directory it is in, as the framework
             # reads one (its .osm, map_projector_info.yaml and .xodr): the
@@ -1198,6 +1201,7 @@ class _Translation:
             if not (files.directory or files.source) and files.lanelet2:
                 out["directory"] = str(Path(files.lanelet2).parent)
                 out["name"] = files.name or Path(files.lanelet2).parent.name
+                out["group"] = ""
             elif not (files.directory or files.source):
                 if files.xodr:
                     out["xodr_path"] = files.xodr
