@@ -1,6 +1,7 @@
-//! **The driving specification** (`rules.py`): twelve formulas (thirteen with
-//! the turn speed cap) that say what the vehicle may and may not do, ten that say
-//! when it signals a turn or a lane change, and three that say when it goes
+//! **The driving specification** (`rules.py`): twelve formulas (one more with
+//! the turn speed cap, one more with a time headway to keep) that say what
+//! the vehicle may and may not do, ten that say when it signals a turn or a
+//! lane change, and three that say when it goes
 //! round a stopped vehicle. Built
 //! from the config, in Python's order, with Python's weights, margins, hard
 //! flags and descriptions; `docs/RULES.md` explains why each is phrased as it is.
@@ -248,6 +249,29 @@ pub fn build_rules(config: &StlDriverConfig) -> Result<Vec<Rule>, Error> {
                     .into(),
             )
             .with_priority(1),
+        );
+    }
+    // -- a requirement's time headway, kept to whatever else it costs -----
+    // Only with one to keep to: none by default. Its own priority level,
+    // above `speed_zone`'s: its robustness is in metres, not m/s, and the two
+    // only ever ask for less speed. Where the headway is out of reach (a
+    // cut-in), the column excuses the shortfall a comfortable slow-down
+    // still has, so slowing at least that fast keeps to it.
+    if let Some(headway) = limits.time_headway_s {
+        rules.push(
+            Rule::new(
+                "time_headway",
+                always(gt(col::TIME_HEADWAY_SLACK, 0.0), None),
+                1.0,
+                0.5,
+                false,
+                format!(
+                    "Keep at least {} s of time headway, centre to centre, behind the vehicle \
+                     ahead, or slow towards it at limits.pace_decel_mps2.",
+                    fmt_g(headway)
+                ),
+            )
+            .with_priority(2),
         );
     }
     validate_rules(&rules, horizon.n_steps)?;

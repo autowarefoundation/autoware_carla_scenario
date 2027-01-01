@@ -498,6 +498,14 @@ class Limits:
     actuation_lag_s: float | None = _default("limits", "actuation_lag_s")
     #: What we might still be doing during that delay.
     rss_response_accel_mps2: float = _default("limits", "rss_response_accel_mps2")
+    #: A requirement's least time headway to the vehicle ahead, s: the
+    #: centre-to-centre gap along the route over the ego's speed, as the
+    #: framework's ``TimeHeadwayCondition`` measures it between the actors'
+    #: locations (``time_headway``, docs/RULES.md). Kept where it can be;
+    #: out of reach (a cut-in), the ego slows towards it at
+    #: `pace_decel_mps2`. The scenario's, never the driver's: ``None``, the
+    #: default, is no requirement and no rule.
+    time_headway_s: float | None = _default("limits", "time_headway_s")
     #: Never ride closer than this, whatever the arithmetic says.
     standstill_gap_m: float = _default("limits", "standstill_gap_m")
     #: Half-width of the corridor `lane_keeping` allows.

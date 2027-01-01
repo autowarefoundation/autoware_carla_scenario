@@ -2077,6 +2077,7 @@ impl StlDriver {
             ego_disc_radius: ego_radius,
             lead_station_m: forecast.lead_station_m,
             lead_speed_mps: forecast.lead_speed_mps,
+            lead_centre_station_m: forecast.lead_centre_station_m,
             lead_brake_mps2: forecast.lead_brake_mps2,
             stop_station_m: light.stop_station_m,
             light_gate: if light.active { gate } else { -gate },

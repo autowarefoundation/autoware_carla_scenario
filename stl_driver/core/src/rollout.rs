@@ -96,6 +96,11 @@ pub struct RolloutInputs {
     pub lead_station_m: Vec<f64>,
     /// `(T,)` that vehicle's speed along the route; 0 when there is none.
     pub lead_speed_mps: Vec<f64>,
+    /// `(T,)` station of that vehicle's box centre; `+inf` when none: what
+    /// `time_headway` measures the gap to. Empty (an older fixture) reads
+    /// the rear, `lead_station_m`, as the centre -- the shorter gap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "jsonf::vec")]
+    pub lead_centre_station_m: Vec<f64>,
     /// The hardest that vehicle may brake, m/s² (its kind's
     /// `decel_max_mps2`, [`crate::road_users`]). `None`, not given: it may
     /// stop at once, and the RSS following distance credits it no braking
@@ -1642,6 +1647,12 @@ pub fn turnable_rollout<R: Real>(
         .any(|z| z.hard)
         .then(|| pace_braking_speeds(inputs, config));
     let mut followers = Followers::new(inputs, limits);
+    // What `time_headway` asks of each row short of the headway itself: the
+    // shortfall the plan braking at `pace_decel_mps2` still has there
+    // (`docs/RULES.md`, `time_headway`).
+    let headway_allowance = limits
+        .time_headway_s
+        .map(|headway| time_headway_allowance_m(inputs, config, headway));
 
     let mut data = Vec::with_capacity(n * col::N_COLUMNS);
     for t in 0..n {
@@ -1685,6 +1696,18 @@ pub fn turnable_rollout<R: Real>(
             inputs,
             limits,
         );
+        let time_headway = match &headway_allowance {
+            Some(allowance) => match lead_centre_at(inputs, t) {
+                Some(lead_centre) => {
+                    let headway = limits.time_headway_s.unwrap_or(0.0);
+                    let raw =
+                        -station - limits.ego_rear_axle_to_centre_m + lead_centre - speed * headway;
+                    saturate(raw - allowance[t], cap)
+                }
+                None => R::cst(cap),
+            },
+            None => R::cst(cap),
+        };
         // How far short of a stop station the vehicle can still stop.
         let slack_to = |stop_station_m: f64| {
             saturate(
@@ -1766,6 +1789,7 @@ pub fn turnable_rollout<R: Real>(
             crosswalk_slack,
             R::cst(inputs.crosswalk_gate),
             lead_room,
+            time_headway,
         ];
         data.extend_from_slice(&row);
     }
@@ -1935,6 +1959,63 @@ fn zone_braking_mps2(
         hardest,
     );
     needed.max(limits.pace_decel_mps2.min(hardest))
+}
+
+/// Station of the lead's centre on row `t` (`lead_centre_station_m`, or
+/// its rear where that is not given); `None` with no lead there.
+fn lead_centre_at(inputs: &RolloutInputs, t: usize) -> Option<f64> {
+    let rear = inputs.lead_station_m[t];
+    if !rear.is_finite() {
+        return None;
+    }
+    let centre = inputs.lead_centre_station_m.get(t).copied().unwrap_or(rear);
+    centre.is_finite().then_some(centre)
+}
+
+/// Per row, the time headway shortfall `time_headway` excuses, m (0 or
+/// less): that of the plan braking at `pace_decel_mps2` (no harder than
+/// the envelope) from the measured state, the braking eased in at half the
+/// plan's jerk limit -- `min(0, gap - headway_s * v)` along it, the gap
+/// centre to centre to the lead as forecast. A plan falling no further
+/// short than that, row by row, keeps the rule: short of the headway after
+/// a cut-in, it asks for a comfortable slow-down towards it, not for the
+/// headway at once. Eased in at the whole jerk limit, only the one plan
+/// ramping in exactly that hard kept it, and the search's knots never
+/// quite reach the limit: every plan broke the rule by a few millimetres
+/// on its first row. Row `t` is the state at `(t + 1) * step_s`, its
+/// station at the mean of the step's speeds, as [`kinematics`] integrates.
+pub fn time_headway_allowance_m(
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    headway_s: f64,
+) -> Vec<f64> {
+    let limits = &config.limits;
+    let dt = config.horizon.step_s;
+    let jerk = 0.5 * limits.plan_jerk_limit();
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let brake = limits.pace_decel_mps2.min(-lowest);
+    let mut speed = inputs.speed0_mps.max(0.0);
+    let mut accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    let mut station = inputs.station0_m;
+    (0..config.horizon.n_steps)
+        .map(|t| {
+            accel += (-brake - accel).clamp(-jerk * dt, jerk * dt);
+            let before = speed;
+            speed = (speed + accel * dt).max(0.0);
+            station += 0.5 * (before + speed) * dt;
+            match lead_centre_at(inputs, t) {
+                Some(lead) => {
+                    let gap = lead - station - limits.ego_rear_axle_to_centre_m;
+                    (gap - headway_s * speed).min(0.0)
+                }
+                None => 0.0,
+            }
+        })
+        .collect()
 }
 
 /// A follower's state along a plan ([`Followers`]).

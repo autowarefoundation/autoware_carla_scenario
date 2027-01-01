@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """**The driving specification.** This is the file to edit.
 
-Eleven formulas in Signal Temporal Logic (twelve with the turn speed cap) that
-say what the vehicle may and may not do, ten more (:func:`build_signalling_rules`)
-that say when it signals a turn or a lane change, and three
+Eleven formulas in Signal Temporal Logic (one more with the turn speed cap, one
+more with a time headway to keep) that say what the vehicle may and may not do,
+ten more (:func:`build_signalling_rules`) that say when it signals a turn or a
+lane change, and three
 (:func:`build_passing_rules`) that say when it goes round a stopped vehicle.
 Everything else in the package -- the rollout, the search, the gRPC plumbing
 -- exists so that these can be evaluated on a candidate plan and maximised.
@@ -130,6 +131,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
     sign = column("sign_gate", Col.SIGN_GATE)
     crosswalk_slack = column("crosswalk_slack", Col.CROSSWALK_SLACK)
     crosswalk = column("crosswalk_gate", Col.CROSSWALK_GATE)
+    time_headway = column("time_headway_slack", Col.TIME_HEADWAY_SLACK)
 
     # "Nothing is stopping us" -- what the liveness rules are gated on, so that
     # waiting for a legitimate reason is not reported as a failure to make
@@ -160,7 +162,7 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
         obstruction > limits.liveness_clearance_m,
     )
 
-    rules = (
+    rules: tuple[Rule, ...] = (
         # -- legality ------------------------------------------------------
         Rule(
             "speed_limit",
@@ -422,6 +424,28 @@ def build_rules(config: STLDriverConfig) -> tuple[Rule, ...]:
                 description=(
                     "Keep under a hard speed zone's limit (a turn through a junction under"
                     " turning.speed_mps), or slow towards it at limits.pace_decel_mps2."
+                ),
+            ),
+        )
+
+    # -- a requirement's time headway, kept to whatever else it costs -----
+    # Only with one to keep to: none by default. Its own priority level, above
+    # `speed_zone`'s: its robustness is in metres, not m/s, and the two only
+    # ever ask for less speed. Where the headway is out of reach (a cut-in),
+    # the column excuses the shortfall a comfortable slow-down still has, so
+    # slowing at least that fast keeps to it (docs/RULES.md, `time_headway`).
+    if limits.time_headway_s is not None:
+        rules += (
+            Rule(
+                "time_headway",
+                Always(time_headway > 0.0),
+                weight=1.0,
+                margin=0.5,
+                priority=2,
+                description=(
+                    f"Keep at least {limits.time_headway_s:g} s of time headway, centre to"
+                    " centre, behind the vehicle ahead, or slow towards it at"
+                    " limits.pace_decel_mps2."
                 ),
             ),
         )
