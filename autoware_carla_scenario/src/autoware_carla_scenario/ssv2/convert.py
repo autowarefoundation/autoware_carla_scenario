@@ -63,6 +63,10 @@ from typing import (
 import yaml
 
 from ..action_state import ActionState
+from ..authoring.road_user_bounds import (
+    EGO_DECEL_PARAMETER,
+    EGO_PACE_DECEL_PARAMETER,
+)
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
@@ -138,6 +142,12 @@ _DISTANCE_TYPES = {
     "cartesianDistance": "EUCLIDEAN",
 }
 
+#: Autoware's ``limit.min_acc`` (autoware_launch, ``common.param.yaml``), as a
+#: braking magnitude: the hardest it plans to brake.
+AUTOWARE_LIMIT_DECEL_MPS2 = 2.5
+#: Autoware's ``normal.min_acc`` (the same file), as a braking magnitude: how
+#: hard it brakes for an ordinary slow-down.
+AUTOWARE_NORMAL_DECEL_MPS2 = 1.0
 _ELEMENT_STATES = {state.value for state in ActionState}
 #: Autoware's turn indicator reports (``TurnIndicatorsReport``), as the
 #: framework's turn_indicator condition names what a vehicle shows.
@@ -885,6 +895,37 @@ class _Translation:
                         max=value,
                     )
                 )
+        if self._autoware_driven and EGO_DECEL_PARAMETER not in taken:
+            # Autoware plans no harder a stop than its limit: a driver standing
+            # in for it keeps to the same (the preview's limits.max_decel_mps2).
+            out.append(
+                DocumentParameter(
+                    name=EGO_DECEL_PARAMETER,
+                    default=AUTOWARE_LIMIT_DECEL_MPS2,
+                    unit="m/s^2",
+                    description=(
+                        "The hardest the ego plans to brake: Autoware's "
+                        "limit.min_acc (autoware_launch's common.param.yaml)"
+                    ),
+                    min=0.0,
+                    max=AUTOWARE_LIMIT_DECEL_MPS2,
+                )
+            )
+        if self._autoware_driven and EGO_PACE_DECEL_PARAMETER not in taken:
+            out.append(
+                DocumentParameter(
+                    name=EGO_PACE_DECEL_PARAMETER,
+                    default=AUTOWARE_NORMAL_DECEL_MPS2,
+                    unit="m/s^2",
+                    description=(
+                        "How hard the ego brakes for an ordinary slow-down: "
+                        "Autoware's normal.min_acc (autoware_launch's "
+                        "common.param.yaml)"
+                    ),
+                    min=0.0,
+                    max=AUTOWARE_LIMIT_DECEL_MPS2,
+                )
+            )
         return out
 
     def _declared(self) -> set[str]:

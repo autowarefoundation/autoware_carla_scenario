@@ -30,6 +30,10 @@ from typing import Any
 __all__ = [
     "BOUNDS",
     "BOUND_PARAMETERS",
+    "EGO_DECEL_PARAMETER",
+    "EGO_PACE_DECEL_PARAMETER",
+    "EGO_ACCEL_PARAMETER",
+    "EGO_PACE_ACCEL_PARAMETER",
     "KINDS",
     "LATERAL",
     "bounds_of_document",
@@ -52,7 +56,30 @@ BOUNDS = (
 LATERAL = ("lateral_speed_max_mps", "lateral_accel_max_mps2")
 #: Every parameter name the driver reads a bound from: a parameter so named
 #: is read, though no expression reads it.
-BOUND_PARAMETERS = frozenset(f"{kind}_{field}" for kind in KINDS for field, _ in BOUNDS)
+#: The parameter whose max is the hardest the ego plans to brake: the
+#: driver's ``limits.max_decel_mps2`` (its comfort bound), where a document
+#: gives one -- an ego standing in for a stack that brakes no harder.
+EGO_DECEL_PARAMETER = "ego_decel_max_mps2"
+#: The parameter whose value is how hard the ego brakes for an ordinary
+#: slow-down (to a stop, a lower limit ahead): the driver's
+#: ``limits.pace_decel_mps2``, where a document gives one.
+EGO_PACE_DECEL_PARAMETER = "ego_pace_decel_mps2"
+#: The parameter whose max is the hardest the ego plans to accelerate: the
+#: driver's ``limits.max_accel_mps2``, where a document gives one.
+EGO_ACCEL_PARAMETER = "ego_accel_max_mps2"
+#: The parameter whose value is how hard the ego accelerates to its pace
+#: (pulling away, back up to a limit): the driver's
+#: ``limits.pace_accel_mps2``, where a document gives one.
+EGO_PACE_ACCEL_PARAMETER = "ego_pace_accel_mps2"
+BOUND_PARAMETERS = frozenset(
+    {f"{kind}_{field}" for kind in KINDS for field, _ in BOUNDS}
+    | {
+        EGO_DECEL_PARAMETER,
+        EGO_PACE_DECEL_PARAMETER,
+        EGO_ACCEL_PARAMETER,
+        EGO_PACE_ACCEL_PARAMETER,
+    }
+)
 
 
 def entity_kinds(entity: dict[str, Any]) -> set[str]:
