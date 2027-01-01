@@ -1155,18 +1155,28 @@ square across), as `relative_clearance`'s `free_space` takes it, zero while
 the two overlap and keeping its side.
 
 `distance_type: LATERAL` in the lane frame measures across the subject's lane
-(`coordinate.lane_distance.lane_lateral`): both are located on the lanelet
-map, and the target -- in the subject's lane or a lane beside it -- is
-projected onto the lanelets the subject follows, ahead and behind it; the
-distance is the difference of their offsets from that lane's centreline,
+(`coordinate.lane_distance.lane_lateral`), on the Lanelet2 map: both are
+located on it, and the subject's lane is the lanelets it drives on without
+changing lanes -- ahead of it every branch, behind it the one it runs back
+along straight on, not the turns that lead in from other roads. A target on
+one of them is read on its own lanelet; one in a lane beside it (the routing
+graph's neighbours), against the lanelet of the subject's lane it lies beside.
+The distance is the difference of their offsets from the lane's centreline,
 `signed` to the lane's left positive, the way it runs. It follows the lane
 round a bend, where the entity frame's lateral, across the subject's heading,
 counts how far ahead the target is. With `edge_to_edge` each box's reach
 across the lane (a half width) comes off, zero while the two overlap across
-it. A target in no lane beside the subject's (the lane the other way,
-another road, a crossing), or further along than the lane is followed
-(200 m), is not measured, as along the road for two no chain of roads joins,
-and the condition does not hold. "npc1 beside the ego, within half a lane" is
+it. A target in neither is not measured, as along the road for two no chain
+of roads joins, and the condition does not hold:
+
+- the lane the other way, the crossing road and the roads that turn in from
+  it;
+- lanes side by side inside a junction, where the map gives them no
+  neighbour relation;
+- a pedestrian on a crosswalk, which is a lanelet of its own;
+- another branch after a fork the subject has taken (on one right turn, the
+  other);
+- a target further along than the lane is followed (200 m). "npc1 beside the ego, within half a lane" is
 
 ```yaml
 - type: entity_distance

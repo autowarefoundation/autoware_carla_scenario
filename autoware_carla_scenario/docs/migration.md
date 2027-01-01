@@ -1,5 +1,21 @@
 # Migrating
 
+## An entity distance can be measured across the lane
+
+`entity_distance` with `measure: lane` and `distance_type: LATERAL`
+(`EntityDistanceCondition(coordinate_system=LANE, distance_type=LATERAL)`)
+used to be refused, by the validator and when the condition was built. It is
+now measured: how far the target is across the subject's lane, the
+difference of their offsets from its centreline, signed to the lane's left
+with `signed` and between the boxes with `edge_to_edge`
+([trajectory.md](trajectory.md)). An ssv2 lateral `RelativeDistanceCondition`
+in the `lane` coordinate system, which the import left out as unsupported,
+now imports as a condition that runs (#4524).
+
+- **Nothing to change** in a document that validated before: the
+  combination was never accepted. Re-import an ssv2 scenario to gain the
+  condition it lost.
+
 ## An ssv2 import's Axles turn the ego as the front axle steers
 
 Without a `vehicle_info`, the ssv2 import used to give the ego's

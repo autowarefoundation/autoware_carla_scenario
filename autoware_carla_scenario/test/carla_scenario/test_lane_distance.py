@@ -779,6 +779,15 @@ ONCOMING = 28
 #: A lanelet that turns about 87 degrees over its 46.5 m: a junction's turn.
 TURN = 318
 
+#: A junction the fixture's lanelet 2 (a crossing road) ends at: it turns
+#: right into 19 (by 394) and into 20 (by 485), and left by 467 and 551.
+#: Lanelet 20 is entered straight on from 396, beside 395 into 19, and by
+#: 485's right turn; 124322 turns left into 2.
+CROSSING = 2
+RIGHT_INTO_LANE_LEFT, RIGHT_INTO_LANE = 394, 485
+STRAIGHT_INTO_LANE_LEFT = 395
+LEFT_INTO_CROSSING = 124322
+
 
 def _on_lanelet(
     role: str,
@@ -953,6 +962,79 @@ class TestAcrossTheLane:
         assert result is not None and result.passed
         assert "across lane" in result.message
         assert self._condition(value=1.75).check(a_lane_over, 1.0) is None
+
+    @pytest.mark.parametrize("lanelet_id", [LANE_LEFT, LANE])
+    def test_a_target_on_a_lanelet_of_the_lane_is_read_on_its_own(
+        self, loaded_map: MapManager, lanelet_id: int
+    ) -> None:
+        """Round a right turn from the crossing road, on the lanelet it turns
+        into: not against a sibling turn off the same lanelet that passes
+        nearer along the lane (it read -26 m and -28 m)."""
+        world = _world(
+            _on_lanelet("Ego", CROSSING, 10.0), _on_lanelet("npc1", lanelet_id, 10.0)
+        )
+
+        assert self._distance(world) == pytest.approx(0.0, abs=1e-3)
+
+    def test_a_target_beside_is_read_against_the_lanelet_it_lies_beside(
+        self, loaded_map: MapManager
+    ) -> None:
+        """In the junction behind the source, beside the lanelet its lane
+        runs back along straight, not beside the right turn that also leads
+        into it (it read 3.71 m)."""
+        world = _world(
+            _on_lanelet("Ego", LANE, 5.0),
+            target := _on_lanelet("npc1", STRAIGHT_INTO_LANE_LEFT, 15.0),
+        )
+
+        assert self._distance(world) == pytest.approx(_t_on(target, 396), abs=1e-3)
+        assert self._distance(world) == pytest.approx(3.0, abs=0.1)
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "s"),
+        [
+            pytest.param(CROSSING, 2.0, id="the-crossing-road-near"),
+            pytest.param(CROSSING, 8.0, id="the-crossing-road"),
+            pytest.param(CROSSING, 14.0, id="the-crossing-road-far"),
+            pytest.param(RIGHT_INTO_LANE, 10.0, id="a-turn-in-from-it"),
+            pytest.param(LEFT_INTO_CROSSING, 3.0, id="the-road-before-it"),
+        ],
+    )
+    def test_a_road_user_on_the_crossing_road_is_not_in_the_lane(
+        self, loaded_map: MapManager, lanelet_id: int, s: float
+    ) -> None:
+        """Behind the source the lane runs back straight on, not down every
+        road that turns into it: these read 0 m."""
+        world = _world(
+            _on_lanelet("Ego", LANE, 5.0), _on_lanelet("npc1", lanelet_id, s)
+        )
+
+        assert self._distance(world) is None
+
+    def test_another_branch_after_a_fork_is_not_in_the_lane(
+        self, loaded_map: MapManager
+    ) -> None:
+        """On one right turn off the crossing road, the other is neither
+        ahead, behind nor beside.  (Over their first few metres the two
+        overlap, and a road user there is placed on the source's.)"""
+        world = _world(
+            _on_lanelet("Ego", RIGHT_INTO_LANE_LEFT, 15.0),
+            _on_lanelet("npc1", RIGHT_INTO_LANE, 15.0),
+        )
+
+        assert self._distance(world) is None
+
+    def test_a_pedestrian_on_a_crosswalk_is_not_in_the_lane(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Crosswalk 606 crosses lanelet 340 34 m along it: a pedestrian
+        halfway over, walking along it, is placed on the crosswalk."""
+        world = _world(
+            _on_lanelet("Ego", 340, 32.0),
+            _on_lanelet("npc1", 606, lanelet_length(606) / 2.0),
+        )
+
+        assert self._distance(world) is None
 
     @pytest.mark.parametrize(
         "where",

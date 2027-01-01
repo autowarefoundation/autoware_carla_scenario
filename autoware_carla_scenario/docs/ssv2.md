@@ -66,7 +66,7 @@ document opens as a draft, and a dialog lists what the conversion said of each.
 | a traffic light's way id, where a signal id is expected | the regulatory elements that refer to it |
 | the ego's `AssignControllerAction` with a `maxSpeed` property | `set_speed` on the ego: the velocity limit its driver keeps under, as ssv2 hands Autoware one |
 | `<entity>.currentTurnIndicatorsState` (`ENABLE_LEFT`, `ENABLE_RIGHT`, `DISABLE`) | `turn_indicator` |
-| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`), or with `relativeDistanceType: lateral` across the triggering entity's lane (`distance_type: LATERAL`: the target projected onto it, the difference of their offsets from its centreline; none for a target in no lane beside it), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces, or across the lane, comes off, as for a `RelativeClearanceCondition`) |
+| `RelativeDistanceCondition` | `entity_distance`: in the `lane` coordinate system along the road (`measure: lane`), or with `relativeDistanceType: lateral` across the triggering entity's lane (`distance_type: LATERAL`: the target projected onto it, the difference of their offsets from its centreline; none for a target in no lane beside it), between the boxes with `freespace` (`edge_to_edge`: each box's reach along the way the triggering entity faces, or across the lane, comes off, as for a `RelativeClearanceCondition`, clamped at 0 where the boxes overlap) |
 | `RelativeClearanceCondition` without a `RelativeLaneRange` | `relative_clearance`: its `EntityRef`s, or without them every entity but the triggering ones, props too (with none, it holds), kept clear `distanceForward` ahead and `distanceBackward` behind along the road (`INF`: all the way), between the boxes with `freeSpace` |
 | `/control/control_evaluator/metrics/left_uncrossable_boundary_distance`, `.../right_uncrossable_boundary_distance` | `area_distance` from the ego to the linestrings of `type=road_border` (`ground: LINESTRING`), `side: left` or `right`, `levels: plan`, by the same rule and value; every other control_evaluator metric is left out |
 | a pedestrian's `WalkStraightAction` custom command | nothing: the document walks every pedestrian straight ahead (`walk_straight`) |
@@ -206,6 +206,16 @@ Where the frameworks differ, the document does what ssv2 does:
   free-space longitudinal or lateral distance is measured as the straight line
   from its box (warned of). A position off its lane's centre (`offset`) is
   measured to that point (`t`).
+* A lateral `RelativeDistanceCondition` in the `lane` coordinate system is
+  unsigned, as the standard has it and as the longitudinal one is imported.
+  ssv2's default routing (no `routingAlgorithm`) returns the signed offset
+  instead, and `shortest` its absolute value: a document relying on the sign
+  (`lessThan` a negative value, say) needs `signed: true` added. ssv2 also
+  routes to the target without a length limit; here it is measured only in
+  the triggering entity's lane or a lane beside it, within 200 m, so a target
+  in the oncoming lane, or in a lane reached only round the block, is not
+  measured and the condition does not hold. With `freespace` the distance
+  between the boxes is clamped at 0 where they overlap across the lane.
 * A `RelativeClearanceCondition` is measured along the roads, in every lane of
   them, as ssv2 does without a `RelativeLaneRange`; one with a range is left
   out. Its `oppositeLanes`, which ssv2 reads and does not use, is not

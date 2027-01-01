@@ -60,10 +60,10 @@ class EntityDistanceCondition(CompositionCondition):
         distance_type: Which component of the separation to measure.  Defaults
             to :attr:`RelativeDistanceType.EUCLIDEAN`, the previous behaviour.
             In the lane frame euclidean and longitudinal both measure along
-            the road, and lateral across the source's lane: the target
-            projected onto the lanelets the source follows, ahead and behind
-            it, and the difference of the two offsets from that lane's
-            centreline
+            the road, and lateral across the source's lane: the target, in
+            it or in a lane beside it, read against the lanelets the source
+            drives on ahead and straight back behind it, and the difference
+            of the two offsets from that lane's centreline
             (:func:`~autoware_carla_scenario.coordinate.lane_distance.lane_lateral`)
             -- OpenSCENARIO's lateral distance in the ``lane`` coordinate
             system.
