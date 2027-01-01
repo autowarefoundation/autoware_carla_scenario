@@ -1,4 +1,5 @@
-"""How soon an entity reaches a point of the scenario's route at its present speed.
+"""How soon an entity reaches a point of the scenario's route, at its present speed
+or speeding up.
 
 :class:`~autoware_carla_scenario.conditions.route_progress.RouteProgressCondition`
 times an event by *where* the ego is ("15 m short of the junction").  Some
@@ -14,6 +15,14 @@ is started the same way, with the point where it stands abreast of on the
 route and its own time to the route subtracted: it steps out once the ego is
 due at its crossing no more than *seconds* after it would reach the route at
 its own speed, and so never has to stop on the way for an ego that slows.
+
+An ego that is slow now and speeds up later (turning through a junction, then
+pulling away) is nearer in time than its present speed says, and a road user
+timed on that speed steps out too late: the ego is past before it reaches the
+route.  Given an acceleration and a top speed, the time is instead the
+entity's *earliest* arrival were it to speed up at that acceleration from its
+present speed to the top speed (:func:`earliest_arrival_time`), so the road
+user is started early enough however the ego speeds up within that bound.
 """
 
 from __future__ import annotations
@@ -33,12 +42,37 @@ from ..number_settings import is_finite
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
 
-__all__ = ["RouteArrivalTimeCondition"]
+__all__ = ["RouteArrivalTimeCondition", "earliest_arrival_time"]
+
+
+def earliest_arrival_time(
+    distance: float, speed: float, acceleration: float, max_speed: float
+) -> float:
+    """The earliest time (s) to cover *distance* (m) from *speed* (m/s),
+    speeding up at *acceleration* (m/s², positive) to *max_speed* (m/s,
+    positive) and keeping it.
+
+    ``0`` for a distance of ``0`` or less.  An entity already at or above
+    *max_speed* keeps its present speed (it is not slowed to the bound): the
+    time is *distance* over *speed*.  One from rest gets a finite time.
+    """
+    if distance <= 0.0:
+        return 0.0
+    if speed >= max_speed:
+        return distance / speed
+    speed = max(speed, 0.0)
+    to_top = (max_speed - speed) / acceleration
+    covered = (max_speed * max_speed - speed * speed) / (2.0 * acceleration)
+    if distance <= covered:
+        return (
+            -speed + math.sqrt(speed * speed + 2.0 * acceleration * distance)
+        ) / acceleration
+    return to_top + (distance - covered) / max_speed
 
 
 class RouteArrivalTimeCondition(BaseCondition):
-    """Satisfied when an entity's time to a route point, at its present speed,
-    meets a rule.
+    """Satisfied when an entity's time to a route point, at its present speed
+    (or its earliest, speeding up), meets a rule.
 
     The point is *value* metres past the *anchor* along the scenario's route,
     as :class:`~.route_progress.RouteProgressCondition` names one; the
@@ -68,6 +102,21 @@ class RouteArrivalTimeCondition(BaseCondition):
     more than Tgap after the partner, were it to set off now at its speed".
     A partner not in the world, or hidden below the route, gives no time.
 
+    **Speeding up.**  With *acceleration_mps2* and *max_speed_ms* (both or
+    neither) the entity's time to the point is its *earliest* arrival were it
+    to speed up from its present speed at *acceleration_mps2* until it goes
+    *max_speed_ms*, and keep that (:func:`earliest_arrival_time`): never
+    later than the present-speed time.  An entity already going *max_speed_ms* or faster keeps its present
+    speed (it is not slowed to the bound).  A standing entity gets its
+    earliest time from rest, a finite one: an ego that waits no longer keeps
+    the event waiting, which fires once the ego is near enough in time that
+    it could be at the point within *seconds* were it to set off now.  With a
+    partner, ``LESS_THAN_OR_EQUAL`` with *seconds* ``Tgap`` then reads "the
+    entity cannot be due at the partner's crossing sooner than Tgap after the
+    partner": the partner reaches the route at least Tgap ahead of the entity
+    however it speeds up within the bound.  Without them the time is the
+    present-speed one, exactly as before.
+
     An entity :data:`~.route_progress.HIDDEN_BELOW_ROUTE_M` or more below the
     route, or not in the world, has no time: the condition does not hold.
 
@@ -84,12 +133,19 @@ class RouteArrivalTimeCondition(BaseCondition):
         partner_speed_ms: The partner's speed (m/s) to the route; positive,
             and given exactly when *partner* is.
         tolerance: Tolerance (s) for :attr:`ComparisonRule.EQUAL_TO`.
+        acceleration_mps2: The entity's acceleration (m/s²) for its earliest
+            arrival; positive and finite, and given exactly when
+            *max_speed_ms* is.  See *Speeding up*.
+        max_speed_ms: The speed (m/s) it speeds up to; positive and finite,
+            and given exactly when *acceleration_mps2* is.
 
     Raises:
         ValueError: On an anchor that is not one, a value or seconds that is
             not finite, seconds below zero, a tolerance that is negative or
             not finite, a partner with an anchor or without a positive finite
-            speed, or a partner speed without a partner.
+            speed, a partner speed without a partner, or an acceleration or
+            top speed that is not positive and finite or given without the
+            other.
     """
 
     # Declared for the static check (docs/typecheck.md).
@@ -101,6 +157,8 @@ class RouteArrivalTimeCondition(BaseCondition):
     _tolerance: float
     _partner: Optional[str]
     _partner_speed: Optional[float]
+    _acceleration: Optional[float]
+    _max_speed: Optional[float]
     _last: Optional[float]
     _partner_last: Optional[float]
     _time: Optional[float]
@@ -116,6 +174,8 @@ class RouteArrivalTimeCondition(BaseCondition):
         tolerance: float = 1e-6,
         partner: Union[EntityRole, str, None] = None,
         partner_speed_ms: Optional[float] = None,
+        acceleration_mps2: Optional[float] = None,
+        max_speed_ms: Optional[float] = None,
         *,
         label: str,
     ) -> None:
@@ -150,6 +210,19 @@ class RouteArrivalTimeCondition(BaseCondition):
                 or partner_speed_ms <= 0
             ):
                 raise ValueError("partner_speed_ms must be positive and finite")
+        if (acceleration_mps2 is None) != (max_speed_ms is None):
+            raise ValueError(
+                "acceleration_mps2 and max_speed_ms are given together: the "
+                "earliest arrival speeds up at the one to the other"
+            )
+        for name, bound in (
+            ("acceleration_mps2", acceleration_mps2),
+            ("max_speed_ms", max_speed_ms),
+        ):
+            if bound is not None and (
+                isinstance(bound, bool) or not is_finite(bound) or bound <= 0
+            ):
+                raise ValueError(f"{name} must be positive and finite")
         self._entity_name = str(EGO_ROLE_NAME if entity_name is None else entity_name)
         self._seconds = float(seconds)
         self._rule = enum_setting("rule", ComparisonRule, rule)
@@ -160,6 +233,10 @@ class RouteArrivalTimeCondition(BaseCondition):
         self._partner_speed = (
             None if partner_speed_ms is None else float(partner_speed_ms)
         )
+        self._acceleration = (
+            None if acceleration_mps2 is None else float(acceleration_mps2)
+        )
+        self._max_speed = None if max_speed_ms is None else float(max_speed_ms)
         self._last = None
         self._partner_last = None
         self._time = None
@@ -183,7 +260,8 @@ class RouteArrivalTimeCondition(BaseCondition):
     @property
     def time_to_arrival(self) -> Optional[float]:
         """The entity's time (s) to the point when last checked (``inf``
-        standing short of it), less the partner's time to the route with a
+        standing short of it, unless it is its earliest time speeding up),
+        less the partner's time to the route with a
         partner, or ``None``."""
         return self._time
 
@@ -196,6 +274,8 @@ class RouteArrivalTimeCondition(BaseCondition):
             "rule": self._rule.name,
             "partner": self._partner,
             "partner_speed_ms": self._partner_speed,
+            "acceleration_mps2": self._acceleration,
+            "max_speed_ms": self._max_speed,
             "progress": self._last,
             "time_to_arrival": self._time,
         }
@@ -241,6 +321,11 @@ class RouteArrivalTimeCondition(BaseCondition):
         speed = velocity.magnitude()
         if remaining <= 0.0:
             time = 0.0
+        elif self._acceleration is not None:
+            assert self._max_speed is not None  # noqa: S101 -- given together
+            time = earliest_arrival_time(
+                remaining, speed, self._acceleration, self._max_speed
+            )
         elif speed > 0.0:
             time = remaining / speed
         else:
@@ -264,6 +349,12 @@ class RouteArrivalTimeCondition(BaseCondition):
                 + (
                     f", less {ahead:.1f} s for '{self._partner}' to reach the route"
                     if self._partner is not None
+                    else ""
+                )
+                + (
+                    f", speeding up at {self._acceleration:g} m/s² to "
+                    f"{self._max_speed:g} m/s"
+                    if self._acceleration is not None
                     else ""
                 )
                 + f"), {self._rule.text} {self._seconds:.1f} s"

@@ -593,9 +593,16 @@ class _Search:
     ) -> list[RegulatoryElement]:
         """The traffic lights governing the way in at junction *way*,
         entered from *entry*: the light whose stop line a lane segment
-        ending there reads (:meth:`_stop_lines_hold`), and a light
-        regulating a lanelet of *way* that has no stop line at all
-        (:meth:`~.stop_index.StopLineIndex.lights_without_line`)."""
+        ending there reads (:meth:`_stop_lines_hold`, which reads the first
+        lanelet of *way* with its twins,
+        :meth:`~.stop_index.StopLineIndex.twins`), and a light regulating a
+        lanelet of *way*, or one of those twins, that has no stop line at
+        all (:meth:`~.stop_index.StopLineIndex.lights_without_line`).
+
+        So a junction is signalised for a route taking a twin of the
+        junction lanelet that holds its light: a map may draw one movement
+        as several near-identical lanelets from the same lane and tie the
+        light to one of them only."""
         f = self.features
         index = f.stop_lines
         lead = [] if entry is None else [entry]
@@ -605,7 +612,8 @@ class _Search:
         ).get(TRAFFIC_LIGHT)
         lights = [] if found is None else [index.element(found[1].element_id)]
         seen = {int(light.id) for light in lights}
-        for lanelet in way:
+        twins = [] if entry is None or not way else index.twins(entry, way[0])
+        for lanelet in [*way, *twins]:
             for element in index.lights_without_line(int(lanelet.id)):
                 if int(element.id) not in seen:
                     seen.add(int(element.id))

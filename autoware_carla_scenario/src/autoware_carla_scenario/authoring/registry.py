@@ -4457,7 +4457,8 @@ register_action_spec(
                 required=False,
                 help=(
                     "One vertex per line, 'kind key=value ...': "
-                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= | "
+                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= "
+                    "lateral_speed= lateral_acceleration= | "
                     "opposite ds= lane= offset= side= yaw= anchor= gap= ref= | "
                     "crossing junction= "
                     "approach=same|left|right|opposite|kerb|offside distance= "
@@ -4484,7 +4485,15 @@ register_action_spec(
                     "from the boxes as spawned.  A lane or crossing "
                     "vertex's offset=kerb_pass side=kerb (or side=opposite, as "
                     "route.kerb_pass.side) rides in the middle of the room "
-                    "route.kerb_pass leaves on that side.  "
+                    "route.kerb_pass leaves on that side.  A lane vertex "
+                    "after the first with lateral_speed= (m/s) and/or "
+                    "lateral_acceleration= (m/s2) is a lane shift: the "
+                    "stretch arriving at it is the quickest sideways move "
+                    "from the vertex before that keeps within them at the "
+                    "run's speed (Speed, else the entity's own), the vertex "
+                    "moved on along the route as far as the move takes "
+                    "(Follow or Position mode, no time reference or "
+                    "waypoint conditions).  "
                     "Placed when the action starts."
                 ),
             ),
@@ -6142,7 +6151,8 @@ register_condition_spec(
                 help=(
                     "The distance still to go to the point over the entity's "
                     "present speed: 0 at or past it, infinite while it stands "
-                    "short of it (so a 'less than' rule waits for it to move)."
+                    "short of it (so a 'less than' rule waits for it to move); "
+                    "with an acceleration, its earliest arrival speeding up."
                 ),
             ),
             FieldSpec(
@@ -6185,11 +6195,42 @@ register_condition_spec(
                     "partner's distance from the route over this speed."
                 ),
             ),
+            FieldSpec(
+                name="acceleration_mps2",
+                label="Speeding up at",
+                kind="number",
+                default=None,
+                unit="m/s²",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "With a top speed: the time is the entity's earliest "
+                    "arrival were it to speed up from its present speed at "
+                    "this acceleration to the top speed (one already faster "
+                    "keeps its speed; one standing gets its time from rest, "
+                    "so a waiting entity no longer keeps the event waiting).  "
+                    "Blank: its present speed."
+                ),
+            ),
+            FieldSpec(
+                name="max_speed_ms",
+                label="Up to",
+                kind="number",
+                default=None,
+                unit="m/s",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "The top speed the entity speeds up to; given exactly "
+                    "when the acceleration is."
+                ),
+            ),
         ),
         description=(
             "How soon an entity (the ego when none is named) reaches a point of "
             "the scenario's route at its present speed: the distance still to "
-            "go along the route over its speed.  Times an event by when the "
+            "go along the route over its speed (or, with an acceleration and a "
+            "top speed, its earliest arrival speeding up).  Times an event by when the "
             "entity will get somewhere rather than by where it is.  Needs the "
             "scenario's route search."
         ),

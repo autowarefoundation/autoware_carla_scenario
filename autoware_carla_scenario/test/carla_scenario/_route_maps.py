@@ -202,6 +202,10 @@ SPLIT_FIRST, SPLIT_SECOND = 590, 591
 #: (``W_OUT_LANE2``) into the S road -- another path from the ego's own
 #: approach, beside the W road's own junction lanelets.
 SIDE_RIGHT = 604
+#: With ``twin_left``: a second left turn from ``W_IN2`` into the N road,
+#: drawn as ``J[("W", "N")]`` is, that no regulatory element names -- the
+#: twin a map may draw of a junction lanelet holding the light.
+TWIN_LEFT = 605
 
 
 def crossroads(
@@ -210,6 +214,7 @@ def crossroads(
     arrow: str | None = None,
     junction_stop_x: float | None = None,
     mid_crosswalk_x: float | None = None,
+    twin_left: bool = False,
 ) -> Any:
     """The map described in the module docstring (see also ``SPLIT_FIRST`` and
     ``SIDE_RIGHT``).  With *arrow*, the W approach's traffic light is an
@@ -223,7 +228,9 @@ def crossroads(
     line 0.5 m into the junction, on the junction lanelets leaving S_IN.
 
     With *mid_crosswalk_x*, a crosswalk (``CROSSWALK_MID``) across the W road
-    at that x, away from the junction."""
+    at that x, away from the junction.
+
+    With *twin_left*, a twin of the W approach's left turn (``TWIN_LEFT``)."""
     b = _Builder()
     # Road reference lines are the centre lines (y = 0 / x = 0).
     # --- W road ---------------------------------------------------------------
@@ -272,6 +279,8 @@ def crossroads(
         direction = "straight" if abs(turn) < 0.1 else ("left" if turn > 0 else "right")
         centre = _line(a, z, 5.0) if direction == "straight" else _bezier(a, ha, z, hz)
         b.lanelet(lid, centre, {"turn_direction": direction}, ends=(ha, hz))
+        if twin_left and (src, dst) == ("W", "N"):
+            b.lanelet(TWIN_LEFT, centre, {"turn_direction": direction}, ends=(ha, hz))
     if split_path:
         middle, heading = (3.0, 3.0), math.radians(-40.0)
         b.lanelet(

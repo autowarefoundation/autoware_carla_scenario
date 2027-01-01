@@ -60,13 +60,13 @@ from typing import (
     Union,
 )
 
-import yaml
-
 from ..action_state import ActionState
 from ..authoring.road_user_bounds import (
     EGO_DECEL_PARAMETER,
     EGO_PACE_DECEL_PARAMETER,
 )
+from ..authoring.vehicle_info import turning_radius_m
+from ..authoring.vehicle_info import vehicle_info_axles as _vehicle_info_axles
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG
 from .tree import (
@@ -204,46 +204,6 @@ def _lane_offset_given(position: Optional[Node], values: Any) -> bool:
     if kind not in ("LanePosition", "RelativeLanePosition"):
         return False
     return bool(values.number(attr(body, "offset", "0")) != 0)
-
-
-def _vehicle_info_axles(info: Union[str, Path, Mapping[str, Any]]) -> dict[str, float]:
-    """The wheelbase, track and turning radius an Autoware ``vehicle_info``
-    (a ``vehicle_info.param.yaml``, or its parameters) gives, as
-    :class:`~..authoring.models.SpecifiedVehicle` fields.
-
-    Raises:
-        ValueError: It lacks ``wheel_base``, ``wheel_tread`` or
-            ``max_steer_angle``, or one is out of range.
-    """
-    if not isinstance(info, Mapping):
-        loaded = yaml.safe_load(Path(info).read_text(encoding="utf-8"))
-        info = loaded if isinstance(loaded, Mapping) else {}
-    params: Mapping[str, Any] = info
-    # A ROS 2 parameter file nests them under a node pattern.
-    for node in info.values() if "wheel_base" not in info else ():
-        if isinstance(node, Mapping) and isinstance(
-            node.get("ros__parameters"), Mapping
-        ):
-            params = node["ros__parameters"]
-            break
-    try:
-        wheelbase = float(params["wheel_base"])
-        tread = float(params["wheel_tread"])
-        steering = float(params["max_steer_angle"])
-    except (KeyError, TypeError, ValueError) as why:
-        raise ValueError(
-            f"the vehicle_info has no usable wheel_base, wheel_tread and max_steer_angle: {why}"
-        ) from None
-    if not (wheelbase > 0 and tread > 0 and 0 < steering < math.pi / 2):
-        raise ValueError(
-            "the vehicle_info's wheel_base, wheel_tread or max_steer_angle is out of range"
-        )
-    return {
-        "wheelbase_m": wheelbase,
-        "wheel_tread_m": tread,
-        # The outer front wheel's centre, at full lock, as from the axles.
-        "minimum_turning_radius_m": round(wheelbase / math.sin(steering), 3),
-    }
 
 
 def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "ConditionNode":
@@ -1310,13 +1270,7 @@ class _Translation:
                 )
                 if wheelbase > 0:
                     fields["wheelbase_m"] = wheelbase
-                    fields["wheel_tread_m"] = values.number(attr(front, "trackWidth"))
-                    steering = values.number(attr(front, "maxSteering"))
-                    if 0 < steering < math.pi / 2:
-                        # The outer front wheel's centre, at full lock.
-                        fields["minimum_turning_radius_m"] = round(
-                            wheelbase / math.sin(steering), 3
-                        )
+                    fields.update(self._axles_turning(front, wheelbase, values, path))
             info = self.options.get("vehicle_info")
             if autoware and info is not None:
                 axles = _vehicle_info_axles(info)
@@ -1330,6 +1284,39 @@ class _Translation:
         except (Unsupported, ValueError) as why:
             self.warn(path, f"the ego's specification is not carried over: {why}")
             return None
+
+    def _axles_turning(
+        self, front: Node, wheelbase: float, values: Values, path: str
+    ) -> dict[str, float]:
+        """The track and turning radius the front axle gives, as
+        :class:`~..authoring.models.SpecifiedVehicle` fields.
+
+        ``maxSteering`` is taken as the bicycle model's angle, as a
+        ``vehicle_info``'s ``max_steer_angle`` is: the rear axle's centre
+        draws a circle of ``wheelbase / tan(maxSteering)``, and the radius
+        kept is the outer front wheel's centre's, half the axle's
+        ``trackWidth`` further out (:func:`turning_radius_m`), so a preview
+        turns as tight as the axles say and no tighter (#4671). Without a
+        usable track the outer wheel's circle is unknown, so no radius is
+        given, as a ``vehicle_info`` without a ``wheel_tread`` gives none."""
+        try:
+            track = values.number(attr(front, "trackWidth"))
+        except Unsupported:
+            track = math.nan
+        if not (math.isfinite(track) and track > 0):
+            self.warn(
+                path,
+                "the front axle has no usable trackWidth: the ego's track and "
+                "how tight it turns are not carried over",
+            )
+            return {}
+        fields = {"wheel_tread_m": track}
+        steering = values.number(attr(front, "maxSteering"))
+        if 0 < steering < math.pi / 2:
+            fields["minimum_turning_radius_m"] = round(
+                turning_radius_m(wheelbase, track, steering), 3
+            )
+        return fields
 
     def _guess_kind(self, reference: Node, path: str) -> str:
         words = f"{attr(reference, 'catalogName', '')} {attr(reference, 'entryName', '')}".lower()

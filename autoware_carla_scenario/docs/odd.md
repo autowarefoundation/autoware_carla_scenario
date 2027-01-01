@@ -885,7 +885,20 @@ unless the map decides some of the ODD's attributes, as it does the default
 ODD's junction, lane count and speed limit: then each drawn case goes on a
 lanelet case in the buckets it drew, so a lanelet case may run more than
 once or not at all ([The road a case is on](#the-road-a-case-is-on)). One
-without draws from the ODD alone, and needs no map to expand. The last
+without draws from the ODD alone, and needs no map to expand.
+
+Taken in turn, the drawn cases go with the sweep's cases -- its grid's
+combinations, lanelet cases or route matches -- in a canonical order: each
+case's overrides sorted by key, then value (a number by its value, `9`
+before `10`), the cases sorted by them. So a case gets the same
+drawn case whatever order the sweep writes its keys in (#4623): with
+`scenario.a` and `scenario.b` each `1` or `2` and `count: 4`, the
+combination `a=1, b=2` gets the second sample whether `scenario.a` or
+`scenario.b` is written first. The cases still run in the order the sweep
+writes them, the first drawn case of each going with them before any gets a
+second; a `count` short of the cases runs the first of them in the
+canonical order. Where the map decides attributes, a drawn case that fits
+several cases equally well takes the first of them in that order. The last
 override, `++odd_case=...`, is the case itself, encoded: the run records it,
 with its outcome, in its coverage file (see [Finding flaky cases](#finding-flaky-cases)).
 

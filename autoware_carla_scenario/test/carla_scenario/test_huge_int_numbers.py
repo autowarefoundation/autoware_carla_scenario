@@ -217,6 +217,12 @@ _BUILDS: dict[str, Callable[[Any], object]] = {
     "route_arrival_time.partner_speed_ms": lambda v: RouteArrivalTimeCondition(
         partner="npc1", partner_speed_ms=v, label="t"
     ),
+    "route_arrival_time.acceleration_mps2": lambda v: RouteArrivalTimeCondition(
+        acceleration_mps2=v, max_speed_ms=10.0, label="t"
+    ),
+    "route_arrival_time.max_speed_ms": lambda v: RouteArrivalTimeCondition(
+        acceleration_mps2=1.0, max_speed_ms=v, label="t"
+    ),
     "route_progress.tolerance": lambda v: RouteProgressCondition(
         tolerance=v, label="t"
     ),

@@ -40,6 +40,9 @@ from autoware_carla_scenario import (
     Trajectory,
     TrajectoryVertex,
 )
+from autoware_carla_scenario.conditions.route_arrival_time import (
+    earliest_arrival_time,
+)
 from autoware_carla_scenario.coordinate.map_manager import MapManager
 from autoware_carla_scenario.entity.registry import register_entity, unregister_entity
 from autoware_carla_scenario.route import (
@@ -785,6 +788,197 @@ class TestRouteArrivalTime:
         ],
     )
     def test_refuses_a_partner_half_given(self, kwargs: Any, match: str) -> None:
+        with pytest.raises(ValueError, match=match):
+            RouteArrivalTimeCondition(label="x", **kwargs)
+
+
+class TestEarliestArrivalTime:
+    """The earliest time to a point speeding up to a top speed."""
+
+    @pytest.mark.parametrize(
+        ("distance", "speed", "acceleration", "top", "expected"),
+        [
+            # Short of the top speed at the point: d = v t + a t² / 2.
+            pytest.param(20.0, 5.0, 1.0, 10.0, -5.0 + math.sqrt(65.0), id="below"),
+            # 5 s (37.5 m) to reach 10 m/s, then 62.5 m at it.
+            pytest.param(100.0, 5.0, 1.0, 10.0, 5.0 + 6.25, id="reaches-top"),
+            # Exactly at the top speed as it gets there.
+            pytest.param(37.5, 5.0, 1.0, 10.0, 5.0, id="top-at-the-point"),
+            # Faster than the top speed: it keeps its own.
+            pytest.param(24.0, 12.0, 1.0, 10.0, 2.0, id="faster"),
+            pytest.param(20.0, 10.0, 1.0, 10.0, 2.0, id="at-top"),
+            # From rest: d = a t² / 2.
+            pytest.param(16.0, 0.0, 2.0, 20.0, 4.0, id="from-rest"),
+            # From rest past the top speed: 5 s (25 m), then 75 m at 10 m/s.
+            pytest.param(100.0, 0.0, 2.0, 10.0, 5.0 + 7.5, id="from-rest-top"),
+            pytest.param(0.0, 0.0, 1.0, 10.0, 0.0, id="there"),
+            pytest.param(-3.0, 5.0, 1.0, 10.0, 0.0, id="past"),
+        ],
+    )
+    def test_the_closed_form(
+        self,
+        distance: float,
+        speed: float,
+        acceleration: float,
+        top: float,
+        expected: float,
+    ) -> None:
+        assert earliest_arrival_time(
+            distance, speed, acceleration, top
+        ) == pytest.approx(expected)
+
+    @pytest.mark.parametrize("speed", [0.0, 1.5, 5.0, 9.9])
+    def test_never_later_than_at_the_present_speed(self, speed: float) -> None:
+        t = earliest_arrival_time(30.0, speed, 1.0, 10.0)
+        assert t <= (30.0 / speed if speed else math.inf)
+        # And never sooner than at the top speed throughout.
+        assert t >= 30.0 / 10.0
+
+
+class TestRouteArrivalTimeSpeedingUp:
+    """The earliest arrival of an entity speeding up to a top speed."""
+
+    _moving = staticmethod(TestRouteArrivalTime._moving)
+
+    def test_a_slow_ego_is_nearer_in_time(self, loaded: None) -> None:
+        # 20 m to go at 5 m/s: 4 s at that speed, -5 + sqrt(65) speeding up
+        # at 1 m/s² (short of 10 m/s by the point).
+        world = _RouteWorld(self._moving(-30.0, -1.75, 5.0))
+        steady = RouteArrivalTimeCondition(
+            seconds=3.5, anchor="junction:0:entry", label="steady"
+        )
+        assert steady.check(world, 0.0) is None
+        assert steady.time_to_arrival == pytest.approx(4.0)
+        speeding = RouteArrivalTimeCondition(
+            seconds=3.5,
+            anchor="junction:0:entry",
+            acceleration_mps2=1.0,
+            max_speed_ms=10.0,
+            label="speeding",
+        )
+        result = speeding.check(world, 0.0)
+        assert result is not None and result.passed
+        assert speeding.time_to_arrival == pytest.approx(-5.0 + math.sqrt(65.0))
+        assert "speeding up at 1 m/s² to 10 m/s" in result.message
+        details = speeding.get_details()
+        assert (details["acceleration_mps2"], details["max_speed_ms"]) == (1.0, 10.0)
+
+    def test_an_ego_at_its_top_speed_keeps_the_present_speed_time(
+        self, loaded: None
+    ) -> None:
+        for speed in (5.0, 8.0):
+            world = _RouteWorld(self._moving(-30.0, -1.75, speed))
+            condition = RouteArrivalTimeCondition(
+                anchor="junction:0:entry",
+                acceleration_mps2=1.0,
+                max_speed_ms=5.0,
+                label="top",
+            )
+            condition.check(world, 0.0)
+            assert condition.time_to_arrival == pytest.approx(20.0 / speed)
+
+    def test_a_standing_ego_has_its_time_from_rest(self, loaded: None) -> None:
+        # 20 m from rest at 2 m/s² (short of 10 m/s): sqrt(20) s, not infinite.
+        world = _RouteWorld(self._moving(-30.0, -1.75, 0.0))
+        condition = RouteArrivalTimeCondition(
+            seconds=5.0,
+            anchor="junction:0:entry",
+            acceleration_mps2=2.0,
+            max_speed_ms=10.0,
+            label="rest",
+        )
+        assert condition.check(world, 0.0) is not None
+        assert condition.time_to_arrival == pytest.approx(math.sqrt(20.0))
+        sooner = RouteArrivalTimeCondition(
+            seconds=4.0,
+            anchor="junction:0:entry",
+            acceleration_mps2=2.0,
+            max_speed_ms=10.0,
+            label="sooner",
+        )
+        assert sooner.check(world, 0.0) is None
+
+    def test_at_or_past_the_point_it_has_arrived(self, loaded: None) -> None:
+        world = _RouteWorld(self._moving(-30.0, -1.75, 0.0))
+        past = RouteArrivalTimeCondition(
+            seconds=0.0,
+            anchor="junction:0:entry",
+            value=-20.0,
+            acceleration_mps2=1.0,
+            max_speed_ms=10.0,
+            label="past",
+        )
+        assert past.check(world, 0.0) is not None
+        assert past.time_to_arrival == 0.0
+
+    def test_against_a_partner(self, loaded: None) -> None:
+        # As TestRouteArrivalTime's partner: 15 m to the partner's crossing at
+        # 5 m/s, the partner 2 s from the route.  Speeding up at 1 m/s², the
+        # ego could be there in -5 + sqrt(55) s: that less the partner's 2 s.
+        world = _RouteWorld(self._moving(-30.0, -1.75, 5.0), _Actor(x=-15.0, y=5.75))
+        earliest = -5.0 + math.sqrt(55.0) - 2.0
+        gap = RouteArrivalTimeCondition(
+            seconds=0.5,
+            partner="npc1",
+            partner_speed_ms=2.0,
+            acceleration_mps2=1.0,
+            max_speed_ms=10.0,
+            label="gap",
+        )
+        result = gap.check(world, 0.0)
+        assert result is not None and result.passed
+        assert gap.time_to_arrival == pytest.approx(earliest)
+        tighter = RouteArrivalTimeCondition(
+            seconds=0.4,
+            partner="npc1",
+            partner_speed_ms=2.0,
+            acceleration_mps2=1.0,
+            max_speed_ms=10.0,
+            label="tighter",
+        )
+        assert tighter.check(world, 0.0) is None
+
+    @pytest.mark.parametrize("speed", [0.0, 2.0, 5.0])
+    def test_without_them_the_time_is_the_present_speed_one(
+        self, loaded: None, speed: float
+    ) -> None:
+        world = _RouteWorld(self._moving(-30.0, -1.75, speed))
+        plain = RouteArrivalTimeCondition(anchor="junction:0:entry", label="plain")
+        none = RouteArrivalTimeCondition(
+            anchor="junction:0:entry",
+            acceleration_mps2=None,
+            max_speed_ms=None,
+            label="none",
+        )
+        plain.check(world, 0.0)
+        none.check(world, 0.0)
+        assert plain.time_to_arrival == none.time_to_arrival
+        assert plain.time_to_arrival == (20.0 / speed if speed else math.inf)
+        assert plain.get_details()["acceleration_mps2"] is None
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"acceleration_mps2": 1.0}, "given together"),
+            ({"max_speed_ms": 10.0}, "given together"),
+            ({"acceleration_mps2": 0.0, "max_speed_ms": 10.0}, "acceleration_mps2"),
+            ({"acceleration_mps2": -1.0, "max_speed_ms": 10.0}, "acceleration_mps2"),
+            (
+                {"acceleration_mps2": math.inf, "max_speed_ms": 10.0},
+                "acceleration_mps2",
+            ),
+            (
+                {"acceleration_mps2": math.nan, "max_speed_ms": 10.0},
+                "acceleration_mps2",
+            ),
+            ({"acceleration_mps2": True, "max_speed_ms": 10.0}, "acceleration_mps2"),
+            ({"acceleration_mps2": 1.0, "max_speed_ms": 0.0}, "max_speed_ms"),
+            ({"acceleration_mps2": 1.0, "max_speed_ms": math.inf}, "max_speed_ms"),
+        ],
+    )
+    def test_refuses_a_bound_half_given_or_out_of_range(
+        self, kwargs: Any, match: str
+    ) -> None:
         with pytest.raises(ValueError, match=match):
             RouteArrivalTimeCondition(label="x", **kwargs)
 
