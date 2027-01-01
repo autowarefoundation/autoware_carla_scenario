@@ -74,8 +74,8 @@ def _misses(xodr: Path, osm: Path, spacing: float = 5.0) -> list[float]:
             if math.hypot(b.x - a.x, b.y - a.y) < 1e-6:
                 continue
             x, y = (a.x + b.x) / 2 - dx, (a.y + b.y) / 2 - dy
-            # At the map's height: the nearest lane is looked for in 3D.
-            z = (a.z + b.z) / 2
+            # At the road's height: the nearest lane is looked for in 3D.
+            z = (a.z + b.z) / 2 - manager.z_offset
             waypoint = world.get_waypoint(carla.Location(x, -y, z))
             assert waypoint is not None
             at = waypoint.transform.location
