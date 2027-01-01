@@ -38,7 +38,10 @@ Where a lane segment ends at a stop line (:meth:`StopLineIndex.ending_at`)
 is read from the map's association, not by a distance: a line tied to the
 way into the junction the segment leads into (a junction entry line, or a
 line on the lane leading in whose element that lane or the junction's first
-lanelet holds) wherever it lies along that lane; any other line only between
+lanelet holds) wherever it lies along that lane -- the junction's first
+lanelet read with its twins (:meth:`StopLineIndex.twins`: the other junction
+lanelets leaving that lane that turn the same way, of which a map may have
+only one hold the light); any other line only between
 the place an ego stopping at it rests (:func:`light_clearance_m`) short of
 the segment's end and that end.
 
@@ -529,7 +532,11 @@ class StopLineIndex:
           -- the lane's own stop line, or the junction's drawn before its
           start (:meth:`_build` places a line before the start of the
           lanelet holding it on the lane leading in).  Such a line counts
-          wherever along the last lanelet it lies.  A line an earlier
+          wherever along the last lanelet it lies.  With *into*, the
+          junction lanelet's twins (:meth:`twins`: the others leaving the
+          last lanelet that turn the same way) count as that junction
+          lanelet: a line an element of one of them holds, across the last
+          lanelet or at the twin's entry, is the line of this way in too.  A line an earlier
           lanelet's element spills onto it (drawn past that lanelet's end)
           is not tied to this way in.
         * **Any other line** counts lying no more than *clearance* short of
@@ -557,8 +564,12 @@ class StopLineIndex:
         offset = math.fsum(f.length(ll) for ll in lane[:-1])
         if end < offset + f.length(last) - 1e-9:
             return best
+        twins: list[ConstLanelet] = []
         if into:
             junction = [into[0]] if f.is_junction(into[0]) else []
+            if junction:
+                twins = self.twins(last, into[0])
+                junction.extend(twins)
         elif then_any:
             junction = [ll for ll in f.following(last) if f.is_junction(ll)]
         else:
@@ -573,7 +584,40 @@ class StopLineIndex:
             held = best.get(record.kind)
             if held is None or short < held[0]:
                 best[record.kind] = (max(short, 0.0), record)
+        # A twin's line at the junction entry is read there: at the end.
+        for twin in twins:
+            for record in self.on(int(twin.id), wanted):
+                if record.entry_m is None or record.element_id not in holders:
+                    continue
+                held = best.get(record.kind)
+                if held is None or held[0] > 0.0:
+                    best[record.kind] = (0.0, record)
         return best
+
+    def twins(self, entry: ConstLanelet, junction: ConstLanelet) -> list[ConstLanelet]:
+        """The other junction lanelets leaving *entry* that turn the way
+        junction lanelet *junction* does (the same ``turn_direction``), by
+        id: ways in alike, for the stop lines of the way in
+        (:meth:`ending_at`).
+
+        A Lanelet2 map may draw one movement as several near-identical
+        junction lanelets from the same lane, only one of which holds the
+        traffic light (or sign) whose stop line lies across that lane's end;
+        a vehicle taking any of them stops at that line.  A junction lanelet
+        turning another way is no twin: its light may be another's (an arrow
+        for one turn only), and a lane may fork off to an unregulated turn.
+        """
+        f = self.features
+        turn = f.turn(junction)
+        key = int(junction.id)
+        return sorted(
+            (
+                ll
+                for ll in f.following(entry)
+                if int(ll.id) != key and f.is_junction(ll) and f.turn(ll) == turn
+            ),
+            key=lambda ll: int(ll.id),
+        )
 
     def _held_by(self, lanelet: ConstLanelet) -> frozenset[int]:
         """The ids of the regulatory elements *lanelet* holds."""

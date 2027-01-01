@@ -33,6 +33,7 @@ from autoware_carla_scenario.route.model import (
     parse_cross,
     parse_route_search,
 )
+from autoware_carla_scenario.route.geometry import map_features
 from autoware_carla_scenario.route.search import find_route_matches, lane_shape
 from autoware_carla_scenario.route.stop_index import light_clearance_m
 from autoware_carla_scenario.authoring.hydra_config import ROUTE_EXCLUDED_KEYS
@@ -764,6 +765,49 @@ class TestJunctions:
         )
         junctions = {m.segments[1].lanelet_ids[0] for m in matches}
         assert junctions == {rm.J[("E", "S")], rm.J[("N", "E")], rm.J[("S", "W")]}
+
+    @pytest.mark.parametrize("stop_x", [None, -14.5, -10.0])
+    def test_a_twin_of_the_lanelet_holding_the_light_is_signalised(
+        self, stop_x: float | None
+    ) -> None:
+        """``TWIN_LEFT`` leaves W_IN2 turning left as ``J[("W", "N")]`` does,
+        and no element names it: the W approach's light, held by W_IN2 (no
+        *stop_x*) or by the junction lanelets leaving it alone, its line
+        4.5 m before the junction (-14.5, further back than a line
+        counts by its distance alone) or at its entry (-10), governs a route
+        taking the twin too -- and the lane leading in ends at its line."""
+        lanelet_map = rm.crossroads(junction_stop_x=stop_x, twin_left=True)
+        road = (lanelet_map, rm.routing_graph(lanelet_map))
+
+        def lefts(light: str, line: str = "any") -> set[int]:
+            matches = _find(
+                road,
+                segments=[
+                    _lane(length={"max": 20}, traffic_light_stop_line=line),
+                    _junction(turn="left", traffic_light=light),
+                ],
+            )
+            return {m.segments[1].lanelet_ids[0] for m in matches}
+
+        left = rm.J[("W", "N")]
+        assert {left, rm.TWIN_LEFT} <= lefts("yes")
+        assert {left, rm.TWIN_LEFT} <= lefts("yes", line="yes")
+        assert not {left, rm.TWIN_LEFT} & lefts("no")
+        assert not {left, rm.TWIN_LEFT} & lefts("any", line="no")
+
+    def test_a_twin_turns_the_same_way(self) -> None:
+        """The twins of a junction lanelet are the others leaving its entry
+        that turn as it does: W_IN2's straight and right turns are none."""
+        lanelet_map = rm.crossroads(twin_left=True)
+        features = map_features(lanelet_map, rm.routing_graph(lanelet_map))
+        index = features.stop_lines
+        lanelet = lanelet_map.laneletLayer
+        twins = index.twins(lanelet[rm.W_IN2], lanelet[rm.J[("W", "N")]])
+        assert [int(ll.id) for ll in twins] == [rm.TWIN_LEFT]
+        twins = index.twins(lanelet[rm.W_IN2], lanelet[rm.TWIN_LEFT])
+        assert [int(ll.id) for ll in twins] == [rm.J[("W", "N")]]
+        for turn in ("E", "S"):
+            assert index.twins(lanelet[rm.W_IN2], lanelet[rm.J[("W", turn)]]) == []
 
     @pytest.mark.parametrize(
         ("crossing", "expected"),
