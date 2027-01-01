@@ -2214,7 +2214,11 @@ reached by changing lanes alone (more than 0.5 m behind, abreast) -- goes
 round a loop to it, and is not planned when there is none. Behind is judged
 geometrically, abreast across the lanes: on a curve the lanes' own `s` differ,
 so a goal at the same `s` on the outer lane beside (the longer one) can count
-as behind. A
+as behind. A spawn, waypoint or goal on a lanelet the routing graph gives
+no vehicle passage along -- a road shoulder -- is planned from, through or to
+the point abreast of it on the road lanelet beside it running the same way
+(the one sharing a bound with it, else the nearest within 5 m), as a run
+routes the ego; with none there the leg is not planned. A
 scenario that derives its goal in `setup()` from `scenario.expected_route_lanelet_ids`, as
 `intersection_passing` does, gets that goal here too (a configured goal
 wins). A goal derived any other way is only known once the scenario runs:
