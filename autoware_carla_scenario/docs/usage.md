@@ -1370,10 +1370,11 @@ sweep:
   the ODD sample (a control's `key`) also sets is refused, and so is a
   `derived` term that reads one (the lanelet target, a binding's key, a
   route's `ego.spawn_*`, `ego.goal_*` or `scenario.route.*`, a key an ODD
-  control draws), an element of a list they set
+  control draws) or an element of a list they set
   (`scenario.route.segment_ends[0]`), or a key the config interpolates from
-  one: the grid is laid out before those cases, so the term would read the
-  config's value, not the case's. `sweep.relations` and `sweep.tags` read the case's own values.
+  any of these: the grid is laid out before those cases, so the term would
+  read the config's value, not the case's. `sweep.relations` and
+  `sweep.tags` read the case's own values.
 
 Refused before anything is expanded, naming the key: an empty or non-number
 `values` list or a repeated value (two values that round alike to 1e-9 too,
