@@ -101,6 +101,21 @@ you compare with earlier results. The base cases and their order are as
 before, but a `sweep.case_tags_filter` whose tags read a drawn value may keep
 other cases.
 
+## `traffic=sumo` declares its demand options
+
+`conf/traffic/sumo.yaml` now declares the demand options
+`ambient.period_s`, `ambient.end_s`, `ambient.fringe_factor`,
+`ambient.use_safe_weights`, `pedestrians.period_s`, `pedestrians.end_s`,
+`bicycles.period_s` and `bicycles.end_s` with their defaults (#3372), so each is
+set without a leading `+` ([Traffic backends](traffic_backends.md)). Hydra
+refuses a `+` on a key the group declares (`Could not append to config`): drop
+the `+` from command lines, scripts, sweep configs and stored batch overrides,
+or write `++`, which sets the key either way.
+
+A run that set one of them to a value of its own hashes as it did. A run that
+set one to its default with a `+` now hashes as the run without it, so
+rollouts recorded that way group with the plain runs.
+
 ## Scenario documents read dates, `=` and `<<` as text
 
 A scenario document reads an unquoted date or date and time, such as
