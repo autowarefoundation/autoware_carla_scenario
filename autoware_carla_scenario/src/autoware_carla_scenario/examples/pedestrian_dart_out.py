@@ -48,6 +48,7 @@ from autoware_carla_scenario import (
     to_carla_world,
 )
 from autoware_carla_scenario.coordinate import lanelet_length, road_traffic_rule
+from autoware_carla_scenario.traffic_side import SideByTraffic, TrafficSide
 
 from .configs import DART_OUT_PASS_RADIUS_M, PedestrianDartOutConfig
 
@@ -73,11 +74,8 @@ def kerb_offset_m(distance_m: float, traffic_rule: str) -> float:
     Raises:
         ValueError: If *traffic_rule* is not ``"RHT"`` or ``"LHT"``.
     """
-    if traffic_rule == "LHT":
-        return abs(distance_m)
-    if traffic_rule == "RHT":
-        return -abs(distance_m)
-    raise ValueError(f"traffic_rule must be 'RHT' or 'LHT', got {traffic_rule!r}")
+    kerb = SideByTraffic.KERB.resolve(TrafficSide.from_opendrive_rule(traffic_rule))
+    return abs(distance_m) if kerb == "left" else -abs(distance_m)
 
 
 def kerb_pose(

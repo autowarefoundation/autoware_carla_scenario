@@ -19,6 +19,7 @@ from ...coordinate.transform import (
     to_opendrive,
 )
 from ...entity_role import EntityRole
+from ...traffic_side import SideByTraffic, TrafficSide
 from ...measures import bumpers_of
 from ...metrics import _driving_lane_at
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -490,11 +491,13 @@ def beside_lane_id(lane_id: int, side: str, traffic_rule: str = "RHT") -> int:
     """
     if side not in ("left", "right"):
         raise ValueError(f"side must be 'left' or 'right', got {side!r}")
-    if traffic_rule not in ("RHT", "LHT"):
-        raise ValueError(f"traffic_rule must be 'RHT' or 'LHT', got {traffic_rule!r}")
+    traffic_side = TrafficSide.from_opendrive_rule(traffic_rule)
     if lane_id == 0:
         raise ValueError("lane 0 is the centre lane, which has no side to change to")
-    along_reference_line = (lane_id < 0) == (traffic_rule == "RHT")
+    # The lanes driven along the reference line are those on its kerb side:
+    # the right (negative ids) in right-hand traffic, the left in left-hand.
+    kerb = SideByTraffic.KERB.resolve(traffic_side)
+    along_reference_line = (lane_id < 0) == (kerb == "right")
     # Towards higher ids is left looking along the reference line.
     step = 1 if (side == "left") == along_reference_line else -1
     beside = lane_id + step

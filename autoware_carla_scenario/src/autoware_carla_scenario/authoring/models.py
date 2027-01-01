@@ -58,6 +58,11 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+
+# A placement's side: ``route.model.PLACEMENT_SIDES``, a ``Literal`` read by
+# the static check, kept with the sides named by the traffic
+# (``traffic_side``; test_route_traffic_names holds the two together).
+from ..traffic_side import PlacementSide as PlacementSide
 from .document_migrations import document_format, migrate_document, readable_format
 from .parameters import is_expression
 
@@ -2140,12 +2145,6 @@ def _range_text(
 RouteSegment = Annotated[
     Union[LaneSegment, JunctionSegment], Field(discriminator="kind")
 ]
-
-
-#: A placement's side: ``route.model.PLACEMENT_SIDES``, spelled out because a
-#: ``Literal`` is read by the static check (test_route_traffic_names holds
-#: the two together).
-PlacementSide = Literal["left", "right", "kerb", "opposite"]
 
 
 def _validate_placement_side(value: Any) -> str:

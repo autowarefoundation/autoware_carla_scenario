@@ -36,6 +36,12 @@ from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from ..config_flags import check_flag
 from ..number_settings import is_finite
+from ..traffic_side import (
+    PLACEMENT_NAMES,
+    PLACEMENT_WORDS,
+    ROUTE_WORDS,
+    SideByTraffic,
+)
 from ..value_text import shown
 from .sight import SIGHT_MAX_M, SIGHT_SIDES
 
@@ -118,11 +124,13 @@ SHAPES: tuple[str, ...] = ("any", "straight", "curved_left", "curved_right")
 #: Sides of the road.
 SIDES: tuple[str, ...] = ("left", "right")
 #: The side of a lane away from its opposite traffic: the left in left-hand
-#: traffic, the right in right-hand traffic.
-KERB_SIDE = "kerb"
+#: traffic, the right in right-hand traffic
+#: (:attr:`~..traffic_side.SideByTraffic.KERB`, as a placement spells it).
+KERB_SIDE = PLACEMENT_NAMES[SideByTraffic.KERB]
 #: The side of a lane its opposite traffic is on: the right in left-hand
-#: traffic, the left in right-hand traffic.
-OPPOSITE_SIDE = "opposite"
+#: traffic, the left in right-hand traffic
+#: (:attr:`~..traffic_side.SideByTraffic.OFFSIDE`, as a placement spells it).
+OPPOSITE_SIDE = PLACEMENT_NAMES[SideByTraffic.OFFSIDE]
 #: Sides of the road named by the traffic, not the direction: the map says
 #: which of :data:`SIDES` each is, lane by lane
 #: (:meth:`~.geometry.MapFeatures.placement_side`), so one document places
@@ -132,14 +140,21 @@ TRAFFIC_SIDES: tuple[str, ...] = (KERB_SIDE, OPPOSITE_SIDE)
 PLACEMENT_SIDES: tuple[str, ...] = SIDES + TRAFFIC_SIDES
 #: Other names a placement's ``side`` takes, each read as the one of
 #: :data:`PLACEMENT_SIDES` it is: ``offside``, as a route search names the
-#: side towards opposite traffic (:data:`TRAFFIC_NAMES`), is ``opposite``.
-PLACEMENT_SIDE_ALIASES: Mapping[str, str] = {"offside": OPPOSITE_SIDE}
+#: side towards opposite traffic (:data:`TRAFFIC_NAMES`), is ``opposite``
+#: (:data:`~..traffic_side.PLACEMENT_WORDS`).
+PLACEMENT_SIDE_ALIASES: Mapping[str, str] = {
+    word: PLACEMENT_NAMES[side]
+    for word, side in PLACEMENT_WORDS.items()
+    if word != PLACEMENT_NAMES[side]
+}
 #: The left and the right named by the traffic in a route search, each the
 #: :data:`TRAFFIC_SIDES` side it is (``offside``, since ``opposite`` is an
-#: approach), read by the map's traffic side (:func:`by_traffic`,
-#: :meth:`RouteSearchSpec.by_traffic`).  Where they may stand:
-#: docs/logical_scenarios.md, "Sides named by the traffic".
-TRAFFIC_NAMES: Mapping[str, str] = {"kerb": KERB_SIDE, "offside": OPPOSITE_SIDE}
+#: approach; :data:`~..traffic_side.ROUTE_WORDS`), read by the map's traffic
+#: side (:func:`by_traffic`, :meth:`RouteSearchSpec.by_traffic`).  Where they
+#: may stand: docs/logical_scenarios.md, "Sides named by the traffic".
+TRAFFIC_NAMES: Mapping[str, str] = {
+    word: PLACEMENT_NAMES[side] for word, side in ROUTE_WORDS.items()
+}
 #: Values of a junction segment's ``turn`` (and :data:`TRAFFIC_NAMES`).
 TURNS: tuple[str, ...] = ("any", "left", "right", "straight", *TRAFFIC_NAMES)
 #: Values of a junction segment's ``form``, by the arms the junction has
@@ -170,8 +185,15 @@ def side_sign(side: str) -> int:
 
 def side_by_traffic(side: str, traffic_side: str) -> str:
     """*side*, one of :data:`TRAFFIC_SIDES`, as one of :data:`SIDES`, where
-    opposite traffic keeps to *traffic_side*."""
-    return traffic_side if side == OPPOSITE_SIDE else other_side(traffic_side)
+    opposite traffic keeps to *traffic_side*.
+
+    Deprecated: kept for scenario packages that import it; use
+    :meth:`~..traffic_side.SideByTraffic.resolve`
+    (``PLACEMENT_WORDS[side].resolve(traffic_side)``).  As before, any *side*
+    but ``opposite`` reads as the kerb.
+    """
+    named = SideByTraffic.OFFSIDE if side == OPPOSITE_SIDE else SideByTraffic.KERB
+    return named.resolve(traffic_side)
 
 
 def parse_placement_side(where: str, value: Any) -> str:
@@ -199,17 +221,10 @@ def by_traffic(
             *traffic_side* returns ``None``; the message names *where*, or
             *name*.
     """
-    named = TRAFFIC_NAMES.get(name)
+    named = ROUTE_WORDS.get(name)
     if named is None:
         return name
-    side = traffic_side()
-    if side is None:
-        raise ValueError(
-            f"{where or repr(name)} names a side by the traffic, and the map "
-            "does not tell its traffic side: no two-way road on it says where "
-            "opposite traffic keeps to"
-        )
-    return side_by_traffic(named, side)
+    return named.on_map(traffic_side, where or repr(name))
 
 
 def same_name(a: str, b: str) -> Optional[bool]:
