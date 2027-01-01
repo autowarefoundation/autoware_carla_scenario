@@ -428,3 +428,18 @@ def test_a_trajectory_follower_pedals_from_where_the_engine_lags() -> None:
         powertrain.engine_rpm_after(None, speed, 1, dt) - behind,
     )
     assert command.throttle == pytest.approx(lagging, abs=0.01)
+
+
+def test_the_full_brake_s_least_deceleration_is_its_brakes_alone() -> None:
+    """What a full brake gives with nothing else slowing the car: its
+    brakes' force over its mass, which drag only adds to at speed."""
+    from autoware_carla_scenario.utils.powertrain import CREEP_THROTTLE
+
+    model = mkz_powertrain()
+    least = model.full_brake_deceleration()
+    assert least == pytest.approx(
+        sum(model.wheel_brake_torques_nm) / model.wheel_radius_m / model.mass_kg
+    )
+    crawling = -model.acceleration(1e-3, CREEP_THROTTLE, 1.0, 1)
+    assert crawling == pytest.approx(least, rel=1e-3)
+    assert -model.acceleration(20.0, CREEP_THROTTLE, 1.0, 1) > least
