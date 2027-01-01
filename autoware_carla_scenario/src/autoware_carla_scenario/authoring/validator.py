@@ -2292,7 +2292,7 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     """A Distance condition measures to a place it names, and a Place in sight
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
-    frame.  Along the road, a distance is one-dimensional (no lateral
+    frame, and so is one only in the subject's lane.  Along the road, a distance is one-dimensional (no lateral
     component); it, and a TTC, can be taken between the bounding boxes there
     (#4661, #4665).  All are refused when the condition is built, at
     setup."""
@@ -2328,6 +2328,18 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             "on: measure it in the lane frame (measure: lane), or along or "
             "across the subject or the route (distance_type: LONGITUDINAL or "
             "LATERAL), or clear signed.",
+            node.id,
+        )
+    if (
+        node.type == "entity_distance"
+        and read_bool(_value(node, "in_its_lane")) is True
+        and str(_value(node, "measure")) != "lane"
+    ):
+        out.error(
+            f"{path}.in_its_lane",
+            "Only in the subject's lane asks whether the target is in the "
+            "subject's lane along the road: measure it in the lane frame "
+            "(measure: lane), or clear it.",
             node.id,
         )
     if (

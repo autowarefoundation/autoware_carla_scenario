@@ -2022,3 +2022,46 @@ def test_a_relative_lane_position_back_changes_lanes_where_ds_ends() -> None:
     (npc,) = [e for e in c.document.entities if e.id == "npc"]
     assert npc.spawn.lanelet_id == 7
     assert float(npc.spawn.s.value) - 1.4 == pytest.approx(13.55, abs=0.1)
+
+
+def _distance_along_the_lane(**extra: Any) -> Conversion:
+    return _convert(
+        _with_failure(
+            _entity_condition(
+                "ego",
+                {
+                    "RelativeDistanceCondition": {
+                        "entityRef": "npc",
+                        "freespace": False,
+                        "relativeDistanceType": "longitudinal",
+                        "coordinateSystem": "lane",
+                        "rule": "lessThan",
+                        "value": 0,
+                        **extra,
+                    }
+                },
+            )
+        )
+    )
+
+
+def test_a_distance_along_the_lane_is_signed_and_in_the_subject_s_lane() -> None:
+    """ssv2 reads a lane-frame longitudinal distance signed (negative behind
+    the subject), routed without lane changes, so none to a vehicle in the
+    lane beside: "lessThan 0" is "behind it in its lane"."""
+    c = _distance_along_the_lane()
+    assert _errors(c) == []
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert node.params["measure"] == "lane"
+    assert node.params["signed"] is True
+    assert node.params["in_its_lane"] is True
+    assert validate_document(c.document).errors == ()
+
+
+def test_a_distance_along_the_lane_by_the_shortest_route_is_unsigned() -> None:
+    """ssv2 measures it unsigned, lane changes allowed: so is it, warned."""
+    c = _distance_along_the_lane(routingAlgorithm="shortest")
+    (node,) = _by_type(_fail_nodes(c), "entity_distance")
+    assert "signed" not in node.params
+    assert "in_its_lane" not in node.params
+    assert any("routed 'shortest'" in str(d) for d in c.diagnostics)

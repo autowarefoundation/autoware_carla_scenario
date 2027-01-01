@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ...coordinate.lane_distance import lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
+from ...coordinate.transform import in_one_lane, to_lanelet2
 from ...entity_role import EntityRole
 from ...enum_settings import bool_setting, enum_setting
 from ..base import ScenarioResult, find_actor_by_role_name
@@ -16,6 +17,11 @@ from .distance_measure import RelativeDistanceType, free_along_road, separation
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+
+#: How far along its lane (m), from the start of its lanelet, a vehicle is
+#: looked for in another's lane (*in_its_lane*): as far as a lane-frame
+#: measurement reaches (:mod:`~autoware_carla_scenario.coordinate.lane_distance`).
+_IN_ONE_LANE_M = 200.0
 
 
 class EntityDistanceCondition(CompositionCondition):
@@ -79,6 +85,15 @@ class EntityDistanceCondition(CompositionCondition):
             scenario's route, or to its left (positive) or right, boxes
             included in the same way.  Off by default; not for a euclidean
             distance, which has no side.
+        in_its_lane: Only in the lane frame: measure only while the target
+            is in the source's lane, ahead or behind -- on a lanelet the one
+            behind can reach without changing lanes
+            (:func:`~autoware_carla_scenario.coordinate.in_one_lane`) -- and
+            nothing (the condition does not hold) while it is in a lane
+            beside or on a road no lane joins.  What scenario_simulator_v2
+            measures along the lane: a vehicle in the next lane has no
+            distance along it, so "behind the ego" means behind it in its
+            lane.  Off by default: along the road, whichever lane each is in.
         coordinate_system: :attr:`~DistanceCoordinateSystem.ENTITY` (default)
             measures the straight line between the two.
             :attr:`~DistanceCoordinateSystem.LANE` measures along the roads
@@ -117,6 +132,8 @@ class EntityDistanceCondition(CompositionCondition):
     _edge_to_edge: bool
     _coordinate_system: DistanceCoordinateSystem
     _signed: bool
+    _in_its_lane: bool
+    _joined: dict[tuple[int, int], bool]
     _near: dict[str, float]
     _comparison: ScalarComparisonRule
 
@@ -134,11 +151,13 @@ class EntityDistanceCondition(CompositionCondition):
         *,
         label: str,
         signed: bool = False,
+        in_its_lane: bool = False,
     ) -> None:
         # "false" would read as true (#3468).
         vertical = bool_setting("vertical", vertical)
         edge_to_edge = bool_setting("edge_to_edge", edge_to_edge)
         signed = bool_setting("signed", signed)
+        in_its_lane = bool_setting("in_its_lane", in_its_lane)
         # A name as text ("LANE") matched no member and measured the entity
         # frame (#3296).
         distance_type = enum_setting(
@@ -173,6 +192,11 @@ class EntityDistanceCondition(CompositionCondition):
                 "vertical applies to a euclidean distance; "
                 f"{distance_type.value} is a ground-plane component"
             )
+        if in_its_lane and not in_lane:
+            raise ValueError(
+                "in_its_lane asks whether the target is in the source's lane, "
+                "along the road: measure in the lane frame"
+            )
         if in_lane and distance_type is RelativeDistanceType.LATERAL:
             raise ValueError(
                 "a lane-frame distance is measured along the road, so there is "
@@ -187,6 +211,9 @@ class EntityDistanceCondition(CompositionCondition):
         self._edge_to_edge = edge_to_edge
         self._coordinate_system = coordinate_system
         self._signed = signed
+        self._in_its_lane = in_its_lane
+        # Whether a lanelet joins another in one lane: the map does not change.
+        self._joined = {}
         # Where each was last found along the route: a route through the
         # same place twice is followed pass by pass.
         self._near = {}
@@ -217,6 +244,7 @@ class EntityDistanceCondition(CompositionCondition):
                 "edge_to_edge": self._edge_to_edge,
                 "coordinate_system": self._coordinate_system.name,
                 "signed": self._signed,
+                "in_its_lane": self._in_its_lane,
             }
         )
         return details
@@ -236,6 +264,8 @@ class EntityDistanceCondition(CompositionCondition):
         if self._coordinate_system is DistanceCoordinateSystem.LANE:
             # Unsigned, so neither entity has to be moving for this to mean
             # something -- unlike a headway, a separation has no direction.
+            if self._in_its_lane and not self._in_one_lane(source, target):
+                return None
             src_loc = source.get_location()
             tgt_loc = target.get_location()
             yaw = float(source.get_transform().rotation.yaw)
@@ -278,6 +308,30 @@ class EntityDistanceCondition(CompositionCondition):
             vertical=self._vertical,
             signed=self._signed,
         )
+
+    def _in_one_lane(self, source: "carla.Actor", target: "carla.Actor") -> bool:
+        """Whether *target* is in *source*'s lane, ahead or behind
+        (*in_its_lane*): on the lanelets each is read on, joined without a
+        lane change within a measurement's reach.  Not, when either is off
+        the map or no map is loaded."""
+        ids = []
+        for actor in (source, target):
+            loc = actor.get_location()
+            yaw = float(actor.get_transform().rotation.yaw)
+            try:
+                pose = to_lanelet2(CarlaWorldPose(x=loc.x, y=loc.y, z=loc.z, yaw=yaw))
+            except (RuntimeError, ValueError, KeyError, AttributeError):
+                return False
+            ids.append(int(pose.lanelet_id))
+        key = (ids[0], ids[1])
+        joined = self._joined.get(key)
+        if joined is None:
+            try:
+                joined = in_one_lane(ids[0], ids[1], _IN_ONE_LANE_M)
+            except (RuntimeError, ValueError, KeyError, AttributeError):
+                return False
+            self._joined[key] = joined
+        return joined
 
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result when the distance satisfies the comparison rule."""

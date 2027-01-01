@@ -44,6 +44,7 @@ from autoware_carla_scenario.coordinate import (
     Lanelet2Pose,
     MapManager,
     OpenDrivePose,
+    in_one_lane,
     lane_beside,
     lanelets_ahead,
     lanelet_length,
@@ -147,6 +148,31 @@ class TestLaneletsAhead:
 
     def test_from_the_lane_beside(self, loaded: None) -> None:
         assert lanelets_ahead(B1, 300.0) == [B1, B2]
+
+
+# ---------------------------------------------------------------------------
+# in_one_lane
+# ---------------------------------------------------------------------------
+
+
+class TestInOneLane:
+    def test_the_same_lanelet(self, loaded: None) -> None:
+        assert in_one_lane(A1, A1, 10.0)
+
+    def test_ahead_and_behind_in_the_lane(self, loaded: None) -> None:
+        assert in_one_lane(A1, A3, 200.0)
+        assert in_one_lane(A3, A1, 200.0)
+
+    def test_down_a_branch(self, loaded: None) -> None:
+        assert in_one_lane(A1, F, 200.0)
+
+    def test_not_in_the_lane_beside(self, loaded: None) -> None:
+        assert not in_one_lane(A1, B1, 200.0)
+        assert not in_one_lane(A2, B1, 200.0)
+        assert not in_one_lane(B2, A1, 200.0)
+
+    def test_not_beyond_the_reach(self, loaded: None) -> None:
+        assert not in_one_lane(A1, A3, 60.0)
 
 
 # ---------------------------------------------------------------------------
