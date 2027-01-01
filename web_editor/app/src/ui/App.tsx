@@ -55,6 +55,31 @@ function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
   });
 }
 
+/** The files of a folder the user chooses, in its subfolders too. */
+function pickFolder(): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.webkitdirectory = true;
+    input.onchange = () => resolve([...(input.files ?? [])]);
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+/** Convert the scenario_simulator_v2 scenarios among a folder's *files*, with
+ *  its catalogs, on the open draft's map; its other files are left alone. */
+async function importSsv2Folder(files: File[]) {
+  if (!files.length) return;
+  const texts = await Promise.all(
+    files
+      .filter((f) => /\.(ya?ml|xosc)$/i.test(f.name))
+      .map(async (f) => ({ name: f.name, text: await f.text() })),
+  );
+  if (!(await importSsv2(texts.filter(isOpenScenario))))
+    toast("The folder holds no scenario_simulator_v2 scenario", "error");
+}
+
 async function importFiles(files: File[]) {
   // A map dropped with a scenario_simulator_v2 scenario is the one it converts on.
   const [mapped, texts] = await Promise.all([
@@ -246,6 +271,13 @@ function DraftsDialog() {
           title="Convert a scenario_simulator_v2 scenario (TIER IV YAML or .xosc, with its catalogs) on the open draft's map"
         >
           Import ssv2 scenario…
+        </button>
+        <button
+          type="button"
+          onClick={async () => importSsv2Folder(await pickFolder())}
+          title="Convert every scenario_simulator_v2 scenario in a folder (with its catalogs) on the open draft's map, reading the map once"
+        >
+          Import ssv2 folder…
         </button>
         <button
           type="button"

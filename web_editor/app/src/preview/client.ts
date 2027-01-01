@@ -1,5 +1,6 @@
 // The main thread's handle on the preview worker.
 
+import type { Ssv2Job } from "../ssv2/files";
 import { outcomeOf, type PreviewOutcome } from "./types";
 import type { WorkerRequest, WorkerResponse } from "./worker";
 
@@ -53,6 +54,14 @@ export interface Ssv2Conversion {
   /** The document, as the Scenario IR's YAML. */
   document: string;
   diagnostics: Ssv2Diagnostic[];
+}
+
+/** What one scenario of an import converted to, or why it did not. */
+export interface Ssv2Result {
+  /** The scenario's file name. */
+  scenario: string;
+  conversions?: Ssv2Conversion[];
+  error?: string;
 }
 
 export class PreviewClient {
@@ -164,35 +173,37 @@ export class PreviewClient {
     return JSON.parse(m.comparison) as RunComparison;
   }
 
-  /** Convert the scenario_simulator_v2 scenario *scenario* (its file *name*)
-   *  into documents on *map*, whose block in them is *mapBlock*; *others* are
-   *  the files it may name besides itself, by file name. */
+  /** Convert the scenario_simulator_v2 scenarios *jobs* name, among *files*
+   *  (by file name), into documents on *map*, in one call: the map is read
+   *  once, and kept by *mapKey* (the editor's key for it) and its content
+   *  for the next import. *mapBlock* is the map's block in the documents.
+   *  One result per job, in order; a scenario that failed is its own. */
   async importSsv2(
-    name: string,
-    scenario: string,
-    others: Record<string, string>,
+    files: Record<string, string>,
+    jobs: Ssv2Job[],
     map: PreviewMap,
     mapBlock: Record<string, string>,
+    mapKey: string,
     progress: (message: string) => void = () => {},
-  ): Promise<Ssv2Conversion[]> {
+  ): Promise<Ssv2Result[]> {
     const osm = map.osm.slice(0);
     const m = await this.ask(
       {
         type: "import_ssv2",
         wheels: this.wheels,
-        name,
-        scenario,
-        others,
+        files,
+        jobs,
         osm,
         xodr: map.xodr,
         projector: map.projector,
         map: mapBlock,
+        mapKey,
       },
       [osm],
       progress,
     );
     if (m.type !== "imported") throw new Error(`unexpected answer ${m.type}`);
-    return JSON.parse(m.conversions) as Ssv2Conversion[];
+    return JSON.parse(m.conversions) as Ssv2Result[];
   }
 
   dispose(): void {

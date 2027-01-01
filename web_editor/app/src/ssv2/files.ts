@@ -8,12 +8,6 @@ export interface TextFile {
   text: string;
 }
 
-/** The scenario to convert among *files*, and the others it may name. */
-export interface Ssv2Files {
-  scenario: TextFile;
-  others: TextFile[];
-}
-
 /** Whether *file* is an OpenSCENARIO file: XML (`.xosc`), or TIER IV's YAML,
  *  whose top level is the `OpenSCENARIO` element. A scenario document has
  *  no such key. */
@@ -32,27 +26,70 @@ function isScenario(file: TextFile): boolean {
   );
 }
 
-/** Split the OpenSCENARIO files among *files* into the scenario to convert
- *  and the files it may name: null when there is none, an error when there
- *  is more than one scenario that no distribution names. */
-export function ssv2Files(files: TextFile[]): Ssv2Files | null {
+/** One scenario to convert, and the files among the batch's it may name
+ *  besides itself: its catalogs, and a distribution's scenario. */
+export interface Ssv2Job {
+  scenario: string;
+  others: string[];
+}
+
+/** The scenarios to convert among dropped files, in one call. */
+export interface Ssv2Batch {
+  /** The OpenSCENARIO files, each by its file name. */
+  files: TextFile[];
+  jobs: Ssv2Job[];
+}
+
+/** The file name of the scenario a distribution's `ScenarioFile` names, in
+ *  XML (`filepath="..."`) or TIER IV's YAML (`filepath: ...`); null when
+ *  it names none. */
+export function distributionTarget(text: string): string | null {
+  const found = /ScenarioFile\b[\s\S]*?\bfilepath\b\s*[=:]\s*["']?([^"'\s>},]+)/.exec(text);
+  if (!found) return null;
+  return found[1].split(/[\\/]/).pop() || null;
+}
+
+/** The scenario_simulator_v2 scenarios among *files* -- a drop or a folder
+ *  -- each with the files it may name: null when there are none, an error
+ *  when there are catalogs alone, or two files of one name.
+ *
+ *  A distribution is converted with the scenario it names, which is then not
+ *  converted on its own; every other scenario is converted with the
+ *  catalogs. */
+export function ssv2Batch(files: TextFile[]): Ssv2Batch | null {
   const open = files.filter(isOpenScenario);
   if (!open.length) return null;
-  const scenarios = open.filter(isScenario);
-  // A distribution names the scenario it varies: that one is converted
-  // through it.
-  const distribution = scenarios.find((f) => /\bParameterValueDistribution\b/.test(f.text));
-  const scenario = distribution ?? (scenarios.length === 1 ? scenarios[0] : null);
-  if (!scenario) {
-    throw new Error(
-      scenarios.length
-        ? `drop one scenario_simulator_v2 scenario at a time (with its catalogs), not ${scenarios.length}`
-        : "these OpenSCENARIO files hold no scenario (a Storyboard): drop the scenario with its catalogs",
-    );
-  }
+  const seen = new Set<string>();
   for (const f of open) {
     if (f.name.includes("/") || f.name.includes("\\"))
       throw new Error(`not a file name: ${f.name}`);
+    if (seen.has(f.name)) throw new Error(`two files are named ${f.name}: drop one of them`);
+    seen.add(f.name);
   }
-  return { scenario, others: open.filter((f) => f !== scenario) };
+  const scenarios = open.filter(isScenario);
+  if (!scenarios.length) {
+    throw new Error(
+      "these OpenSCENARIO files hold no scenario (a Storyboard): drop the scenario with its catalogs",
+    );
+  }
+  const catalogs = open.filter((f) => !scenarios.includes(f)).map((f) => f.name);
+  const distributions = scenarios.filter(isDistribution);
+  const names = (d: TextFile, s: TextFile) => {
+    const target = distributionTarget(d.text);
+    return target ? target === s.name : d.text.includes(s.name);
+  };
+  const jobs: Ssv2Job[] = [];
+  for (const s of scenarios) {
+    if (isDistribution(s)) {
+      const varied = scenarios.filter((o) => !isDistribution(o) && names(s, o));
+      jobs.push({ scenario: s.name, others: [...catalogs, ...varied.map((o) => o.name)].sort() });
+    } else if (!distributions.some((d) => names(d, s))) {
+      jobs.push({ scenario: s.name, others: [...catalogs].sort() });
+    }
+  }
+  return { files: open, jobs };
+}
+
+function isDistribution(file: TextFile): boolean {
+  return /\bParameterValueDistribution\b/.test(file.text);
 }

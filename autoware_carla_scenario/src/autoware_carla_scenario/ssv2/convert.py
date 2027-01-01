@@ -343,32 +343,63 @@ class _Place:
     heading: float = 0.0
 
 
-class _Geometry:
-    """The Lanelet2 map's geometry, loaded once when first asked for."""
+class LoadedMap:
+    """A Lanelet2 map the converter reads, with what it derives from it: the
+    routing graph and the traffic rules ssv2 reads the map with.
 
-    def __init__(self, files: MapFiles) -> None:
-        self.files = files
+    Each is made once, when first asked for.  A conversion only reads them
+    (no attribute is written, no primitive added or moved, nothing is kept on
+    the map by lanelet), so one :class:`LoadedMap` serves any number of
+    conversions on the map, one after another, each converting as it would
+    on a map of its own: pass it to :func:`convert_source` as *loaded_map*.
+    The Scenario Editor keeps one between imports (:mod:`.editor`).
+
+    *load* reads the map; a load that raises is not kept, so the next
+    conversion asking tries again, as one on a map of its own would.
+    """
+
+    def __init__(self, load: Callable[[], Any]) -> None:
+        self._load = load
         self._map: Any = None
         self._graph: Any = None
         self._rules: Any = None
 
-    def lanelet_map(self, needed_for: str) -> Any:
-        if not self.files.lanelet2:
-            raise Unsupported(f"{needed_for}, with no Lanelet2 map to work it out on")
-        if self._map is None:
+    @classmethod
+    def of_files(
+        cls,
+        lanelet2: Union[str, Path],
+        xodr: Optional[Union[str, Path]] = None,
+        *,
+        cached: bool = False,
+    ) -> LoadedMap:
+        """The map of these files, read when first asked for
+        (:func:`~..sweeper.map_loader.load_lanelet2_map`; *cached*: shared
+        with the rest of the process)."""
+
+        def load() -> Any:
             from ..sweeper.map_loader import load_lanelet2_map  # noqa: PLC0415
 
-            # Shared with the other scenarios converted on this map.
-            self._map = load_lanelet2_map(
-                self.files.lanelet2, self.files.xodr, cached=True
-            )
+            return load_lanelet2_map(lanelet2, xodr, cached=cached)
+
+        return cls(load)
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the map has been read."""
+        return self._map is not None
+
+    def lanelet_map(self) -> Any:
+        if self._map is None:
+            self._map = self._load()
         return self._map
 
-    def lanelet(self, lanelet_id: int, needed_for: str) -> Any:
-        layer = self.lanelet_map(needed_for).laneletLayer
-        if lanelet_id not in layer:
-            raise Unsupported(f"lanelet {lanelet_id} is not on the map")
-        return layer[lanelet_id]
+    def graph(self) -> Any:
+        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
+
+        lanelet_map = self.lanelet_map()
+        if self._graph is None:
+            self._graph = create_routing_graph(lanelet_map)
+        return self._graph
 
     def rules(self) -> Any:
         import lanelet2  # noqa: PLC0415
@@ -381,13 +412,34 @@ class _Geometry:
             )
         return self._rules
 
-    def graph(self, needed_for: str) -> Any:
-        from ..coordinate.map_manager import create_routing_graph  # noqa: PLC0415
 
-        lanelet_map = self.lanelet_map(needed_for)
-        if self._graph is None:
-            self._graph = create_routing_graph(lanelet_map)
-        return self._graph
+class _Geometry:
+    """The Lanelet2 map's geometry, loaded once when first asked for, or the
+    :class:`LoadedMap` given."""
+
+    def __init__(self, files: MapFiles, loaded: Optional[LoadedMap] = None) -> None:
+        self.files = files
+        self._loaded = loaded
+        if self._loaded is None and files.lanelet2:
+            # Shared with the other scenarios converted on this map.
+            self._loaded = LoadedMap.of_files(files.lanelet2, files.xodr, cached=True)
+
+    def _held(self, needed_for: str) -> LoadedMap:
+        if not self.files.lanelet2 or self._loaded is None:
+            raise Unsupported(f"{needed_for}, with no Lanelet2 map to work it out on")
+        return self._loaded
+
+    def lanelet_map(self, needed_for: str) -> Any:
+        return self._held(needed_for).lanelet_map()
+
+    def lanelet(self, lanelet_id: int, needed_for: str) -> Any:
+        layer = self.lanelet_map(needed_for).laneletLayer
+        if lanelet_id not in layer:
+            raise Unsupported(f"lanelet {lanelet_id} is not on the map")
+        return layer[lanelet_id]
+
+    def graph(self, needed_for: str) -> Any:
+        return self._held(needed_for).graph()
 
     def signal_elements(self, signal_id: int) -> list[int]:
         """The regulatory elements ssv2's traffic signal id *signal_id*
@@ -414,8 +466,9 @@ class _Geometry:
         return _length(lanelet)
 
     def speed_limit_kmh(self, lanelet_id: int) -> float:
-        lanelet = self.lanelet(lanelet_id, "the speed limit of its lane")
-        return float(self.rules().speedLimit(lanelet).speedLimit)
+        needed_for = "the speed limit of its lane"
+        lanelet = self.lanelet(lanelet_id, needed_for)
+        return float(self._held(needed_for).rules().speedLimit(lanelet).speedLimit)
 
     def pose(self, place: _Place) -> tuple[float, float, float]:
         """The map-frame pose (x, y, yaw) of a lanelet pose, as the framework
@@ -4335,6 +4388,7 @@ def convert_source(
     packages: Optional[Packages] = None,
     catalog_files: Sequence[Union[str, Path]] = (),
     expand: Optional[bool] = None,
+    loaded_map: Optional[LoadedMap] = None,
     **options: Any,
 ) -> list[Conversion]:
     """Convert a scenario read with :func:`~.tree.read_file` /
@@ -4353,6 +4407,10 @@ def convert_source(
     default), ``vehicle_info`` (an Autoware ``vehicle_info.param.yaml``, or
     its parameters: how an Autoware-driven ego turns, in place of the
     scenario's axles).
+
+    *loaded_map* is the Lanelet2 map of *map_files* already read, to convert
+    on without reading it again (:class:`LoadedMap`); by default the map is
+    read when first needed, shared with the rest of the process.
     """
     packages = packages or Packages()
     said: list[Diagnostic] = []
@@ -4363,7 +4421,7 @@ def convert_source(
         )
         or MapFiles()
     )
-    geometry = _Geometry(files)
+    geometry = _Geometry(files, loaded_map)
     catalogs = _catalogs(source.root, source, packages, catalog_files, said)
 
     def one(
@@ -4509,6 +4567,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_S",
     "Conversion",
     "Diagnostic",
+    "LoadedMap",
     "MapFiles",
     "Packages",
     "Ssv2Error",

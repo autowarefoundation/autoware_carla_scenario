@@ -1,20 +1,29 @@
-// Import a scenario_simulator_v2 scenario: the framework's converter
+// Import scenario_simulator_v2 scenarios: the framework's converter
 // (autoware_carla_scenario.ssv2) runs in the preview's worker, on the open
-// draft's map, and each document it writes opens as a draft. What it said
-// of the scenario is kept for the report dialog (ui/Ssv2Report.tsx).
+// draft's map, every scenario of a drop or a folder in one call, and each
+// document it writes opens as a draft. The worker keeps the map it read for
+// the next import on it. What it said of each scenario is kept for the
+// report dialog (ui/Ssv2Report.tsx).
 
-import { BUILTIN_MAPS, builtinFor, type LoadedMap } from "../map/maps";
+import { BUILTIN_MAPS, builtinFor, type LoadedMap, sourceKey } from "../map/maps";
 import { normaliseDocument } from "../model/doc";
 import { loadYaml } from "../model/yaml";
-import type { Ssv2Diagnostic } from "../preview/client";
+import type { Ssv2Diagnostic, Ssv2Result } from "../preview/client";
 import { preview } from "../preview/controller";
 import { app, createDraft, toast } from "../state/app";
 import { createStore } from "../state/createStore";
-import { ssv2Files, type TextFile } from "./files";
+import { ssv2Batch, type TextFile } from "./files";
 
-/** What one import said, by document. */
+/** What an import said of each scenario: its error, or, by document, what
+ *  the conversion said. */
 export interface Ssv2Report {
+  scenarios: Ssv2ScenarioReport[];
+}
+
+export interface Ssv2ScenarioReport {
   scenario: string;
+  /** Why it was not converted; null when it was. */
+  error: string | null;
   documents: { id: string; title: string; diagnostics: Ssv2Diagnostic[] }[];
 }
 
@@ -39,22 +48,44 @@ export function mapBlock(map: LoadedMap): Record<string, string> {
   return { lanelet2_path: map.name };
 }
 
-/** Convert the scenario_simulator_v2 scenario among *files*; whether there
- *  was one. */
+/** The report of *results*, each document opened with *open* (which
+ *  returns its id and title) in the order converted. Pure, so the tests run
+ *  it without a worker. */
+export function ssv2Report(
+  results: Ssv2Result[],
+  open: (document: string) => { id: string; title: string },
+): Ssv2Report {
+  return {
+    scenarios: results.map((r) => ({
+      scenario: r.scenario,
+      error: r.error ?? null,
+      documents: (r.conversions ?? []).map((c) => ({
+        ...open(c.document),
+        diagnostics: c.diagnostics,
+      })),
+    })),
+  };
+}
+
+/** Convert the scenario_simulator_v2 scenarios among *files* -- a drop or a
+ *  folder -- in one call on the open draft's map; whether there were any. */
 export async function importSsv2(files: TextFile[]): Promise<boolean> {
-  let found: ReturnType<typeof ssv2Files>;
+  let found: ReturnType<typeof ssv2Batch>;
   try {
-    found = ssv2Files(files);
+    found = ssv2Batch(files);
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), "error");
     return true;
   }
   if (!found) return false;
+  const one = found.jobs.length === 1;
+  const what = one ? found.jobs[0].scenario : `${found.jobs.length} scenarios`;
   const { map } = app.get();
   if (!map?.xodr) {
     toast(
-      `${found.scenario.name} is a scenario_simulator_v2 scenario: load the map its lanelet ids are on ` +
-        "(the .osm and its .xodr) first, then drop it again",
+      `${what}: scenario_simulator_v2 ${one ? "scenario" : "scenarios"}: load the map ` +
+        `${one ? "its" : "their"} lanelet ids are on (the .osm and its .xodr) first, ` +
+        `then drop ${one ? "it" : "them"} again`,
       "error",
       9000,
     );
@@ -62,28 +93,26 @@ export async function importSsv2(files: TextFile[]): Promise<boolean> {
   }
   ssv2Store.set({ status: "Starting the converter…" });
   try {
-    const others = Object.fromEntries(found.others.map((f) => [f.name, f.text]));
-    const conversions = await preview
+    const results = await preview
       .client()
       .importSsv2(
-        found.scenario.name,
-        found.scenario.text,
-        others,
+        Object.fromEntries(found.files.map((f) => [f.name, f.text])),
+        found.jobs,
         { osm: map.osm, xodr: map.xodr, projector: map.projector },
         mapBlock(map),
+        sourceKey(map.source),
         (status) => ssv2Store.set({ status }),
       );
-    const documents: Ssv2Report["documents"] = [];
-    for (const c of conversions) {
-      const doc = normaliseDocument(loadYaml(c.document));
+    const report = ssv2Report(results, (text) => {
+      const doc = normaliseDocument(loadYaml(text));
       createDraft(doc, map.source);
-      documents.push({ id: doc.id, title: doc.title || doc.id, diagnostics: c.diagnostics });
-    }
-    app.set({ draftsOpen: false });
-    ssv2Store.set({ status: null, report: { scenario: found.scenario.name, documents } });
+      return { id: doc.id, title: doc.title || doc.id };
+    });
+    if (report.scenarios.some((s) => s.documents.length)) app.set({ draftsOpen: false });
+    ssv2Store.set({ status: null, report });
   } catch (e) {
     ssv2Store.set({ status: null });
-    toast(`${found.scenario.name}: ${e instanceof Error ? e.message : String(e)}`, "error", 12000);
+    toast(`${what}: ${e instanceof Error ? e.message : String(e)}`, "error", 12000);
   }
   return true;
 }
