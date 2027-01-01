@@ -5266,7 +5266,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("s", "t"),
+            details=("s", "t", "edge_to_edge"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -5319,6 +5319,19 @@ register_condition_spec(
                     "Along the place's lane only: how far the place is ahead "
                     "of the subject, negative once the subject is past it -- "
                     "so more than 0 reads not yet there."
+                ),
+            ),
+            FieldSpec(
+                name="edge_to_edge",
+                label="From its bounding box",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "Measure from the subject's bounding box rather than its "
+                    "centre: 0 with the place inside it; along or across the "
+                    "lane, beyond the box's reach that way.  OpenSCENARIO's "
+                    "freespace."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),

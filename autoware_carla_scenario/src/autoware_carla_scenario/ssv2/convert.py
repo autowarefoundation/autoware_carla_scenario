@@ -3497,12 +3497,10 @@ class _Translation:
             return _node("distance", **reach)
         if kind == "DistanceCondition":
             place = self.place(child(body, "Position"), path, expr=True)
-            if (self._safe_text(attr(body, "freespace")) or "false") == "true":
-                self.warn(
-                    path,
-                    "a free-space distance to a position is measured from the entity's centre",
-                )
             component: dict[str, Any] = {}
+            if (self._safe_text(attr(body, "freespace")) or "false") == "true":
+                # From the entity's bounding box, as ssv2 measures free space.
+                component["edge_to_edge"] = True
             along = self._safe_text(attr(body, "relativeDistanceType"))
             if self._measure(attr(body, "coordinateSystem")) == "lane" and along in (
                 "longitudinal",
@@ -3511,7 +3509,7 @@ class _Translation:
                 # ssv2 reads the lane position of the place relative to the
                 # entity's: along the lane it is signed, ahead positive and
                 # negative once past (a "> 0" is "not there yet").
-                component = (
+                component.update(
                     {"distance_type": "LONGITUDINAL", "signed": True}
                     if along == "longitudinal"
                     else {"distance_type": "LATERAL"}
