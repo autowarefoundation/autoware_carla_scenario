@@ -147,6 +147,9 @@ it unchanged:
   installation). An `xodr_path` that is not an existing file is refused before
   mini-carla starts, with a `FileNotFoundError` naming the key and the resolved
   path -- a relative one is resolved against the current directory;
+- a map with **only a Lanelet2 file**, with `map.generate_xodr=true`: roadgen
+  converts it to OpenDRIVE, which is served the same way
+  ([maps.md](maps.md#a-map-with-only-a-lanelet2-file));
 - `map.name: GridTown`, mini-carla's built-in town (3x3 junctions, traffic
   lights, sidewalks, hills).
 

@@ -998,7 +998,7 @@ def build_map_group_config(document: ScenarioDocument) -> dict[str, Any] | None:
 
     ``None`` for a document on a built-in group (:func:`own_map_group`).
     Otherwise every key a ``map`` group can set is written, the ones the
-    document leaves empty as ``null`` (``overwrite_xodr`` as ``false``):
+    document leaves empty as ``null`` (the switches as ``false``):
     selecting this group replaces the built-in one, and a key it left out would
     fall back to the base config, not to anything about this map.
     """
@@ -1019,6 +1019,8 @@ def build_map_group_config(document: ScenarioDocument) -> dict[str, Any] | None:
             # document's xodr_path is what the run reads geometry from; a run
             # that does want it installed asks with map.overwrite_xodr=true.
             "overwrite_xodr": False,
+            # As is this one: map.generate_xodr=true asks for it.
+            "generate_xodr": False,
             "no_3d_model_lanelet_ids": list(map_ref.no_3d_model_lanelet_ids),
         }
     }

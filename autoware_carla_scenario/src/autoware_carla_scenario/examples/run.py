@@ -3401,6 +3401,7 @@ _BATCH_MAP_KEYS = (
     "xodr_path",
     "projector_type",
     "overwrite_xodr",
+    "generate_xodr",
     "pack",
     "pack_sha256",
 )
@@ -3411,14 +3412,14 @@ def _map_setting(cfg: DictConfig, key: str) -> str | bool | None:
     stripped, ``None`` when unset or empty, and a boolean or a value that is
     neither text nor a number refused
     (:func:`~autoware_carla_scenario.maps.config.map_setting`, #2165);
-    ``overwrite_xodr`` a flag, off when unset and otherwise checked
+    ``overwrite_xodr`` and ``generate_xodr`` flags, off when unset and otherwise checked
     (``check_flag``, #2143).
 
     Raises:
         ValueError: naming ``map.<key>``, when the value is refused.
     """
     map_cfg = cfg.get("map") or {}
-    if key == "overwrite_xodr":
+    if key in ("overwrite_xodr", "generate_xodr"):
         value = map_cfg.get(key)
         return value is not None and check_flag(f"map.{key}", value)
     return map_setting(map_cfg, key)
