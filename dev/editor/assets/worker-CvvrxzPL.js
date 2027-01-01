@@ -165,65 +165,55 @@ def compare(before_dir: str, after_dir: str) -> str:
     return compare_runs(before_dir, after_dir).to_json()
 
 
+#: The map the last import read, kept for the next one on it
+#: (\`\`autoware_carla_scenario.ssv2.editor.EditorMaps\`\`).
+_SSV2_MAPS: Any = None
+
+
 def import_ssv2(
-    scenario_path: str,
+    files_dir: str,
+    jobs_json: str,
     lanelet2_path: str,
     xodr_path: str,
     map_json: str,
-    catalog_dir: str,
+    map_key: str,
 ) -> str:
-    """Convert the scenario_simulator_v2 scenario at *scenario_path*
-    (\`\`autoware_carla_scenario.ssv2\`\`) on the map files given; the documents,
-    as the Scenario IR's YAML, and what the conversion said, as JSON.
+    """Convert the scenario_simulator_v2 scenarios *jobs_json* names, whose
+    files are in *files_dir* (\`\`autoware_carla_scenario.ssv2.editor\`\`), on
+    the map files given; per scenario, its documents as the Scenario IR's
+    YAML and what the conversion said, or its error, as JSON.
 
-    *map_json* is the document's map block (\`\`group\`\` / \`\`name\`\`, or the
-    file names the editor knows the map by); *catalog_dir* holds the files
-    the scenario may name besides itself: its catalogs, and a distribution's
-    scenario."""
-    from autoware_carla_scenario.authoring.persistence import dump_document_yaml
-    from autoware_carla_scenario.ssv2 import MapFiles, convert_text
+    *jobs_json* is a list of \`\`{"scenario": name, "others": [names]}\`\`, the
+    others being the files a scenario may name besides itself: its catalogs,
+    and a distribution's scenario.  *map_json* is the documents' map block
+    (\`\`group\`\` / \`\`name\`\`, or the file names the editor knows the map by);
+    *map_key* the editor's key for the map, by which the map read is kept for
+    the next import on it."""
+    global _SSV2_MAPS
+    from autoware_carla_scenario.ssv2.editor import (
+        EditorMaps,
+        ImportJob,
+        import_scenarios,
+        results_json,
+    )
 
+    if _SSV2_MAPS is None:
+        _SSV2_MAPS = EditorMaps()
     named = json.loads(map_json)
-    others = sorted(Path(catalog_dir).iterdir()) if Path(catalog_dir).is_dir() else []
-    referenced = {p.name: p.read_text(encoding="utf-8") for p in others}
-    path = Path(scenario_path)
-    conversions = convert_text(
-        path.read_text(encoding="utf-8"),
-        path.name,
-        referenced=referenced,
-        map_files=MapFiles(
-            group=named.get("group"),
-            name=named.get("name"),
-            lanelet2=lanelet2_path,
-            xodr=xodr_path,
-            write_paths=False,
-        ),
-        catalog_files=[
-            str(p) for p in others if p.suffix in (".xosc", ".yaml", ".yml")
-        ],
+    jobs = [
+        ImportJob(job["scenario"], tuple(job.get("others", ())))
+        for job in json.loads(jobs_json)
+    ]
+    results = import_scenarios(
+        files_dir,
+        jobs,
+        lanelet2=lanelet2_path,
+        xodr=xodr_path,
+        map_block=named,
+        map_key=map_key,
+        maps=_SSV2_MAPS,
     )
-    # A map of the user's own is named by its files, as the editor writes it.
-    paths = {k: named[k] for k in ("lanelet2_path", "xodr_path") if named.get(k)}
-
-    def named_map(document: Any) -> Any:
-        if not paths:
-            return document
-        return document.model_copy(
-            update={"map": document.map.model_copy(update=paths)}
-        )
-
-    return json.dumps(
-        [
-            {
-                "document": dump_document_yaml(named_map(c.document)),
-                "diagnostics": [
-                    {"severity": d.severity, "path": d.path, "message": d.message}
-                    for d in c.diagnostics
-                ],
-            }
-            for c in conversions
-        ]
-    )
+    return results_json(results, named)
 `,c=`"""TEMPORARY: the part of grpcio's Python API the in-process driver channel uses.
 
 grpcio has no Pyodide build.  The preview reaches the STL driver directly
@@ -414,9 +404,9 @@ class _Experimental:
 
 
 experimental = _Experimental()
-`;let l=[];function u(e){l.push(e),l.length>800&&(l=l.slice(-400))}let d=null;async function f(e,t,n){d??=p(e,t,n);try{return await d}catch(e){throw d=null,e}}async function p(e,t,n=!0){t(`Loading Python (Pyodide)…`);let r=await fetch(`${e}bundle.json`);if(!r.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${r.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let i=await r.json(),a=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,i),{loadPyodide:l}=await import(
+`;const l=`/import`;function u(e,n){for(let e of Object.keys(n.files))if(!e||e.includes(`/`)||e.includes(`\\`)||e===`.`||e===`..`)throw Error(`not a file name: ${e}`);for(let e of n.jobs)for(let t of[e.scenario,...e.others])if(!Object.hasOwn(n.files,t))throw Error(`${t} is not among the files`);let r=`${l}/files`,i=`${l}/maps`;e.mkdirTree(r),e.mkdirTree(i);for(let[t,i]of Object.entries(n.files))e.writeFile(`${r}/${t}`,i);return e.writeFile(`${i}/map.osm`,n.osm),e.writeFile(`${i}/map.xodr`,n.xodr),n.projector!==null&&e.writeFile(`${i}/${t}`,n.projector),[r,JSON.stringify(n.jobs),`${i}/map.osm`,`${i}/map.xodr`,JSON.stringify(n.map),n.mapKey]}let d=[];function f(e){d.push(e),d.length>800&&(d=d.slice(-400))}let p=null;async function m(e,t,n){p??=h(e,t,n);try{return await p}catch(e){throw p=null,e}}async function h(e,t,n=!0){t(`Loading Python (Pyodide)…`);let r=await fetch(`${e}bundle.json`);if(!r.ok)throw Error(`The preview's Python bundle is not on this site (${e}bundle.json: HTTP ${r.status}). Build it with web_editor/pyodide/bundle.py (web_editor/DESIGN.md).`);let i=await r.json(),a=function(e,t){return{indexURL:t.index_url??e,lockFileURL:`${e}pyodide-lock.json`,packageBaseUrl:e}}(e,i),{loadPyodide:l}=await import(
 /* @vite-ignore */
-`${a.indexURL}pyodide.mjs`),d=await l({...a,stdout:u,stderr:u});t(`Installing the framework and its dependencies…`),await d.loadPackage(i.roots,{messageCallback:e=>{u(e),e.startsWith(`Loading `)&&t(e)}}),d.FS.mkdirTree(`/preview/maps`),d.FS.writeFile(`/preview/boot.py`,s),d.FS.writeFile(`/preview/grpc_stub.py`,c),d.runPython(`import sys; sys.path.insert(0, '/preview')`);let f=d.pyimport(`boot`);return u(`setup: ${f.setup()}`),n?(t(`Reading the map's cached data…`),{py:d,boot:f,cache:await o.open(d.FS,f.derived_dir(),u)}):{py:d,boot:f,cache:null}}async function m(e){if(!d)throw Error(`no run to convert again`);let{py:t,boot:n}=await d;return t.FS.readFile(r(t,n,`relabel`,e.trajectory,e.lightLabels)).slice()}const h=`/preview/maps/${t}`;async function g(t,n){let{py:a,boot:o,cache:s}=await f(t.wheels,n,t.cache??!0);await s?.settled(),l=[],a.FS.writeFile(`/preview/document.yaml`,t.document),a.FS.writeFile(`/preview/maps/map.xodr`,t.xodr),a.FS.writeFile(`/preview/maps/map.osm`,await e(t.osm)),t.projector===null?a.runPython(`import pathlib; pathlib.Path("${h}").unlink(missing_ok=True)`):a.FS.writeFile(h,t.projector),n(`Running the scenario…`);let c=JSON.parse(r(a,o,`run`,`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`)),u=c.recording?a.FS.readFile(c.recording).slice():null;s?.save(()=>r(a,o,`prune_derived`,i));let d={};if(t.returnRun)for(let e of[c.trajectory,_(c)])e&&(d[e.split(`/`).pop()]=a.FS.readFile(e,{encoding:`utf8`}));return{result:c,recording:u,log:l.slice(-400).join(`
-`),...t.returnRun?{run:d}:{}}}function _(e){let t=e.files.find(e=>e.endsWith(`_result.json`));return t?`${e.run_dir}/${t}`:null}function v(e,t){e.runPython(`import shutil; shutil.rmtree(${JSON.stringify(t)}, ignore_errors=True)`)}const y=`/upgrade/package`;async function b(e,t){let{py:n,boot:i}=await f(e.wheels,t,!0);v(n,y);for(let[t,r]of Object.entries(e.files)){let e=`${y}/${t}`;n.FS.mkdirTree(e.slice(0,e.lastIndexOf(`/`))),n.FS.writeFile(e,r)}t(`Upgrading the package…`),l=[];let a=r(n,i,`upgrade`,y,e.template),o=JSON.parse(a),s={};for(let e of[...o.added,...o.updated])s[e]=n.FS.readFile(`${y}/${e}`).slice();return{summary:a,files:s}}async function x(e){if(!d)throw Error(`no run to compare with`);let{py:t,boot:n}=await d,i=`/compare/before`;v(t,i),t.FS.mkdirTree(i);for(let[n,r]of Object.entries(e.before)){if(n.includes(`/`))throw Error(`not a file name: ${n}`);t.FS.writeFile(`${i}/${n}`,r)}return r(t,n,`compare`,i,`/preview/run`)}const S=`/import`;async function C(n,i){let{py:a}=await f(n.wheels,i,!0),o=(await d)?.boot;v(a,S),a.FS.mkdirTree(`${S}/others`),a.FS.mkdirTree(`${S}/maps`);for(let e of[n.name,...Object.keys(n.others)])if(e.includes(`/`))throw Error(`not a file name: ${e}`);for(let[e,t]of Object.entries(n.others))a.FS.writeFile(`${S}/others/${e}`,t);return a.FS.writeFile(`${S}/${n.name}`,n.scenario),a.FS.writeFile(`${S}/maps/map.osm`,await e(n.osm)),a.FS.writeFile(`${S}/maps/map.xodr`,n.xodr),n.projector!==null&&a.FS.writeFile(`${S}/maps/${t}`,n.projector),i(`Converting the scenario…`),l=[],r(a,o,`import_ssv2`,`${S}/${n.name}`,`${S}/maps/map.osm`,`${S}/maps/map.xodr`,JSON.stringify(n.map),`${S}/others`)}function w(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let t=e.data,n=(e,t=[])=>self.postMessage(e,t);try{let e=e=>n({type:`progress`,id:t.id,message:e});if(t.type===`upgrade`){let r=await b(t,e);n({type:`upgraded`,id:t.id,...r},Object.values(r.files).map(e=>e.buffer));return}if(t.type===`compare`){n({type:`compared`,id:t.id,comparison:await x(t)});return}if(t.type===`import_ssv2`){n({type:`imported`,id:t.id,conversions:await C(t,e)});return}if(t.type===`relabel`){let e=await m(t);n({type:`recording`,id:t.id,recording:e},[e.buffer]);return}let r=await g(t,e);n({type:`ok`,id:t.id,...r},r.recording?[r.recording.buffer]:[])}catch(e){n({type:`error`,id:t.id,message:`${w(e)}
-${l.slice(-40).join(`
+`${a.indexURL}pyodide.mjs`),u=await l({...a,stdout:f,stderr:f});t(`Installing the framework and its dependencies…`),await u.loadPackage(i.roots,{messageCallback:e=>{f(e),e.startsWith(`Loading `)&&t(e)}}),u.FS.mkdirTree(`/preview/maps`),u.FS.writeFile(`/preview/boot.py`,s),u.FS.writeFile(`/preview/grpc_stub.py`,c),u.runPython(`import sys; sys.path.insert(0, '/preview')`);let d=u.pyimport(`boot`);return f(`setup: ${d.setup()}`),n?(t(`Reading the map's cached data…`),{py:u,boot:d,cache:await o.open(u.FS,d.derived_dir(),f)}):{py:u,boot:d,cache:null}}async function g(e){if(!p)throw Error(`no run to convert again`);let{py:t,boot:n}=await p;return t.FS.readFile(r(t,n,`relabel`,e.trajectory,e.lightLabels)).slice()}const _=`/preview/maps/${t}`;async function v(t,n){let{py:a,boot:o,cache:s}=await m(t.wheels,n,t.cache??!0);await s?.settled(),d=[],a.FS.writeFile(`/preview/document.yaml`,t.document),a.FS.writeFile(`/preview/maps/map.xodr`,t.xodr),a.FS.writeFile(`/preview/maps/map.osm`,await e(t.osm)),t.projector===null?a.runPython(`import pathlib; pathlib.Path("${_}").unlink(missing_ok=True)`):a.FS.writeFile(_,t.projector),n(`Running the scenario…`);let c=JSON.parse(r(a,o,`run`,`/preview/document.yaml`,`/preview/maps/map.xodr`,`/preview/maps/map.osm`)),l=c.recording?a.FS.readFile(c.recording).slice():null;s?.save(()=>r(a,o,`prune_derived`,i));let u={};if(t.returnRun)for(let e of[c.trajectory,y(c)])e&&(u[e.split(`/`).pop()]=a.FS.readFile(e,{encoding:`utf8`}));return{result:c,recording:l,log:d.slice(-400).join(`
+`),...t.returnRun?{run:u}:{}}}function y(e){let t=e.files.find(e=>e.endsWith(`_result.json`));return t?`${e.run_dir}/${t}`:null}function b(e,t){e.runPython(`import shutil; shutil.rmtree(${JSON.stringify(t)}, ignore_errors=True)`)}const x=`/upgrade/package`;async function S(e,t){let{py:n,boot:i}=await m(e.wheels,t,!0);b(n,x);for(let[t,r]of Object.entries(e.files)){let e=`${x}/${t}`;n.FS.mkdirTree(e.slice(0,e.lastIndexOf(`/`))),n.FS.writeFile(e,r)}t(`Upgrading the package…`),d=[];let a=r(n,i,`upgrade`,x,e.template),o=JSON.parse(a),s={};for(let e of[...o.added,...o.updated])s[e]=n.FS.readFile(`${x}/${e}`).slice();return{summary:a,files:s}}async function C(e){if(!p)throw Error(`no run to compare with`);let{py:t,boot:n}=await p,i=`/compare/before`;b(t,i),t.FS.mkdirTree(i);for(let[n,r]of Object.entries(e.before)){if(n.includes(`/`))throw Error(`not a file name: ${n}`);t.FS.writeFile(`${i}/${n}`,r)}return r(t,n,`compare`,i,`/preview/run`)}async function w(t,n){let{py:i,boot:a}=await m(t.wheels,n,!0);b(i,l);let o=u(i.FS,{...t,osm:await e(t.osm)}),s=t.jobs.length;return n(s===1?`Converting the scenario…`:`Converting ${s} scenarios…`),d=[],r(i,a,`import_ssv2`,...o)}function T(e){return e instanceof Error?e.message:typeof e==`string`?e:JSON.stringify(e)}self.onmessage=async e=>{let t=e.data,n=(e,t=[])=>self.postMessage(e,t);try{let e=e=>n({type:`progress`,id:t.id,message:e});if(t.type===`upgrade`){let r=await S(t,e);n({type:`upgraded`,id:t.id,...r},Object.values(r.files).map(e=>e.buffer));return}if(t.type===`compare`){n({type:`compared`,id:t.id,comparison:await C(t)});return}if(t.type===`import_ssv2`){n({type:`imported`,id:t.id,conversions:await w(t,e)});return}if(t.type===`relabel`){let e=await g(t);n({type:`recording`,id:t.id,recording:e},[e.buffer]);return}let r=await v(t,e);n({type:`ok`,id:t.id,...r},r.recording?[r.recording.buffer]:[])}catch(e){n({type:`error`,id:t.id,message:`${T(e)}
+${d.slice(-40).join(`
 `)}`})}};
