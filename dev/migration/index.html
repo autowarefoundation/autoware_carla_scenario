@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-entity-distance-along-the-road-can-be-measured-between-the-boxes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3043,6 +3054,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-entity-distance-along-the-road-can-be-measured-between-the-boxes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3559,6 +3581,19 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model">An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model<a class="headerlink" href="#an-ssv2-imports-vehicle_info-turns-the-ego-as-autowares-vehicle-model" title="Permanent link">&para;</a></h2>
+<p><code>--vehicle-info</code> (the ssv2 import's <code>vehicle_info</code> option) used to give the
+ego's <code>specified_vehicle.minimum_turning_radius_m</code> as
+<code>wheel_base / sin(max_steer_angle)</code>, the front axle's centre's circle, which a
+preview reads as the outer front wheel's. It is now the outer front wheel's
+centre's, with the rear axle's centre on a circle of
+<code>wheel_base / tan(max_steer_angle)</code>, as Autoware's bicycle model steers, so a
+preview's driver turns as tight as Autoware's vehicle model and no tighter
+(#4644). <code>import-t4scene</code> takes the same file (<code>--vehicle-info</code>).</p>
+<ul>
+<li><strong>Re-import</strong> an ssv2 scenario imported with a <code>vehicle_info</code> to get the
+  new radius; one imported before keeps the old, tighter-driven number.</li>
+</ul>
 <h2 id="an-entity-distance-along-the-road-can-be-measured-between-the-boxes">An entity distance along the road can be measured between the boxes<a class="headerlink" href="#an-entity-distance-along-the-road-can-be-measured-between-the-boxes" title="Permanent link">&para;</a></h2>
 <p><code>entity_distance</code> with <code>measure: lane</code> and <code>edge_to_edge: true</code>
 (<code>EntityDistanceCondition(coordinate_system=LANE, edge_to_edge=True)</code>) used to
@@ -4373,7 +4408,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:50:36 UTC"><span class="timeago" datetime="2027-01-01T14:50:36+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:50:36 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:54:28 UTC"><span class="timeago" datetime="2027-01-01T14:54:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:54:28 UTC">2027-01-01</span>
   </span>
 
     
