@@ -135,6 +135,37 @@ def test_a_reference_on_a_junction_road_stops_the_lane_before_it(
     _close(stops["7"], [(17.0, -1.75), (50.0 - STOP_BOX_BEFORE_M, -1.75)])
 
 
+def test_a_successor_without_a_contact_point_is_left_by_its_start(
+    tmp_path: Path,
+) -> None:
+    # Junction road 2 runs x 0 -> 10 and road 1 on from x 10 to 60.  On a
+    # right-hand road lane 1 drives against s, so it comes from road 2's
+    # successor, road 1, whose link leaves out contactPoint: road 1's start
+    # is the end that touches, not its end 50 m away (#4595).
+    road_2 = _road(
+        "2",
+        0.0,
+        10.0,
+        "RHT",
+        _signal("7", 5.0, 1, 1),
+        '<successor elementType="road" elementId="1"/>',
+    ).replace('<predecessor id="1"/>', '<successor id="1"/>')
+    xodr = (
+        '<?xml version="1.0"?><OpenDRIVE><header revMajor="1" revMinor="6"/>'
+        + road_2
+        + _road("1", 10.0, 50.0, "RHT")
+        + "</OpenDRIVE>"
+    )
+    path = tmp_path / "map.xodr"
+    path.write_text(xodr, encoding="utf-8")
+
+    stops = light_lanes.signal_stop_lanes(open_road_network(path))
+
+    # Lane 1 of road 1 drives against s too: its box is STOP_BOX_BEFORE_M
+    # past its start, before the junction.
+    assert stops == {"7": (("1", 1, STOP_BOX_BEFORE_M),)}
+
+
 def test_a_box_stays_on_its_lane_section(tmp_path: Path) -> None:
     stops = signal_stops(
         _network(tmp_path, "LHT", _signal("7", 1.0, 1, 1), length1=2.0)

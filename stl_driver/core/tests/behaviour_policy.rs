@@ -70,6 +70,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         junction_exit_m: None,
         junction_turn: None,
         stop_lines: Vec::new(),
+        speed_limits: Vec::new(),
         crosswalks: Vec::new(),
         actor_lanes: Vec::new(),
         driving_side: None,
@@ -1053,7 +1054,12 @@ fn a_pending_pass_does_not_hold_an_ego_on_its_way_back_to_its_lane() {
 /// The way round a car parked 0.9 m left of the route, 10 m ahead, on the
 /// right, is it clear of a car at `(x, y)` moving at `velocity`?
 fn way_round_clear_of(x: f64, y: f64, velocity: P2) -> bool {
-    let config = config();
+    way_round_clear_of_under(&config(), x, y, velocity)
+}
+
+/// [`way_round_clear_of`], under `config`.
+fn way_round_clear_of_under(config: &StlDriverConfig, x: f64, y: f64, velocity: P2) -> bool {
+    let config = config.clone();
     let geometry = PassGeometry::new(&config);
     let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
     let parked = Obstacle {
@@ -1098,6 +1104,25 @@ fn the_way_round_is_clear_only_of_traffic_that_stays_out_of_it() {
     // Standing still is `collision_free`'s business; the parked car itself
     // is what is gone round.
     assert!(way_round_clear_of(20.0, -3.2, [0.0, 0.0]));
+}
+
+/// A car coming the other way 5 m right of the route leaves a pass round
+/// the parked car more than a metre abreast; but it is in the lane the pass
+/// moves into, and holds the pass up within `passing.oncoming_gap_m`. A car
+/// going the same way there does not: it is behind or ahead of the ego,
+/// and `collision_free`'s.
+#[test]
+fn oncoming_traffic_in_the_lane_a_pass_moves_into_holds_it_up() {
+    let mut config = config();
+    assert!(config.passing.oncoming_gap_m > 0.0);
+    assert!(!way_round_clear_of_under(&config, 40.0, -5.0, [-8.3, 0.0]));
+    assert!(way_round_clear_of_under(&config, 25.0, -5.0, [8.3, 0.0]));
+    // Past it, going away: clear.
+    assert!(way_round_clear_of_under(&config, -30.0, -5.0, [-8.3, 0.0]));
+    // Without the gap, only a box forecast within the clearance is.
+    config.passing.oncoming_gap_m = 0.0;
+    assert!(way_round_clear_of_under(&config, 40.0, -5.0, [-8.3, 0.0]));
+    assert!(!way_round_clear_of_under(&config, 40.0, -3.2, [-8.3, 0.0]));
 }
 
 /// A car parked 0.9 m left of the route, from 10 m ahead to `front_m`.

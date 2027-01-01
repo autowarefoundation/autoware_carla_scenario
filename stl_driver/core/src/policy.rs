@@ -44,6 +44,7 @@ use crate::signalling::{
 };
 use crate::signals::Signal;
 use crate::signals::{col, DRIVING_COLUMNS};
+use crate::speed_limit::{posted_zones, SpeedLimitObservation};
 use crate::stop_sign::{read_stop_line, waited_s, StopLineObservation, StopSignMemory};
 use crate::turning::{turn_span_on, turn_zone, JunctionSpan, JunctionTurn};
 use crate::Error;
@@ -118,6 +119,11 @@ pub struct StepInput {
     /// is stopped at is `stop_sign::read_stop_line`'s to choose.
     #[serde(default)]
     pub stop_lines: Vec<StopLineObservation>,
+    /// The posted speeds along the route, in order along it, when a map can
+    /// say; empty when unknown or none. Each is a speed zone
+    /// ([`crate::speed_limit`]), under a velocity limit the runtime sets too.
+    #[serde(default)]
+    pub speed_limits: Vec<SpeedLimitObservation>,
     /// The crosswalks the route crosses, in order along it, when a map can
     /// say; empty when unknown or none. Which one is yielded at is
     /// `crosswalk::read_crosswalk`'s to choose.
@@ -1683,6 +1689,7 @@ impl StlDriver {
             speed_zones: turn_zone(config, turn)
                 .into_iter()
                 .chain(self.keep_lateral_zone(anchor, input, frame, speed_mps))
+                .chain(posted_zones(config, &input.speed_limits, &frame.0))
                 .collect(),
             turning_m: turn,
             lane_room_m: Vec::new(),

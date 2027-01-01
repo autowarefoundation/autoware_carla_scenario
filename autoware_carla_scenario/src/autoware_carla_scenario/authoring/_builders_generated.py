@@ -796,6 +796,7 @@ def build_distance_condition(
         tolerance=params["tolerance"],
         distance_type=RelativeDistanceType[str(params["distance_type"])],
         label=compiled.label,
+        signed=params["signed"],
     )
 
 

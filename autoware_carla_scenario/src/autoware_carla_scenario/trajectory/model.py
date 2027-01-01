@@ -247,8 +247,12 @@ class RelativeLanePose:
 
     * Along the lane, a lanelet's end continues into the lanelet following it
       in the routing graph (a negative *ds* into the one before it).  Where
-      there are several, the one that turns least is taken, then the lowest
-      id: deterministic, and the "straight on" a route would most often take.
+      several follow, the one that turns least is taken, then the lowest id:
+      deterministic, and the "straight on" a route would most often take.
+      Where several precede, the lane that leads in is taken: one that is
+      not a left or right turn of the junction before, then the one that
+      turns least, then the lowest id (#3400) -- every lanelet of a junction
+      ends aligned with the road it leads onto.
     * Across, *d_lane* counts lanes of the same direction of travel, through
       the routing graph's left and right neighbours, lane-changeable or not.
       The lane change is made at the point *ds* reached, onto the neighbour of

@@ -3464,6 +3464,7 @@ def _check_document_sweep(
         parse_term,
     )
     from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
+    from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
 
     sweep = document.sweep
     defaults = parameter_values(document)
@@ -3565,6 +3566,10 @@ def _check_document_sweep(
         matched |= {
             f"{SEGMENT_ENDS_KEY}[{i}]" for i in range(len(document.route.segments))
         }
+    # The case's timeout (scenario.timeout_seconds): the route search's for
+    # the match, else the document's own (sweep.defaults), so a relation
+    # keeps a slow road user's case within the time the run may last.
+    matched |= {TIMEOUT_KEY}
     relations: list[Relation] = []
     for index, text in enumerate(sweep.relations):
         path = f"sweep.relations[{index}]"

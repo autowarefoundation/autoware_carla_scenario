@@ -406,8 +406,25 @@ def document_sweep_dict(document: ScenarioDocument) -> dict[str, Any]:
 
 def _sweep_defaults(document: ScenarioDocument) -> dict[str, Any]:
     """The parameters' defaults as ``sweep.defaults`` holds them, each under
-    its config key: what a case that sets no value reads (#4459)."""
-    return {_param_key(p.name): p.default for p in document.parameters}
+    its config key: what a case that sets no value reads (#4459).
+
+    When a relation reads ``scenario.timeout_seconds``, with the document's
+    own ``timeout_seconds`` (a number) under that key: the run's timeout
+    where the case sets none (a route search's ``timeout`` sets it per
+    match), so a case whose road user takes longer to clear than the run
+    may last is no case."""
+    from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
+
+    defaults: dict[str, Any] = {
+        _param_key(p.name): p.default for p in document.parameters
+    }
+    timeout = document.timeout_seconds
+    reads = document.sweep is not None and any(
+        TIMEOUT_KEY in text for text in document.sweep.relations
+    )
+    if reads and isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
+        defaults[TIMEOUT_KEY] = timeout
+    return defaults
 
 
 def _escaped(tree: Any) -> Any:
