@@ -741,6 +741,35 @@ def test_a_stop_line_distance_reached_only_behind_a_fork_is_refused(
         )
 
 
+def test_a_stop_line_distance_refused_says_a_nearer_stop_line_is_read_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lanelet 439 carries a traffic-light line at s=0 and a road-marking
+    line at s=7.84.  From the spawn the ego reads the second; 10 m before it,
+    on lanelet 12, the ego reads the first, nearer, so 10 m is refused: the
+    refusal says which stop line it measured and which it read instead
+    (#2934)."""
+    from autoware_carla_scenario.placement import place_at_stop_line_distance
+
+    _fixture_map(monkeypatch)
+    with pytest.raises(ValueError) as refused:
+        place_at_stop_line_distance(
+            Lanelet2Pose(lanelet_id=439, s=0.0),
+            10.0,
+            ego_bumpers=Bumpers(front=2.6, rear=2.2),
+        )
+
+    message = str(refused.value)
+    assert (
+        "the stop line on lanelet 439 (line 1865, road_marking, at s=7.84)" in message
+    )
+    assert "cannot read 10: " in message and "reads 5.00 to 7.84" in message
+    assert (
+        "; for part of that window it reads a nearer stop line (line 1864, "
+        "traffic_light, at s=0.00) first, which does not count" in message
+    )
+
+
 def test_the_solver_says_what_it_can_reach() -> None:
     with pytest.raises(
         ValueError, match=r"the gap cannot read 40: .* reads 0\.00 to 20\.00"

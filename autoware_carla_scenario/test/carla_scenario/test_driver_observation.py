@@ -30,6 +30,7 @@ from autoware_carla_scenario.driver.observation import (
     to_local_pose,
     to_local_pose_3d,
     to_local_vector,
+    _walked_on,
 )
 
 
@@ -993,6 +994,145 @@ def test_past_the_route_line_s_end_the_road_ahead_rolls_on_with_the_ego(
     assert route[0, 0] == pytest.approx(0.0, abs=0.6)
     assert route[-1, 0] == pytest.approx(80.0, abs=2.0)
     assert np.all(np.diff(route[:, 0]) > 0.0)
+
+
+def _road_ahead_of_a_line_along_x(
+    length_m: float,
+    ego_x: float,
+    end_back_m: float = 0.0,
+    *,
+    horizon_m: float = 80.0,
+    step_m: float = 2.0,
+) -> np.ndarray:
+    """The road ahead of an ego at *ego_x* on a straight line of *length_m*,
+    whose end's lane point is *end_back_m* before its end (negative: past
+    it), as the route's is half a metre before its last lanelet's end."""
+    line = RouteLine(
+        [(0.0, 0.0, 0.0), (length_m, 0.0, 0.0)], end=_AlongX(length_m - end_back_m)
+    )
+    return route_waypoints_in_rig(
+        MagicMock(),
+        None,
+        Pose.from_xyz_yaw(ego_x, 0.0, 0.0, 0.0),
+        horizon_m=horizon_m,
+        resolution_m=step_m,
+        route_line=line,
+    )
+
+
+@pytest.mark.parametrize("end_back_m", [0.0, 0.5, 1.3])
+@pytest.mark.parametrize("length_m", [66.85, 75.0, 75.5, 79.0, 80.0, 80.5])
+@pytest.mark.parametrize("ego_x", [0.0, 0.7, 3.0, 8.79, 10.3])
+def test_walked_on_from_a_route_line_s_end_the_spacing_stays_uniform(
+    length_m: float, ego_x: float, end_back_m: float
+) -> None:
+    """#3092: a route line ending inside the horizon is walked on from the last
+    point sent, not from the line's end, so no gap across the seam is wider
+    than a step and the reach does not depend on the line's length.  An ego
+    off the step grid (8.79 on a 66.85 m line) left a hair over a step
+    multiple of the horizon, and the walk took one step too many.  The end's
+    lane point is where the walk starts, wherever along the line it lies: the
+    route's is 0.5 m before the line's end, which put every seam 0.5 m off."""
+    route = _road_ahead_of_a_line_along_x(length_m, ego_x, end_back_m)
+    assert np.diff(route[:, 0]) == pytest.approx(np.full(len(route) - 1, 2.0))
+    assert len(route) == 41
+    assert route[0, 0] == pytest.approx(0.0)
+    assert route[-1, 0] == pytest.approx(80.0)
+
+
+@pytest.mark.parametrize(
+    ("step_m", "horizon_m"), [(2.0, 80.0), (0.5, 80.0), (0.3, 78.0)]
+)
+def test_walked_on_from_a_route_line_s_end_the_road_ahead_never_overshoots(
+    step_m: float, horizon_m: float
+) -> None:
+    """#3092: whatever the line's length, the ego's place on it and where its
+    end's lane point lies, no more points than one every step out to a
+    horizon that is a whole number of steps, none past it, and none back or
+    on another.  (Past a horizon that is not, the walk on may end less than a
+    step past it, as it always has.)"""
+    most = round(horizon_m / step_m) + 1
+    rng = np.random.default_rng(3092)
+    for _ in range(300):
+        ego_x = float(rng.uniform(0.0, 60.0))
+        length_m = float(rng.uniform(ego_x + 2.5, ego_x + horizon_m + 5.0))
+        end_back_m = float(rng.choice([0.0, 0.5, 1.3, float(rng.uniform(0.0, 2.0))]))
+        case = (ego_x, length_m, end_back_m)
+        route = _road_ahead_of_a_line_along_x(
+            length_m, ego_x, end_back_m, horizon_m=horizon_m, step_m=step_m
+        )
+        assert len(route) <= most, case
+        assert route[-1, 0] <= horizon_m + 1e-6, case
+        assert np.diff(route[:, 0]) == pytest.approx(
+            np.full(len(route) - 1, step_m)
+        ), case
+
+
+@pytest.mark.parametrize("end_back_m", [-0.7, -2.5])
+def test_an_end_past_the_route_line_s_end_is_walked_on_in_whole_steps(
+    end_back_m: float,
+) -> None:
+    """An end's lane point past the line's end: the walk starts at the first
+    whole step past the last point sent that it reaches, never back or on a
+    point sent, nor past the horizon."""
+    for ego_x in (0.0, 0.7, 8.79):
+        route = _road_ahead_of_a_line_along_x(75.0, ego_x, end_back_m)
+        gaps = np.diff(route[:, 0])
+        assert np.all(gaps > 1e-6)
+        assert np.allclose(gaps / 2.0, np.round(gaps / 2.0))
+        assert len(route) <= 41 and route[-1, 0] <= 80.0 + 1e-6
+
+
+@pytest.mark.parametrize(
+    ("length_m", "step_m", "expected"), [(14.5, 2.9, 5), (0.6, 0.3, 2)]
+)
+def test_the_road_walked_on_by_default_adds_up_its_steps_as_before(
+    length_m: float, step_m: float, expected: int
+) -> None:
+    """The walk on from a lane point (``_rolled_on``'s) counts what it has
+    walked from 0 up: 14.5 m is five steps of 2.9 m, not six, though
+    ``fl(fl(t + step) - step)`` is not ``t`` (#3092)."""
+    assert len(_walked_on(_AlongX(0.0), length_m, step_m, None)) == expected
+
+
+class _CountedLane:
+    """A lane point at CARLA ``(x, 0)`` on a lane along CARLA's +x, counting
+    the ``next()`` calls; at *fork* it forks into two junction lanes."""
+
+    calls = 0
+
+    def __init__(self, x: float, *, fork: bool = False, junction: bool = False):
+        self.x, self.fork, self.is_junction = x, fork, junction
+        self.road_id = 7 if junction else 1
+        self.transform = SimpleNamespace(location=SimpleNamespace(x=x, y=0.0, z=0.0))
+
+    def next(self, step: float) -> list:
+        _CountedLane.calls += 1
+        if self.fork:
+            return [_CountedLane(self.x + step, junction=True) for _ in range(2)]
+        return [_CountedLane(self.x + step, junction=self.is_junction)]
+
+
+def test_a_short_first_step_onto_a_fork_looks_where_it_goes_in_whole_steps() -> None:
+    """The walk's first stride from the end can be a hair: where the ways
+    lead is looked at every step, not every hair (2 m in 1e-4 m strides was
+    40 000 ``next()`` calls)."""
+    length_m = 79.9999  # the last point sent at 78 m, the next 1e-4 m on
+    line = RouteLine(
+        [(0.0, 0.0, 0.0), (length_m, 0.0, 0.0)], end=_CountedLane(length_m, fork=True)
+    )
+    _CountedLane.calls = 0
+    route = route_waypoints_in_rig(
+        MagicMock(),
+        None,
+        Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0),
+        horizon_m=80.0,
+        resolution_m=2.0,
+        route_roads={"3"},
+        route_line=line,
+    )
+    assert route[-1, 0] == pytest.approx(80.0)
+    assert _CountedLane.calls < 20
 
 
 def test_a_route_line_s_road_ahead_is_walked_from_its_end_again_when_the_ego_backs() -> (
