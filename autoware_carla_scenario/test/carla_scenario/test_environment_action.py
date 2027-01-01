@@ -197,6 +197,176 @@ class TestConditions:
             EnvironmentAction(*positional, 50.0)  # type: ignore[call-arg]
 
 
+#: Each recorded condition, the CARLA field that renders it, a value to
+#: record, a value of the field, and the probe that reads the condition.
+_RENDERED = [
+    ("rainfall_rate_mm_h", "precipitation", 0.0, 80.0, "rainfall_rate_mm_h"),
+    ("rainfall_rate_mm_h", "precipitation", 5.0, 0.0, "rainfall_rate_mm_h"),
+    ("fog_visibility_range_m", "fog_density", 800.0, 90.0, "fog_visibility_range_m"),
+    ("wind_speed_kmh", "wind_intensity", 0.0, 90.0, "wind_speed_kmh"),
+]
+
+
+def _args(given: dict[str, float]) -> dict[str, Any]:
+    """*given* as keyword arguments of any of EnvironmentAction's."""
+    return dict(given)
+
+
+class TestACarlaFieldSetWithoutItsCondition:
+    """An action that sets the CARLA field rendering a recorded condition,
+    and names no value for the condition, drops the world's recorded one: the
+    ODD then measures nothing rather than a stale bucket (#3662), as a moved
+    sun updates the time of day (#4308)."""
+
+    @pytest.fixture(autouse=True)
+    def _forget(self) -> Any:
+        forget_weather_conditions()
+        yield
+        forget_weather_conditions()
+
+    @staticmethod
+    def _recorded(key: str, value: float) -> MagicMock:
+        world = _world()
+        world.id = next(_world_ids)
+        EnvironmentAction(**_args({key: value})).execute(world)
+        return world
+
+    @staticmethod
+    def _dropped(caplog: pytest.LogCaptureFixture) -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "WARNING" and "is dropped" in r.getMessage()
+        ]
+
+    @pytest.mark.parametrize(("key", "field", "value", "raw", "probe"), _RENDERED)
+    def test_the_field_alone_drops_the_condition_and_warns(
+        self,
+        key: str,
+        field: str,
+        value: float,
+        raw: float,
+        probe: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from autoware_carla_scenario.odd import probes
+
+        world = self._recorded(key, value)
+        assert getattr(probes, probe)(world) == value
+        with caplog.at_level("WARNING"):
+            EnvironmentAction(**_args({field: raw}), label="mid").execute(world)
+        assert getattr(probes, probe)(world) is None
+        (warning,) = self._dropped(caplog)
+        assert warning.startswith(
+            f"EnvironmentAction 'mid' sets {field} without {key}: "
+            f"the run's {key} of {value:g} is dropped"
+        )
+
+    @pytest.mark.parametrize(("key", "field", "value", "raw", "probe"), _RENDERED)
+    def test_the_field_with_its_condition_records_the_condition(
+        self,
+        key: str,
+        field: str,
+        value: float,
+        raw: float,
+        probe: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """What ``resolve_environment`` hands back names both: the condition
+        named is the one recorded, and nothing is warned of."""
+        from autoware_carla_scenario.odd import probes
+
+        world = self._recorded(key, value)
+        with caplog.at_level("WARNING"):
+            EnvironmentAction(**_args({field: raw, key: value + 10.0})).execute(world)
+        assert getattr(probes, probe)(world) == value + 10.0
+        assert self._dropped(caplog) == []
+
+    def test_a_mid_run_resolve_keeps_every_condition_it_names(self) -> None:
+        from autoware_carla_scenario.odd import probes
+        from autoware_carla_scenario.weather_rules import resolve_environment
+
+        world = self._recorded("rainfall_rate_mm_h", 0.0)
+        EnvironmentAction(fog_visibility_range_m=800.0).execute(world)
+        EnvironmentAction(
+            **resolve_environment({"rainfall_rate_mm_h": 25.0, "cloud_cover": "clear"})
+        ).execute(world)
+        assert probes.rainfall_rate_mm_h(world) == 25.0
+        assert probes.fog_visibility_range_m(world) == 800.0
+        assert probes.cloud_cover(world) == "clear"
+
+    def test_only_the_condition_the_field_renders_is_dropped(self) -> None:
+        from autoware_carla_scenario.odd import probes
+
+        world = _world()
+        world.id = next(_world_ids)
+        EnvironmentAction(
+            rainfall_rate_mm_h=5.0, fog_visibility_range_m=800.0, wind_speed_kmh=30.0
+        ).execute(world)
+        EnvironmentAction(precipitation=80.0).execute(world)
+        assert probes.rainfall_rate_mm_h(world) is None
+        assert probes.fog_visibility_range_m(world) == 800.0
+        assert probes.wind_speed_kmh(world) == 30.0
+
+    @pytest.mark.parametrize(
+        "field",
+        ["wetness", "precipitation_deposits", "fog_distance", "cloudiness"],
+    )
+    def test_a_field_rendering_no_condition_drops_nothing(
+        self, field: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The road's water stays after the rain, the fog's distance is not
+        its visibility, and the cloudiness renders the rain's clouds as well
+        as the sky (a rain-only resolve sets it): each keeps the run's."""
+        from autoware_carla_scenario.odd import probes
+
+        world = _world()
+        world.id = next(_world_ids)
+        EnvironmentAction(
+            rainfall_rate_mm_h=5.0,
+            fog_visibility_range_m=800.0,
+            wind_speed_kmh=30.0,
+            cloud_cover="clear",
+        ).execute(world)
+        with caplog.at_level("WARNING"):
+            EnvironmentAction(**_args({field: 90.0})).execute(world)
+        assert probes.rainfall_rate_mm_h(world) == 5.0
+        assert probes.fog_visibility_range_m(world) == 800.0
+        assert probes.wind_speed_kmh(world) == 30.0
+        assert probes.cloud_cover(world) == "clear"
+        assert self._dropped(caplog) == []
+
+    def test_nothing_recorded_warns_of_nothing(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        world = _world()
+        world.id = next(_world_ids)
+        with caplog.at_level("WARNING"):
+            EnvironmentAction(precipitation=80.0).execute(world)
+        assert self._dropped(caplog) == []
+
+    def test_another_worlds_condition_is_kept(self) -> None:
+        from autoware_carla_scenario.actions.environment import world_rainfall_rate
+
+        world = self._recorded("rainfall_rate_mm_h", 5.0)
+        other = _world()
+        other.id = next(_world_ids)
+        assert world_rainfall_rate(world.id) == 5.0
+        # The field set alone in another world drops only that world's.
+        EnvironmentAction(precipitation=80.0).execute(other)
+        assert world_rainfall_rate(world.id) == 5.0
+        assert world_rainfall_rate(other.id) is None
+
+    def test_the_grip_reads_the_rules_default_rate_after_the_drop(self) -> None:
+        """The road's grip reads the rules' default rainfall rate, as a run
+        that names none: its inputs carry no stale rate."""
+        from autoware_carla_scenario.actions.environment import _weather_inputs
+
+        world = self._recorded("rainfall_rate_mm_h", 5.0)
+        EnvironmentAction(precipitation=80.0).execute(world)
+        assert "rainfall_rate" not in _weather_inputs(world.id, world.get_weather())
+
+
 #: Every numeric argument of EnvironmentAction.
 _NUMERIC_ARGUMENTS = (
     "cloudiness",

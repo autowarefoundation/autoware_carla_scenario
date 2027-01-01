@@ -629,6 +629,65 @@ class TestProbes:
         assert hits[f"{SE}.road_infrastructure.speed_limit"] == ["[50, 60)"]
         json.dumps(out, allow_nan=False)
 
+    @pytest.mark.parametrize(
+        ("key", "field", "value", "raw", "item"),
+        [
+            ("rainfall_rate_mm_h", "precipitation", 0.0, 80.0, "rain.rainfall_rate"),
+            ("rainfall_rate_mm_h", "precipitation", 5.0, 0.0, "rain.rain_intensity"),
+            (
+                "fog_visibility_range_m",
+                "fog_density",
+                800.0,
+                90.0,
+                "fog.fog_visibility_range",
+            ),
+            ("wind_speed_kmh", "wind_intensity", 0.0, 90.0, "wind.wind_speed"),
+        ],
+    )
+    def test_coverage_drops_a_condition_a_carla_field_set_alone_renders_anew(
+        self, key: str, field: str, value: float, raw: float, item: str
+    ) -> None:
+        """A run set to a condition, then an action that sets the CARLA
+        field rendering it and names none: the ticks after it are counted in
+        none of the condition's buckets, not the stale one (#3662)."""
+        from unittest.mock import MagicMock
+
+        import typesafe_carla.carla as carla
+
+        from autoware_carla_scenario import EnvironmentAction
+        from autoware_carla_scenario.actions.environment import (
+            forget_weather_conditions,
+        )
+
+        forget_weather_conditions()
+        world = _odd_world()
+        # The action acts on a world of the same episode as the one measured.
+        acted = MagicMock()
+        acted.get_weather.return_value = carla.WeatherParameters()
+        acted.id = world.id
+        name = f"{EC}.weather.{item}"
+        try:
+            EnvironmentAction(**dict[str, Any]({key: value})).execute(acted)
+            collector = CoverageCollector([], odd=default_odd())
+            collector.tick(world, 0.05)
+            before = {
+                i["name"]: dict(i["hits"]) for i in collector.to_dict("S")["items"]
+            }
+            assert sum(before[name].values()) == 1
+            EnvironmentAction(**dict[str, Any]({field: raw})).execute(acted)
+            world.frame = 2
+            collector.tick(world, 0.1)
+            after = {i["name"]: i for i in collector.to_dict("S")["items"]}
+            assert after[name]["hits"] == before[name]
+            # A condition named with its field is measured again.
+            EnvironmentAction(**dict[str, Any]({field: raw, key: value})).execute(acted)
+            world.frame = 3
+            collector.tick(world, 0.15)
+            hits = {i["name"]: i["hits"] for i in collector.to_dict("S")["items"]}
+            assert sum(hits[name].values()) == 2
+        finally:
+            forget_weather_conditions()
+
     def test_a_server_without_weather_leaves_the_weather_unknown(self) -> None:
         collector = CoverageCollector([], odd=default_odd())
         collector.tick(_odd_world(weather=None), 0.05)
