@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{py_float, StlDriverConfig};
 use crate::frenet::{dist, RouteTable, P2};
 use crate::perception::{stop_short_of, Actor, TrafficLight};
+use crate::turning::JunctionSpan;
 use crate::Error;
 
 /// The longest gap between two steps the tracking of pedestrians that have
@@ -51,6 +52,24 @@ pub struct Crosswalk {
     /// -- `kerb_patience_s` does not run.
     #[serde(with = "crate::jsonf::num")]
     pub at_stop_m: f64,
+    /// Whether the ego, going on a green arrow, gives way to pedestrians
+    /// only waiting beyond the ends of the crosswalks it crosses in that
+    /// junction: `yield` (the default) does, as at any crosswalk; `proceed`
+    /// goes on, the arrow's phase holding them at a red. Those on the
+    /// crosswalk are given way to either way.
+    pub waiting_on_green_arrow: WaitingOnGreenArrow,
+}
+
+/// What the ego does, going on a green arrow, for pedestrians only waiting
+/// at a crosswalk it crosses (`Crosswalk::waiting_on_green_arrow`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaitingOnGreenArrow {
+    /// Gives way to them, as at any crosswalk.
+    #[default]
+    Yield,
+    /// Goes on: the phase that lights the arrow holds them at a red.
+    Proceed,
 }
 
 impl Default for Crosswalk {
@@ -61,6 +80,7 @@ impl Default for Crosswalk {
             kerb_patience_s: 5.0,
             standstill_mps: 0.1,
             at_stop_m: 2.0,
+            waiting_on_green_arrow: WaitingOnGreenArrow::Yield,
         }
     }
 }
@@ -140,6 +160,11 @@ pub struct CrosswalkMemory {
     pub left: Vec<LeftCrosswalk>,
     /// The time of the last step, us.
     pub time_us: Option<i64>,
+    /// The crosswalks ahead the ego crosses going on a green arrow: those
+    /// whose near edge is before the end of the junction the arrow lets it
+    /// into ([`arrow_crosswalks`]).
+    #[serde(default)]
+    pub on_arrow: Vec<i64>,
     /// What this step found, for the debug scalars.
     #[serde(skip)]
     pub found: CrosswalkReading,
@@ -351,6 +376,14 @@ pub fn read_crosswalk(
             .find(|l| l.id == crosswalk.id)
             .map_or(&[][..], |l| &l.positions[..]);
         let mut at = pedestrians_at(crosswalk, actors, settings, left, track_m);
+        if settings.waiting_on_green_arrow == WaitingOnGreenArrow::Proceed
+            && memory.on_arrow.contains(&crosswalk.id)
+        {
+            // Going on a green arrow: those only waiting are held at a red.
+            at.walking = 0;
+            let standing = std::mem::take(&mut at.standing);
+            at.gone.extend(standing);
+        }
         let mine = memory.reading_id == Some(crosswalk.id);
         if chosen.is_none() && at.any() {
             let held = mine && memory.reading.is_some_and(|r| r.active);
@@ -405,6 +438,17 @@ pub fn read_crosswalk(
         standing: at.standing.len(),
     };
     (reading, found)
+}
+
+/// The crosswalks of `observed` the ego crosses going on a green arrow into
+/// `junction`: those whose near edge is before its end, in the route's
+/// coordinates (`CrosswalkObservation::route_m`, `JunctionSpan::exit_m`).
+pub fn arrow_crosswalks(observed: &[CrosswalkObservation], junction: &JunctionSpan) -> Vec<i64> {
+    observed
+        .iter()
+        .filter(|c| c.route_m.is_finite() && c.route_m <= junction.exit_m)
+        .map(|c| c.id)
+        .collect()
 }
 
 /// How long, s, the ego has stood at the crosswalk for pedestrians that
@@ -539,6 +583,42 @@ mod tests {
         let held = run.step(100_000, 40.0 - front, 0.0, &[pedestrian(42.0, 4.0, 0.0)]);
         assert!(held.active);
         assert!(held.stop_station_m + front <= 40.0 + 1e-9);
+    }
+
+    #[test]
+    fn going_on_a_green_arrow_those_only_waiting_are_passed_if_so_set() {
+        let waiting = [pedestrian(42.0, -9.0, 0.0)];
+        let on = [pedestrian(42.0, 6.0, 0.0)];
+        // Yield, the default: waited for, arrow or not.
+        let mut run = Run::new(40.0);
+        run.memory.on_arrow = vec![7];
+        assert!(run.step(0, 0.0, 5.0, &waiting).active);
+        // Proceed: passed going on the arrow, not at another crosswalk.
+        let mut run = Run::new(40.0);
+        run.config.crosswalk.waiting_on_green_arrow = WaitingOnGreenArrow::Proceed;
+        run.memory.on_arrow = vec![7];
+        assert!(!run.step(0, 0.0, 5.0, &waiting).active);
+        // One on the crosswalk is given way to all the same.
+        assert!(run.step(100_000, 0.0, 5.0, &on).active);
+        let mut other = Run::new(40.0);
+        other.config.crosswalk.waiting_on_green_arrow = WaitingOnGreenArrow::Proceed;
+        other.memory.on_arrow = vec![8];
+        assert!(other.step(0, 0.0, 5.0, &waiting).active);
+    }
+
+    #[test]
+    fn the_crosswalks_crossed_on_an_arrow_are_those_before_the_junctions_end() {
+        let junction = JunctionSpan {
+            entry_m: 30.0,
+            exit_m: 45.0,
+            turn: None,
+        };
+        let inside = crosswalk_at(40.0);
+        let past = CrosswalkObservation {
+            id: 8,
+            ..crosswalk_at(60.0)
+        };
+        assert_eq!(arrow_crosswalks(&[inside, past], &junction), vec![7]);
     }
 
     #[test]

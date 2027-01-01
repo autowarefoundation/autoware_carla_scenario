@@ -86,7 +86,11 @@ fn headway_slack_now(f: &ActorForecast, speed0: f64, lead_speed: f64) -> f64 {
 }
 
 fn light(state: LightState, distance_m: f64) -> LightObservation {
-    LightObservation { state, distance_m }
+    LightObservation {
+        green_arrows: Default::default(),
+        state,
+        distance_m,
+    }
 }
 
 // -- frames -------------------------------------------------------------------------
@@ -484,6 +488,7 @@ fn read(
         0.0,
         None,
         None,
+        None,
     )
 }
 
@@ -557,6 +562,7 @@ fn a_margin_that_gave_way_is_held_for_the_same_line() {
         0.0,
         Some(&Pose::identity()),
         None,
+        None,
     );
     close(first.margin_m, 1.5, 1e-9);
     let line = first.line_xy.unwrap();
@@ -573,6 +579,7 @@ fn a_margin_that_gave_way_is_held_for_the_same_line() {
             lowest,
             Some(anchor),
             previous,
+            None,
         )
     };
     let moved = Pose::from_xyz_yaw(2.0, 0.0, 0.0, 0.0);

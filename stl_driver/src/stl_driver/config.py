@@ -1103,6 +1103,14 @@ class Crosswalk:
     #: counts as at it, m: further back -- queueing behind a vehicle --
     #: ``kerb_patience_s`` does not run.
     at_stop_m: float = _default("crosswalk", "at_stop_m")
+    #: Whether the ego, going on a green arrow, gives way to pedestrians only
+    #: waiting beyond the ends of the crosswalks it crosses in that junction:
+    #: ``"yield"`` (the default) does, as at any crosswalk; ``"proceed"`` goes
+    #: on, the arrow's phase holding them at a red. Those on the crosswalk are
+    #: given way to either way.
+    waiting_on_green_arrow: Literal["yield", "proceed"] = _default(
+        "crosswalk", "waiting_on_green_arrow"
+    )
 
     def __post_init__(self) -> None:
         _validate(self)

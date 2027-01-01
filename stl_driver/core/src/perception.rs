@@ -14,6 +14,7 @@ use crate::geometry::Pose;
 use crate::jsonf;
 use crate::passing::corners;
 use crate::road_users::RoadUserKind;
+use crate::turning::JunctionTurn;
 
 /// Where padding discs, and the discs pushed aside as behind the ego, are
 /// put: far enough that `saturate` reads them as the "nothing there" the
@@ -160,9 +161,10 @@ pub enum LightState {
     Off,
 }
 
-/// The light governing the ego, as the runtime reports it: its state and
-/// the distance to its stop line along the ego's heading, negative when no
-/// stop line applies (no light, or one already crossed).
+/// The light governing the ego, as the runtime reports it: its state, the
+/// distance to its stop line along the ego's heading, negative when no
+/// stop line applies (no light, or one already crossed), and its arrow
+/// lamps lit green beside the state.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LightObservation {
@@ -170,6 +172,53 @@ pub struct LightObservation {
     pub state: LightState,
     #[serde(default = "minus_one")]
     pub distance_m: f64,
+    #[serde(default)]
+    pub green_arrows: GreenArrows,
+}
+
+/// The arrow lamps lit green beside a light's round one, written as the
+/// turns they point (`["right"]`): each lets that turn go whatever the round
+/// lamp shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<JunctionTurn>", into = "Vec<JunctionTurn>")]
+pub struct GreenArrows {
+    pub left: bool,
+    pub right: bool,
+    pub straight: bool,
+}
+
+impl GreenArrows {
+    /// Whether an arrow lets `turn` go.
+    pub fn lets(&self, turn: JunctionTurn) -> bool {
+        match turn {
+            JunctionTurn::Left => self.left,
+            JunctionTurn::Right => self.right,
+            JunctionTurn::Straight => self.straight,
+        }
+    }
+}
+
+impl From<Vec<JunctionTurn>> for GreenArrows {
+    fn from(turns: Vec<JunctionTurn>) -> Self {
+        GreenArrows {
+            left: turns.contains(&JunctionTurn::Left),
+            right: turns.contains(&JunctionTurn::Right),
+            straight: turns.contains(&JunctionTurn::Straight),
+        }
+    }
+}
+
+impl From<GreenArrows> for Vec<JunctionTurn> {
+    fn from(arrows: GreenArrows) -> Self {
+        [
+            JunctionTurn::Left,
+            JunctionTurn::Right,
+            JunctionTurn::Straight,
+        ]
+        .into_iter()
+        .filter(|turn| arrows.lets(*turn))
+        .collect()
+    }
 }
 
 fn minus_one() -> f64 {
@@ -213,20 +262,35 @@ impl TrafficLight {
 /// when the light shows (Japan's Road Traffic Act Enforcement Order,
 /// Article 2), so one that comes on too late to stop for is driven through.
 /// Once past the line, the thing to do is clear the intersection, not stop
-/// dead inside it.
+/// dead inside it. A green arrow for `turn` -- the route's way through the
+/// junction the light governs -- lets us go whatever the round lamp shows
+/// ([`goes_on_green_arrow`]).
 pub fn light_requires_stop(
     light: Option<&LightObservation>,
     limits: &Limits,
     speed_mps: f64,
     accel_mps2: f64,
+    turn: Option<JunctionTurn>,
 ) -> bool {
     light.is_some_and(|l| {
         l.distance_m >= 0.0
+            && !goes_on_green_arrow(Some(l), turn)
             && match l.state {
                 LightState::Red => true,
                 LightState::Yellow => l.distance_m >= limits.stop_room_m(speed_mps, accel_mps2),
                 _ => false,
             }
+    })
+}
+
+/// Whether the light ahead would stop us but for a green arrow for `turn`:
+/// red or amber, its line still ahead, the arrow of the route's way through
+/// the junction lit. A turn the map does not tag (`None`) is let go by none.
+pub fn goes_on_green_arrow(light: Option<&LightObservation>, turn: Option<JunctionTurn>) -> bool {
+    light.is_some_and(|l| {
+        l.distance_m >= 0.0
+            && matches!(l.state, LightState::Red | LightState::Yellow)
+            && turn.is_some_and(|turn| l.green_arrows.lets(turn))
     })
 }
 
@@ -236,6 +300,7 @@ pub fn light_requires_stop(
 /// longer stop short of (`Limits::stop_room_m` from this state), and a margin
 /// that gave way stays given way while the same line governs us (`previous`,
 /// matched by the line's position in the local frame).
+#[allow(clippy::too_many_arguments)]
 pub fn read_traffic_light(
     light: Option<&LightObservation>,
     station0_m: f64,
@@ -244,9 +309,10 @@ pub fn read_traffic_light(
     accel_mps2: f64,
     anchor: Option<&Pose>,
     previous: Option<&TrafficLight>,
+    turn: Option<JunctionTurn>,
 ) -> TrafficLight {
     let Some(observed) =
-        light.filter(|l| light_requires_stop(Some(l), &config.limits, speed_mps, accel_mps2))
+        light.filter(|l| light_requires_stop(Some(l), &config.limits, speed_mps, accel_mps2, turn))
     else {
         return TrafficLight::inactive();
     };
@@ -1080,6 +1146,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_green_arrow_for_the_routes_turn_lets_it_go_on_a_red() {
+        let limits = Limits::default();
+        let red_right = LightObservation {
+            state: LightState::Red,
+            distance_m: 20.0,
+            green_arrows: vec![JunctionTurn::Right].into(),
+        };
+        let stops = |turn| light_requires_stop(Some(&red_right), &limits, 0.0, 0.0, turn);
+        assert!(!stops(Some(JunctionTurn::Right)));
+        assert!(stops(Some(JunctionTurn::Left)));
+        assert!(stops(Some(JunctionTurn::Straight)));
+        // A turn the map does not tag goes on no arrow.
+        assert!(stops(None));
+        assert!(goes_on_green_arrow(
+            Some(&red_right),
+            Some(JunctionTurn::Right)
+        ));
+        // Past the line, or on a green, it is no arrow that lets it go.
+        let crossed = LightObservation {
+            distance_m: -1.0,
+            ..red_right
+        };
+        assert!(!goes_on_green_arrow(
+            Some(&crossed),
+            Some(JunctionTurn::Right)
+        ));
+        let green = LightObservation {
+            state: LightState::Green,
+            ..red_right
+        };
+        assert!(!goes_on_green_arrow(
+            Some(&green),
+            Some(JunctionTurn::Right)
+        ));
+    }
+
+    #[test]
+    fn green_arrows_read_as_the_turns_they_point() {
+        let light: LightObservation = serde_json::from_str(
+            r#"{"state": "RED", "distance_m": 5.0, "green_arrows": ["left", "straight"]}"#,
+        )
+        .unwrap();
+        assert!(
+            light.green_arrows.left && light.green_arrows.straight && !light.green_arrows.right
+        );
+        let none: LightObservation = serde_json::from_str(r#"{"state": "RED"}"#).unwrap();
+        assert_eq!(none.green_arrows, GreenArrows::default());
+        assert_eq!(
+            serde_json::to_value(light.green_arrows).unwrap(),
+            serde_json::json!(["left", "straight"])
+        );
+    }
+
+    #[test]
     fn footprint_of_a_car() {
         let (offsets, radius) = footprint_discs(4.5, 2.0, 0.15);
         // radius within the tolerance of the half-width, reaching the corners
@@ -1105,18 +1225,21 @@ mod tests {
     fn light_needs_a_stopping_state_and_a_line_ahead() {
         let limits = StlDriverConfig::default().limits;
         let stops =
-            |light: Option<&LightObservation>| light_requires_stop(light, &limits, 0.0, 0.0);
+            |light: Option<&LightObservation>| light_requires_stop(light, &limits, 0.0, 0.0, None);
         let red = LightObservation {
+            green_arrows: Default::default(),
             state: LightState::Red,
             distance_m: 10.0,
         };
         assert!(stops(Some(&red)));
         let crossed = LightObservation {
+            green_arrows: Default::default(),
             distance_m: -1.0,
             ..red
         };
         assert!(!stops(Some(&crossed)));
         let green = LightObservation {
+            green_arrows: Default::default(),
             state: LightState::Green,
             ..red
         };
@@ -1131,28 +1254,38 @@ mod tests {
         // Exactly the room to stop short of the line, and a step nearer.
         let room = limits.stop_room_m(speed, 0.0);
         let amber = |distance_m| LightObservation {
+            green_arrows: Default::default(),
             state: LightState::Yellow,
             distance_m,
         };
-        assert!(light_requires_stop(Some(&amber(room)), &limits, speed, 0.0));
+        assert!(light_requires_stop(
+            Some(&amber(room)),
+            &limits,
+            speed,
+            0.0,
+            None
+        ));
         assert!(!light_requires_stop(
             Some(&amber(room - 0.1)),
             &limits,
             speed,
-            0.0
+            0.0,
+            None
         ));
         // A red light stops us however near it is.
         let red = LightObservation {
+            green_arrows: Default::default(),
             state: LightState::Red,
             ..amber(room - 0.1)
         };
-        assert!(light_requires_stop(Some(&red), &limits, speed, 0.0));
+        assert!(light_requires_stop(Some(&red), &limits, speed, 0.0, None));
         // Too near at speed, but not once slow enough to stop.
         assert!(light_requires_stop(
             Some(&amber(room - 0.1)),
             &limits,
             0.0,
-            0.0
+            0.0,
+            None
         ));
     }
 }

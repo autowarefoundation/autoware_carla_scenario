@@ -54,6 +54,7 @@ impl World {
         let route: Vec<[f64; 3]> = (0..80).map(|i| [i as f64 * 2.0, 0.0, 0.0]).collect();
         let distance = self.stop_line_x - self.x;
         let traffic_light = Some(LightObservation {
+            green_arrows: Default::default(),
             state: if self.red() {
                 LightState::Red
             } else {
