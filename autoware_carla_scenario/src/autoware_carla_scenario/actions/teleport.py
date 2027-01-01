@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING, Optional, Union
 
 from ..conditions.base import BaseCondition
 from ..constants import EGO_ROLE_NAME
-from ..coordinate.poses import Lanelet2Pose
+from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..entity_role import EntityRole, canonical_role_name
 from ..trajectory.model import RelativeLanePose
-from ..coordinate.poses import CarlaWorldPose
 from ..trajectory.relative_to import (
     RelativeObjectPose,
     check_relative_to,

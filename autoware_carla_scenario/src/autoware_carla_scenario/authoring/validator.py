@@ -1773,9 +1773,13 @@ def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
         given.append("a lanelet")
     # Left at 0 (or empty), as a card's unused place fields are: any other
     # value would be read nowhere.
+    # A ``${...}`` expression (a parameter, a swept value) counts as given.
     for key in ("s", "t", "heading"):
+        raw = node.params.get(key)
         value = _number(node.params, key)
-        if value is not None and value != 0.0:
+        if (value is not None and value != 0.0) or (
+            isinstance(raw, str) and "${" in raw
+        ):
             given.append(key)
     route = node.params.get("route_pose")
     if node.type == "spawn" and route and not _is_blank(route):

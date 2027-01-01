@@ -343,6 +343,101 @@ class TestOnTheSameTick:
         placed = _on_lane(*put["npc2"])
         assert placed.s == pytest.approx(55.0, abs=0.1)
 
+    @staticmethod
+    def _two(monkeypatch: pytest.MonkeyPatch) -> tuple[_World, dict[str, Any]]:
+        """npc1 10 m and npc2 70 m along the lane, in a world whose transforms
+        stay as they are until a tick (which never comes); ``_put`` records
+        where each is put."""
+        import autoware_carla_scenario.actions._trajectory_run as run
+
+        npc1 = _actor("npc1", to_carla_world(Lanelet2Pose(_LANE, 10.0)), actor_id=1)
+        npc2 = _actor("npc2", to_carla_world(Lanelet2Pose(_LANE, 70.0)), actor_id=2)
+        actors = {"npc1": npc1, "npc2": npc2}
+        for actor in actors.values():
+            actor.get_velocity = lambda: SimpleNamespace(x=0.0, y=0.0)
+        monkeypatch.setattr(
+            run,
+            "_entity_actor",
+            lambda name: actors.get(entity_role.resolve_selected(name)),
+        )
+        put: dict[str, Any] = {}
+
+        def record(
+            world: Any, actor: Any, x: float, y: float, z: float, *r: Any
+        ) -> float:
+            put[actor.attributes["role_name"]] = (x, y, z, r[0])
+            return z
+
+        monkeypatch.setattr(spawn_module, "_put", record)
+        return _World(npc1, npc2), put
+
+    def test_a_spawn_reads_one_teleported_before_it(
+        self, run_map: MapManager, on_the_road: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        world, _put = self._two(monkeypatch)
+        TeleportAction("npc1", Lanelet2Pose(_LANE, 50.0)).execute(world)  # type: ignore[arg-type]
+        spawn = SpawnAction(
+            "npc3", position=RelativeObjectPose(dx=5.0, entity_ref="npc1")
+        )
+        place = spawn._place(world, -1, 2.4, 1.0)  # type: ignore[arg-type]
+        assert place is not None
+        assert _on_lane(*place).s == pytest.approx(55.0, abs=0.1)
+
+    @pytest.mark.parametrize(
+        ("moved", "against"),
+        [("selector:s", "npc1"), ("npc1", "selector:s"), ("selector:s", "selector:s")],
+    )
+    def test_a_selector_meets_the_entity_it_picked(
+        self,
+        run_map: MapManager,
+        on_the_road: None,
+        monkeypatch: pytest.MonkeyPatch,
+        moved: str,
+        against: str,
+    ) -> None:
+        """Recorded and read by the entity the selector picked this tick,
+        whichever of the two names it."""
+        world, put = self._two(monkeypatch)
+        monkeypatch.setitem(entity_role._SELECTED, "selector:s", "npc1")
+        TeleportAction(moved, Lanelet2Pose(_LANE, 50.0)).execute(world)  # type: ignore[arg-type]
+        TeleportAction("npc2", RelativeObjectPose(dx=5.0, entity_ref=against)).execute(
+            world
+        )  # type: ignore[arg-type]
+        assert _on_lane(*put["npc2"]).s == pytest.approx(55.0, abs=0.1)
+
+    def test_a_spawn_reads_a_prop_entity_spawned_before_it(
+        self, run_map: MapManager, on_the_road: None
+    ) -> None:
+        spawned: list[Any] = []
+
+        class _Props(_World):
+            def try_spawn_actor(self, blueprint: Any, transform: Any) -> Any:
+                spawned.append(transform)
+                return SimpleNamespace(id=9, destroy=lambda: None)
+
+        world = _Props()
+        blueprint = SimpleNamespace(
+            has_attribute=lambda name: True, set_attribute=lambda *a: None
+        )
+        cone = SpawnAction(
+            "npc1",
+            position=Lanelet2Pose(_LANE, 50.0),
+            actor_prop="static.prop.constructioncone",
+        )
+        try:
+            assert cone.apply(world, ground=lambda x, y, z: z, prop=blueprint)  # type: ignore[arg-type]
+            after = SpawnAction(
+                "npc2", position=RelativeObjectPose(dx=-5.0, entity_ref="npc1")
+            )
+            place = after._place(world, -1, 2.4, 1.0)  # type: ignore[arg-type]
+        finally:
+            spawn_module._STANDING.clear()
+        assert place is not None
+        assert _on_lane(*place).s == pytest.approx(45.0, abs=0.1)
+        # Recorded as it was put: on the road surface, lifted.
+        (transform,) = spawned
+        assert place[2] == pytest.approx(transform.location.z)
+
     def test_a_selector_that_picks_the_entity_itself_places_nothing(
         self,
         run_map: MapManager,
@@ -510,9 +605,12 @@ class TestCards:
         )
 
     @pytest.mark.parametrize("key", ["s", "t", "heading"])
-    def test_it_takes_the_place_of_the_card_s_s_t_and_heading(self, key: str) -> None:
+    @pytest.mark.parametrize("value", [2.0, "${parameters.gap}"])
+    def test_it_takes_the_place_of_the_card_s_s_t_and_heading(
+        self, key: str, value: Any
+    ) -> None:
         card = _BLOCK.model_copy(deep=True)
-        card.params[key] = 2.0
+        card.params[key] = value
         assert any(f"also gives {key}:" in error for error in _errors(_document(card)))
 
     def test_the_form_is_the_keys_given(self) -> None:

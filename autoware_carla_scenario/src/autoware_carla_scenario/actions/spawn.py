@@ -209,6 +209,13 @@ def clear_props() -> None:
     _ENTERED.clear()
 
 
+def _brought_in_key(world_id: int, role: str) -> tuple[int, str]:
+    """The key of :data:`_BROUGHT_IN` for *role* in the world *world_id*:
+    a selector (``selector:<id>``) by the entity it picked this tick, so a
+    move recorded through one and a place read through the other meet."""
+    return world_id, resolve_selected(role)
+
+
 def note_brought_in(world: "carla.World", role: str, pose: CarlaWorldPose) -> None:
     """Record that *role* was put at the CARLA *pose* on this frame: a place
     written against it on the same frame reads it there
@@ -219,7 +226,7 @@ def note_brought_in(world: "carla.World", role: str, pose: CarlaWorldPose) -> No
     recorded where the frame cannot be read."""
     frame = _frame(world)
     if frame >= 0:
-        _BROUGHT_IN[(_world_id(world), role)] = (frame, pose)
+        _BROUGHT_IN[_brought_in_key(_world_id(world), role)] = (frame, pose)
 
 
 def forget_brought_in(world: "carla.World", role: str) -> None:
@@ -227,7 +234,7 @@ def forget_brought_in(world: "carla.World", role: str) -> None:
     hidden again or despawned since, it is no longer there, so a place written
     against it reads it as the world shows it (absent).  Called by every path
     that hides or despawns an entity."""
-    key = (_world_id(world), role)
+    key = _brought_in_key(_world_id(world), role)
     if key in _BROUGHT_IN:
         _BROUGHT_IN.pop(key)
 
@@ -268,8 +275,7 @@ class _BroughtInReferences:
     def pose(self, entity_ref: Optional[Union[EntityRole, str]]) -> CarlaWorldPose:
         """Where *entity_ref* is now (:meth:`ReferencePoses.pose`)."""
         if entity_ref is not None and self._frame >= 0:
-            # A selector by the entity it picked this tick.
-            key = (self._world_id, resolve_selected(str(entity_ref)))
+            key = _brought_in_key(self._world_id, str(entity_ref))
             if key in _BROUGHT_IN:
                 frame, put = _BROUGHT_IN[key]
                 if frame == self._frame:
@@ -732,7 +738,7 @@ class SpawnAction(BaseAction):
         frame = _frame(world)
         if frame < 0:
             return True
-        key = (_world_id(world), self._entity_name)
+        key = _brought_in_key(_world_id(world), self._entity_name)
         if key not in _BROUGHT_IN:
             return True
         put_frame, _put_pose = _BROUGHT_IN[key]
@@ -997,6 +1003,12 @@ class SpawnAction(BaseAction):
             return False
         spawned: "carla.Actor" = actor
         _STANDING[name] = spawned
+        if self._actor_prop is not None:
+            # A prop entity, which a place may be written against: read where
+            # it was put on this frame, as a road user brought in is.
+            note_brought_in(
+                world, self._entity_name, CarlaWorldPose(x, y, height, yaw=yaw)
+            )
         logger.info(
             "%s: prop '%s' (%s) added at (%.1f, %.1f)",
             self.label,

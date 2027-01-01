@@ -245,6 +245,9 @@ Where the frameworks differ, the document does what ssv2 does:
   `RelativeLanePosition` as `d_lane`, `ds`, `offset` along its lane, a
   relative `Orientation` as `dyaw`. `dx` and `ds` are measured between the
   reference points, with the reference's origin taken as its box centre.
+  Past a fork, the run goes on along the lane that turns least (then the
+  lowest id), as any relative lane place does, where the importer's own
+  placement from the spawn goes straight on: the two can differ there.
   An added entity is declared where its place is from the reference's spawn,
   which the run uses while the reference is not in the scene. A
   `RelativeWorldPosition`, an absolute `Orientation` and a `dsLane` have no
