@@ -97,8 +97,8 @@ def test_the_reported_range_is_the_longest_forward_sensors_capped_by_the_horizon
 def test_the_configs_actor_range_follows_what_the_policy_is_sent() -> None:
     """``DriverClientConfig.actor_range_m``: the reduction above, 0 without
     the road users in the report, and none without a report."""
-    assert DriverClientConfig().actor_horizon_m == 250.0
-    assert DriverClientConfig().actor_range_m == 250.0
+    assert DriverClientConfig().actor_horizon_m == 300.0
+    assert DriverClientConfig().actor_range_m == 300.0
     sensors = (ActorSensorConfig(horizontal_fov_deg=120.0, range_m=120.0),)
     assert DriverClientConfig(actor_sensors=sensors).actor_range_m == 120.0
     assert DriverClientConfig(send_actor_ground_truth=False).actor_range_m == 0.0

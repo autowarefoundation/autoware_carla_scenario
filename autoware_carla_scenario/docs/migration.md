@@ -86,18 +86,19 @@ and `SCENARIO_EDITOR_HOST`, `_PORT`, `_EXPORT_DIR`, `_MAP_ROOTS` and
   `partitions`, `authoring.registry.is_checked`, `web_guard`, `web_origin` and
   `serve_cli.add_bind_arguments` -- is removed with them.
 
-## `driver.actor_horizon_m` defaults to 250 m
+## `driver.actor_horizon_m` defaults to 300 m
 
 The road users a policy is told of (`renderer_data.actors`) are now those
-within 250 m of the ego by default, not 150 m
+within 300 m of the ego by default, not 150 m
 ([Reporting only what the sensors see](driver_interface.md#reporting-only-what-the-sensors-see)),
 and a policy the run serves itself (`driver.policy`) is lent the range
 (`lend_actor_range`). The STL driver no longer takes road beyond it for
 empty: it holds a pass while the way round needs to see farther
-(`stl_driver/docs/RULES.md`, passing; #3721). From rest behind a parked car
-on a 50 km/h road that is about 228 m, which 150 m never covered.
+(`stl_driver/docs/RULES.md`, passing; #3721). On a 50 km/h road that is
+about 228 m from just behind a parked car, and about 268 m from where the
+ego stops to wait for the pass: 150 m never covered either.
 
-- **A run on the defaults** reports road users out to 250 m. Only the actor
+- **A run on the defaults** reports road users out to 300 m. Only the actor
   filter reads the horizon: the payload can hold more of them, and a policy
   sees traffic, and oncoming cars in particular, sooner. The scenario hash
   leaves `driver` out, so hashes are unchanged.

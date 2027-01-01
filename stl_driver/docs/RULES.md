@@ -1264,7 +1264,7 @@ how far ahead the ego is back in its lane as `pass_back_m`.
 
 The check sees only the road users the runtime reports, so road it cannot
 see is not taken for empty (#3721).  The runtime says how far it reports
-them (`actor_range_m`: its `actor_horizon_m`, 250 m by default, or, with
+them (`actor_range_m`: its `actor_horizon_m`, 300 m by default, or, with
 `actor_sensors`, the longest range of a sensor whose view takes in the
 forward axis, capped by `actor_horizon_m`), and the road beyond may hold a
 car coming the other way that nothing reports.  So the pass also waits
@@ -1285,20 +1285,28 @@ seen as `pass_sight_needed_m` and how far road users are reported as
 where the range is a radius from the ego: on a bend the road beyond bends
 nearer, so the check errs towards waiting.
 
-The 250 m default lets a pass set out on a 50 km/h road from just behind the
-parked car, or rolling up to it at the cruise speed (about 231 m).  An ego
-that has come to a stop where a pass from rest still takes its whole shift
-on (`hold_back_m`, about 24 m behind the car's rear) needs about 268 m at
-13.9 m/s: there it does not set out on a 50 km/h road unless the runtime
-reports farther (an `actor_horizon_m` of 270 m or more); at 8.33 m/s it
-needs 189 m, and does.  A runtime that gives no range (a policy served in a process of
+With the default settings the reach needed, against the 300 m default
+range (and the 150 m it was):
+
+| Where the ego sets out from | 13.9 m/s | 8.33 m/s |
+|---|---|---|
+| At rest just behind the parked car | 228 m | 158 m |
+| Rolling up at the cruise speed | 231 m | -- |
+| At rest where it waits (`hold_back_m`, about 24 m behind the car's rear) | 268 m | 189 m |
+
+Every one is within 300 m, so a pass can set out on a 50 km/h road from
+wherever the ego waits for it; none is within 150 m.  A 250 m range would
+leave an ego that has stopped where it waits on a 50 km/h road behind the
+parked car for good.  A runtime that gives no range (a policy served in a process of
 its own, which the framework lends nothing) keeps the old behaviour: road
 no reported actor covers counts as empty.  Two gaps remain: the range is
 the runtime's reach, not what the parked car itself hides of the oncoming
 lane (`actor_occlusion` leaves such a car unreported, but the road behind
 it still counts as seen), and unseen traffic coming up behind is not
 reckoned with (the sensors' reduction looks forward; with the default
-all-round range, the band's reach ahead is always the longer).
+all-round range, the band's reach ahead is always the longer).  A narrower
+range set by the scenario (`actor_horizon_m`, or `actor_sensors`) holds the
+passes whose reach it does not cover.
 Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
 far back as it follows a lead; and the shift ramps out from where the ego
 is, not from where the pass was first called for.  The plans alone did not

@@ -1288,18 +1288,19 @@ fn the_sight_a_pass_needs_is_its_band_and_how_far_unseen_traffic_comes() {
         1e-9,
     );
     // The numbers `docs/RULES.md` quotes: about 228 m at 13.9 m/s, within
-    // the default `actor_horizon_m` of 250 m and beyond the 150 m it was;
+    // the default `actor_horizon_m` of 300 m and beyond the 150 m it was;
     // about 158 m at 8.33 m/s (30 km/h), beyond 150 m too.
     let at_50_kmh = sweep.sight_needed_m(&geometry, 13.9);
     close(at_50_kmh, 228.0, 1.0);
-    assert!(at_50_kmh < 250.0 && at_50_kmh > 150.0, "{at_50_kmh}");
+    assert!(at_50_kmh < 300.0 && at_50_kmh > 150.0, "{at_50_kmh}");
     let at_30_kmh = sweep.sight_needed_m(&geometry, 8.33);
     close(at_30_kmh, 158.0, 1.0);
     assert!(at_30_kmh > 150.0, "{at_30_kmh}");
     // Waiting where a pass from rest still takes its whole shift on
     // (`hold_back_m`, about 24 m behind a 4.6 m car's rear with the
     // default settings), the ego has farther to go: about 268 m at
-    // 13.9 m/s, beyond 250 m, and 189 m at 8.33 m/s, within it. Rolling up
+    // 13.9 m/s, beyond 250 m but within the 300 m default, and 189 m at
+    // 8.33 m/s. Rolling up
     // at the cruise speed, it is out of the lane for less: about 231 m at
     // 13.9 m/s.
     let defaults = common::ego_config();
@@ -1313,12 +1314,58 @@ fn the_sight_a_pass_needs_is_its_band_and_how_far_unseen_traffic_comes() {
     let back = pass_back_m(&defaults, &geometry, station0, &car);
     let cruise = defaults.cruise_speed_mps;
     let waiting = PassSweep::new(&defaults, station0, back, 0.0, cruise);
-    close(waiting.sight_needed_m(&geometry, 13.9), 268.0, 1.0);
+    let waiting_50_kmh = waiting.sight_needed_m(&geometry, 13.9);
+    close(waiting_50_kmh, 268.0, 1.0);
+    assert!(
+        waiting_50_kmh > 250.0 && waiting_50_kmh < 300.0,
+        "{waiting_50_kmh}"
+    );
     close(waiting.sight_needed_m(&geometry, 8.33), 188.6, 1.0);
     let rolling = PassSweep::new(&defaults, station0, back, cruise, cruise);
     let at_speed = rolling.sight_needed_m(&geometry, 13.9);
     close(at_speed, 231.3, 1.0);
-    assert!(at_speed < 250.0, "{at_speed}");
+    assert!(at_speed < 300.0, "{at_speed}");
+}
+
+/// Waiting where a pass from rest still takes its whole shift on, with
+/// the default settings, on a 50 km/h road and nothing reported: the
+/// default `actor_horizon_m` of 300 m covers the way round and the pass
+/// sets out; 250 m would not, and it would wait for good (#3721).
+#[test]
+fn the_default_actor_range_covers_a_pass_from_where_the_ego_waits() {
+    let defaults = common::ego_config();
+    let geometry = PassGeometry::new(&defaults);
+    let table = RouteTable::build(&straight_route(300.0, 2.0), 1.0, 120.0, 0.0).unwrap();
+    let car = Obstacle {
+        boxes: vec![([32.3, 0.9], [1.0, 0.0], 4.6, 1.8)],
+        ..obstacle(30.0, 34.6, 0.9, 0.9, 1.0)
+    };
+    let station0 = car.rear_m - geometry.hold_back_m(&car, &defaults.passing);
+    let back = pass_back_m(&defaults, &geometry, station0, &car);
+    let limit = 13.9;
+    let target = defaults.target_speed_mps(limit, None);
+    let sweep = PassSweep::new(&defaults, station0, back, 0.0, target);
+    let shift = pass_shift(&car, &geometry, 0.0, &defaults.passing);
+    let clear = |range_m: f64| {
+        let sight = Sight {
+            range_m,
+            unseen_speed_mps: defaults.unseen_traffic_speed_mps(limit),
+        };
+        way_round_is_clear(
+            &[],
+            &[],
+            &table,
+            0.0,
+            Some(&car),
+            shift,
+            &sweep,
+            &geometry,
+            &defaults.passing,
+            Some(&sight),
+        )
+    };
+    assert!(clear(300.0));
+    assert!(!clear(250.0));
 }
 
 /// Unseen traffic comes at the posted limit; where the road gives none
@@ -1341,7 +1388,7 @@ fn unseen_traffic_comes_at_the_limit_or_the_fastest_the_ego_would_go() {
 /// The issue's case (#3721): an oncoming car at 13.9 m/s from 200 m, the
 /// runtime reporting road users within 150 m. The car is not reported,
 /// and the road beyond 150 m is not known to be empty: the pass waits.
-/// Seeing 250 m, the car is reported, and holds the pass as any oncoming
+/// Seeing 250 m (the issue's figure), the car is reported, and holds the pass as any oncoming
 /// car does; gone, the way round is clear. Told no range, the driver
 /// counts the unseen road as empty, as it did before.
 #[test]

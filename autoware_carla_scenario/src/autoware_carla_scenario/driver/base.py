@@ -614,14 +614,15 @@ class DriverClientConfig:
     stop from any ordinary speed.  Not negative.
     """
 
-    actor_horizon_m: float = 250.0
+    actor_horizon_m: float = 300.0
     """Radius within which other vehicles, pedestrians and props are reported to
     the policy (``renderer_data.actors``), measured in 3D from the ego; not
     negative (0 reports none).  A circle only: :attr:`actor_sensors` narrows it
     to what the ego's sensors see.  A policy this run serves is told the range
-    (:attr:`actor_range_m`).  250 m, so that the STL driver, which holds a pass
+    (:attr:`actor_range_m`).  300 m, so that the STL driver, which holds a pass
     while the way round needs to see farther than that, can go round a parked
-    car on a 50 km/h road (about 228 m; #3721)."""
+    car on a 50 km/h road, from where it waits for the pass too (about 268 m;
+    #3721)."""
 
     actor_sensors: Tuple[ActorSensorConfig, ...] = ()
     """Sensors whose view limits the road users reported to the policy.

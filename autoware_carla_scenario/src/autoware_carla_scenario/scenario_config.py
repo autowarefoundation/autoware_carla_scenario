@@ -799,7 +799,7 @@ class DriverConfig:
     #: Radius within which other vehicles, pedestrians and props are reported
     #: to the policy.  A policy this run serves is told the range (with
     #: ``actor_sensors``, the longest forward sensor's, capped by it).
-    actor_horizon_m: float = 250.0
+    actor_horizon_m: float = 300.0
 
     #: Sensors on the ego whose view limits the road users reported to the
     #: policy: one within the horizon is reported only when one of them sees

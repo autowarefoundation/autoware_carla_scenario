@@ -147,7 +147,7 @@ the rig frame, `anchor` rig-to-local, actors in the local frame.
   "junction_ahead_m": 24.0,
   "junction_exit_m": 52.0,
   "junction_turn": "right",
-  "actor_range_m": 250.0
+  "actor_range_m": 300.0
 }
 ```
 
