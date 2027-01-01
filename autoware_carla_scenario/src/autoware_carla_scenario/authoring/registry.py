@@ -721,7 +721,7 @@ _TURN_DIRECTIONS: tuple[SelectOption, ...] = (
 )
 
 
-def _coordinate_system_field() -> FieldSpec:
+def _coordinate_system_field(route: bool = False) -> FieldSpec:
     """Return the frame select the three distance conditions share.
 
     Defaulting to ``entity`` keeps every document written before this existed
@@ -733,23 +733,37 @@ def _coordinate_system_field() -> FieldSpec:
     ``coordinate_system`` by each spec's ``argmap``, the way ``seconds`` maps
     to ``value``: the short name is what an author reads, and it is also what
     keeps the generated call inside the width the formatter wraps at.
+
+    *route* offers ``route`` as well, along or across the scenario's route:
+    an entity distance's only (a headway and a time to collision refuse it).
     """
+    help_text = (
+        "In a straight line between the two, or along the road they "
+        "share.  They agree on a straight road and differ on a curve, "
+        "where the straight line reads short.  Along the road needs a "
+        "loaded map, and has no answer while the two are on different "
+        "roads."
+    )
+    options: tuple[SelectOption, ...] = (
+        SelectOption("entity", "Straight line"),
+        SelectOption("lane", "Along the road"),
+    )
+    if route:
+        options += (SelectOption("route", "Along the route"),)
+        help_text += (
+            "  Along the route measures along the scenario's route or across "
+            "it (Component: longitudinal or lateral), following it through a "
+            "turn: whether a road user crossing the road the route turns into "
+            "is in the ego's way, and ahead of it.  It needs the scenario's "
+            "route."
+        )
     return FieldSpec(
         name="measure",
         label="Measured",
         kind="select",
         default="entity",
-        options=(
-            SelectOption("entity", "Straight line"),
-            SelectOption("lane", "Along the road"),
-        ),
-        help=(
-            "In a straight line between the two, or along the road they "
-            "share.  They agree on a straight road and differ on a curve, "
-            "where the straight line reads short.  Along the road needs a "
-            "loaded map, and has no answer while the two are on different "
-            "roads."
-        ),
+        options=options,
+        help=help_text,
     )
 
 
@@ -4394,6 +4408,20 @@ register_action_spec(
                 ),
             ),
             FieldSpec(
+                name="lane_offset_m",
+                label="Lane offset",
+                kind="number",
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "Metres left of the lane centre kept while the driver "
+                    "drives the route (driver mode): negative is right. Kept "
+                    "after the route ends. Empty: the driver's own place in "
+                    "the lane."
+                ),
+            ),
+            FieldSpec(
                 name="stop_for_walkers",
                 label="Stop for walkers",
                 kind="bool",
@@ -4815,7 +4843,7 @@ register_condition_spec(
             FieldSpec(
                 name="distance", label="Distance", kind="number", default=20.0, unit="m"
             ),
-            _coordinate_system_field(),
+            _coordinate_system_field(route=True),
             FieldSpec(
                 name="distance_type",
                 label="Component",
@@ -4845,9 +4873,14 @@ register_condition_spec(
                 default=False,
                 required=False,
                 help=(
-                    "Along the road only: how far the target is ahead of the "
-                    "subject, the way the subject faces, negative behind it -- "
-                    "so -30 with at most reads at least 30 m behind."
+                    "Which side of the subject the target is on.  Along the "
+                    "road: how far the target is ahead of the subject, the way "
+                    "the subject faces, negative behind it -- so -30 with at "
+                    "most reads at least 30 m behind.  Along or across the "
+                    "subject, or along or across the route: ahead (or to its "
+                    "left) positive, behind (or to its right) negative; with "
+                    "the extents counted, a target wholly ahead of the "
+                    "subject's front is above 0."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
@@ -5147,6 +5180,7 @@ register_condition_spec(
                         args=(
                             ("lanelet_id", "lanelet_id"),
                             ("s", "s"),
+                            ("t", "t"),
                             ("route_vertex", "route_pose"),
                         )
                     ),
@@ -5161,7 +5195,7 @@ register_condition_spec(
             rule="rule",
             value="distance",
             unit="m",
-            details=("s",),
+            details=("s", "t"),
         ),
         fields=(
             _entity_field("entity", "Subject"),
@@ -5172,9 +5206,8 @@ register_condition_spec(
                     "pose).  Unlike "
                     "Position (Lanelet2), which asks whether the entity is on "
                     "a lane, this measures to a point: say where along the "
-                    "lanelet with s."
+                    "lanelet with s, and how far off its centreline with t."
                 ),
-                lateral=False,
             ),
             _rule_field(),
             FieldSpec(
@@ -5198,7 +5231,8 @@ register_condition_spec(
                 help=(
                     "Which part of the separation is meant.  Across the "
                     "place's lane is how far the subject is from that lane's "
-                    "centreline at the place: whether it has left a lane, "
+                    "centreline at the place (from the line t off it, with a "
+                    "t): whether it has left a lane, "
                     "measured to a route pose on it, whatever how far ahead "
                     "or behind the pose falls where the lane and the route "
                     "do not run alike."

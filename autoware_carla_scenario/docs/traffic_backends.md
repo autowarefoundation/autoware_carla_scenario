@@ -700,6 +700,7 @@ own bookkeeping on the vehicle rather than in a table of its own:
     def turn_at_junction(self, entity, world, direction, **kwargs) -> None: ...
     def follow_route(self, entity, world, stops) -> None: ...
     def end_route(self, entity, world) -> None: ...
+    def set_lane_offset(self, entity, world, offset_m) -> None: ...
 ```
 
 `change_lane` answers whether it took the request up. `False` -- the base's
@@ -782,6 +783,16 @@ waiting for its `start_after_m`, or being stretched over its
 drives given back; one that is done, or was handed on at once, is left as it
 is. It does nothing by default. The TrafficManager and SUMO backends drop
 their pending request for the vehicle.
+
+`set_lane_offset` is called by a `driver` mode `RoutingAction` given
+`lane_offset_m`, just before its route: the vehicle keeps that many metres left
+of its lane's centre (negative right, acs's `t`) from then on, after the route
+too, as a scenario_simulator_v2 NPC spawned off its lane's centre keeps its
+offset. The base warns once that it cannot and the vehicle drives on the
+centre (SUMO). The TrafficManager backend sends it to
+`vehicle_lane_offset` negated, as the TrafficManager counts positive to the
+right, keeps it per actor (forgotten with the actor and when the run closes),
+and a stretched lane change ramps to it and ends on it, not on the centre.
 
 `end_route` is called when a route a `RoutingAction` watched is over: the
 vehicle arrived, or the action was stopped, overridden or closed first. It gives

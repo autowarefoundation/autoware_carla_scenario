@@ -3102,3 +3102,83 @@ def test_a_retry_s_init_phase_lane_change_counts_from_its_own_start(
     assert entity._lateral_offset_m == 0.0
     _drive_m(entity, 5.0 if start_after_m else 15.0)
     assert entity._lateral_offset_m > 0.0
+
+
+@pytest.mark.parametrize(
+    ("offset", "side"),
+    [(1.0, TurnIndicator.ENABLE_LEFT), (-1.0, TurnIndicator.ENABLE_RIGHT)],
+)
+def test_pulling_in_to_a_stop_off_the_centre_is_signalled(
+    offset: float, side: TurnIndicator
+) -> None:
+    """A place to stop off the centreline is eased over to, no lane change for
+    the policy to signal: the entity lights that side's indicator from a
+    little before it, and puts it out once the ego is there."""
+    from autoware_carla_scenario.entity import carla_driver_entity as module
+
+    entity, _ = _entity()
+    entity._route_stop_offset_m = offset  # noqa: SLF001
+    seen = []
+    for to_stop in (80.0, module._PULL_IN_SIGNAL_M - 1.0, 15.0, 5.0, 2.0, 0.5):
+        entity._to_stop_m = to_stop  # noqa: SLF001
+        command = entity._pull_in_indicator()  # noqa: SLF001
+        if command != TurnIndicator.NO_COMMAND:
+            # As the ego shows it, once lit.
+            entity._turn_indicator = command  # noqa: SLF001
+        seen.append(command)
+    assert seen == [
+        TurnIndicator.NO_COMMAND,
+        side,
+        TurnIndicator.NO_COMMAND,
+        TurnIndicator.NO_COMMAND,
+        TurnIndicator.DISABLE,
+        TurnIndicator.NO_COMMAND,
+    ]
+
+
+def test_a_stop_on_the_centre_or_no_stop_is_not_signalled() -> None:
+    entity, _ = _entity()
+    entity._to_stop_m = None  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.NO_COMMAND  # noqa: SLF001
+
+
+def test_a_pull_in_signal_put_out_by_the_policy_is_lit_again() -> None:
+    """The policy's own commands win the step they are given; the pull-in
+    signal is lit again the next step it asks for none."""
+    entity, _ = _entity()
+    entity._route_stop_offset_m = 1.0  # noqa: SLF001
+    entity._to_stop_m = 10.0  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.ENABLE_LEFT  # noqa: SLF001
+    entity._turn_indicator = TurnIndicator.DISABLE  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.ENABLE_LEFT  # noqa: SLF001
+
+
+def test_a_pull_in_does_not_signal_over_an_indicator_the_policy_keeps() -> None:
+    """A policy's NO_COMMAND keeps what it lit: a right turn under way near a
+    stop off to the left is not signalled over, and once the policy puts it
+    out the pull-in is signalled."""
+    entity, _ = _entity()
+    entity._route_stop_offset_m = 1.0  # noqa: SLF001
+    entity._to_stop_m = 10.0  # noqa: SLF001
+    entity._turn_indicator = TurnIndicator.ENABLE_RIGHT  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.NO_COMMAND  # noqa: SLF001
+    entity._turn_indicator = TurnIndicator.DISABLE  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.ENABLE_LEFT  # noqa: SLF001
+
+
+def test_a_pull_in_signal_is_put_out_when_routed_on_before_the_stop(
+    _lane_routes: dict,
+) -> None:
+    """An ego held short of its stop and routed on from there does not leave
+    with the pull-in signal on."""
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+
+    entity, _ = _entity()
+    entity._route_stop_offset_m = 1.0  # noqa: SLF001
+    entity._to_stop_m = 5.0  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.ENABLE_LEFT  # noqa: SLF001
+    entity._turn_indicator = TurnIndicator.ENABLE_LEFT  # noqa: SLF001
+    entity.route_to(_world_with_route(), Lanelet2Pose(lanelet_id=12, s=0.0))
+    assert entity._pending_indicator is not None  # noqa: SLF001
+    assert entity._pending_indicator[0] == TurnIndicator.DISABLE  # noqa: SLF001
+    assert entity._pull_in_indicator() == TurnIndicator.NO_COMMAND  # noqa: SLF001

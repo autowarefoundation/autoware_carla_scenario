@@ -414,13 +414,15 @@ def _map_along_x() -> MagicMock:
 
 
 def test_route_is_walked_at_the_requested_resolution() -> None:
+    """Out to and including the horizon, as along a route line (#3092): the
+    lane walk stopped a step short, at 8 m of 10."""
     actor = _actor(_transform())
     pose = to_local_pose(actor.get_transform())
     route = route_waypoints_in_rig(
         _map_along_x(), actor, pose, horizon_m=10.0, resolution_m=2.0
     )
-    assert route.shape == (5, 3)
-    assert np.allclose(route[:, 0], [0.0, 2.0, 4.0, 6.0, 8.0], atol=1e-6)
+    assert route.shape == (6, 3)
+    assert np.allclose(route[:, 0], [0.0, 2.0, 4.0, 6.0, 8.0, 10.0], atol=1e-6)
 
 
 def test_route_stops_when_the_road_ends() -> None:
@@ -505,7 +507,7 @@ def test_the_route_starts_level_with_the_rig_not_the_actor_origin(
     )
 
     assert np.allclose(route[0], [0.0, 0.0, 0.0], atol=1e-6)
-    assert np.allclose(route[:, 0], [0.0, 2.0, 4.0, 6.0, 8.0], atol=1e-6)
+    assert np.allclose(route[:, 0], [0.0, 2.0, 4.0, 6.0, 8.0, 10.0], atol=1e-6)
     assert np.allclose(route[:, 1], 0.0, atol=1e-6)
 
 
@@ -592,8 +594,8 @@ def test_stepped_back_over_a_fork_the_route_stays_on_the_egos_lane(
     )
 
     expected = [_SplitWaypoint(1, 9.6)] + [
-        _SplitWaypoint(2, 1.6 + 2.0 * index) for index in range(3)
-    ]
+        _SplitWaypoint(2, 1.6 + 2.0 * index) for index in range(4)
+    ]  # out to and including the 8 m horizon (#3092)
     expected_in_rig = rig.inverse().transform_points(
         np.stack(
             [
@@ -655,7 +657,8 @@ def test_at_a_fork_the_route_takes_the_way_onto_its_roads(
     if turns:
         assert last_x == pytest.approx(2.0) and last_y < -1.0
     else:
-        assert last_x == pytest.approx(8.0) and last_y == pytest.approx(0.0)
+        # The 10 m horizon is the last point's (#3092).
+        assert last_x == pytest.approx(10.0) and last_y == pytest.approx(0.0)
 
 
 def _map_with_a_junction() -> MagicMock:
@@ -1041,17 +1044,18 @@ def test_walked_on_from_a_route_line_s_end_the_spacing_stays_uniform(
 
 
 @pytest.mark.parametrize(
-    ("step_m", "horizon_m"), [(2.0, 80.0), (0.5, 80.0), (0.3, 78.0)]
+    ("step_m", "horizon_m"),
+    [(2.0, 80.0), (0.5, 80.0), (0.3, 78.0), (2.0, 81.0), (0.7, 80.0)],
 )
 def test_walked_on_from_a_route_line_s_end_the_road_ahead_never_overshoots(
     step_m: float, horizon_m: float
 ) -> None:
     """#3092: whatever the line's length, the ego's place on it and where its
     end's lane point lies, no more points than one every step out to a
-    horizon that is a whole number of steps, none past it, and none back or
-    on another.  (Past a horizon that is not, the walk on may end less than a
-    step past it, as it always has.)"""
-    most = round(horizon_m / step_m) + 1
+    horizon, none past it -- a horizon that is not a whole number of steps
+    too, which the walk on once overshot by up to a step -- and none back or
+    on another."""
+    most = math.floor(horizon_m / step_m + 1e-9) + 1
     rng = np.random.default_rng(3092)
     for _ in range(300):
         ego_x = float(rng.uniform(0.0, 60.0))
@@ -1066,6 +1070,129 @@ def test_walked_on_from_a_route_line_s_end_the_road_ahead_never_overshoots(
         assert np.diff(route[:, 0]) == pytest.approx(
             np.full(len(route) - 1, step_m)
         ), case
+
+
+def _road_ahead_by(
+    path: str, length_m: float, horizon_m: float, step_m: float
+) -> np.ndarray:
+    """The road ahead of an ego heading along CARLA's +x on a straight lane,
+    by each of the ways it is made: the plain walk along the ego's lane; a
+    route line of *length_m* from the ego at its start (walked on from its
+    end when it ends inside the horizon); the ego within the last step before
+    that line's end, the end still ahead of the rig; the ego at the start of
+    a line shorter than a step; and rolled on, the ego *length_m* past the
+    end of a 50 m line."""
+    if path == "lane walk":
+        actor = _actor(_transform())
+        return route_waypoints_in_rig(
+            _LaneMap(),
+            actor,
+            Pose.from_xyz_yaw(0.0, 0.0, 0.0, 0.0),
+            horizon_m=horizon_m,
+            resolution_m=step_m,
+        )
+    if path == "route line":
+        return _road_ahead_of_a_line_along_x(
+            length_m, 0.0, horizon_m=horizon_m, step_m=step_m
+        )
+    if path == "within the last step":
+        return _road_ahead_of_a_line_along_x(
+            length_m, length_m - step_m / 2.0, horizon_m=horizon_m, step_m=step_m
+        )
+    if path == "shorter than a step":
+        return _road_ahead_of_a_line_along_x(
+            step_m / 2.0, 0.0, horizon_m=horizon_m, step_m=step_m
+        )
+    line = RouteLine([(0.0, 0.0, 0.0), (50.0, 0.0, 0.0)], end=_AlongX(50.0))
+    return route_waypoints_in_rig(
+        MagicMock(),
+        None,
+        Pose.from_xyz_yaw(50.0 + length_m, 0.0, 0.0, 0.0),
+        horizon_m=horizon_m,
+        resolution_m=step_m,
+        route_line=line,
+    )
+
+
+def _assert_out_to_the_horizon(
+    route: np.ndarray, horizon_m: float, step_m: float, case: object = None
+) -> None:
+    """A point every *step_m* from the rig out to and including *horizon_m*."""
+    count = math.floor(horizon_m / step_m + 1e-9) + 1
+    assert len(route) == count, case
+    assert route[0, 0] == pytest.approx(0.0, abs=2e-3), case
+    assert route[-1, 0] == pytest.approx((count - 1) * step_m, abs=2e-3), case
+    assert route[-1, 0] <= horizon_m + 2e-3, case
+    assert np.diff(route[:, 0]) == pytest.approx(
+        np.full(count - 1, step_m), abs=2e-3
+    ), case
+    assert np.allclose(route[:, 1], 0.0, atol=1e-6), case
+
+
+_PATHS = [
+    "lane walk",
+    "route line",
+    "within the last step",
+    "shorter than a step",
+    "rolled on",
+]
+
+
+@pytest.mark.parametrize(
+    ("horizon_m", "step_m"), [(80.0, 2.0), (81.0, 2.0), (10.0, 0.5), (7.0, 3.0)]
+)
+@pytest.mark.parametrize("length_m", [75.0, 79.0, 80.0, 80.5, 200.0])
+@pytest.mark.parametrize("path", _PATHS)
+def test_every_way_the_road_ahead_is_made_gives_the_same_count_and_reach(
+    path: str, length_m: float, horizon_m: float, step_m: float
+) -> None:
+    """#3092: a point every step from the rig out to and including the
+    horizon, whether or not the scenario has a route line, whatever its
+    length and wherever the ego is on it.  The lane walk stopped a step short
+    (40 points to 78 m of 80); past a horizon that is not a whole number of
+    steps, the walk on from a route line's end went a step past it (82 m of
+    81); and with the line's end still ahead of the rig but within a step of
+    it, the end was sent as a point of its own and the horizon walked from it
+    (42 points to 81 m of 80)."""
+    route = _road_ahead_by(path, length_m, horizon_m, step_m)
+    _assert_out_to_the_horizon(route, horizon_m, step_m)
+
+
+def test_the_road_ahead_reaches_the_horizon_in_whole_steps_however_it_is_made() -> None:
+    """#3092, fuzzed: the ego anywhere on or past a route line of any length
+    whose end's lane point is at or a little before its end, any step and
+    horizon -- the same count, reach and spacing as the lane walk's."""
+    rng = np.random.default_rng(30920)
+    for _ in range(400):
+        step_m = float(rng.choice([0.5, 1.0, 2.0, 3.0, float(rng.uniform(0.3, 3.0))]))
+        horizon_m = float(rng.uniform(step_m, 100.0))
+        length_m = float(rng.uniform(0.2, 150.0))
+        end_back_m = float(
+            rng.choice([0.0, 0.5, float(rng.uniform(0.0, min(1.3, length_m)))])
+        )
+        ego_x = float(
+            rng.choice(
+                [
+                    float(rng.uniform(0.0, length_m)),
+                    float(rng.uniform(max(length_m - step_m, 0.0), length_m)),
+                    float(rng.uniform(length_m, length_m + 60.0)),
+                ]
+            )
+        )
+        case = (ego_x, length_m, end_back_m, step_m, horizon_m)
+        route = _road_ahead_of_a_line_along_x(
+            length_m, ego_x, end_back_m, horizon_m=horizon_m, step_m=step_m
+        )
+        _assert_out_to_the_horizon(route, horizon_m, step_m, case)
+        actor = _actor(_transform(x=ego_x))
+        lane = route_waypoints_in_rig(
+            _LaneMap(),
+            actor,
+            Pose.from_xyz_yaw(ego_x, 0.0, 0.0, 0.0),
+            horizon_m=horizon_m,
+            resolution_m=step_m,
+        )
+        _assert_out_to_the_horizon(lane, horizon_m, step_m, ("lane walk", case))
 
 
 @pytest.mark.parametrize("end_back_m", [-0.7, -2.5])

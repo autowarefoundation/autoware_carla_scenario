@@ -39,6 +39,15 @@ class DistanceCoordinateSystem(Enum):
             the target the shortest answers -- see
             :mod:`autoware_carla_scenario.coordinate.lane_distance`.  Needs a
             loaded map.
+        ROUTE: Along and across the scenario's route: a longitudinal
+            distance is the difference of the two route s (where each
+            projects onto the route's reference line), a lateral one of
+            their offsets from that line.  Both follow the route through a
+            turn, where the subject's own axes still point down the road it
+            is leaving.  Longitudinal and lateral distances of
+            :class:`~.entity_distance.EntityDistanceCondition` only; needs the
+            scenario's route.  OpenSCENARIO's ``trajectory`` coordinate
+            system, the route standing for the trajectory.
 
     The two agree on a straight road and part company on a curve, where the
     entity frame reads short, and a projection shorter still.  For a
@@ -56,6 +65,7 @@ class DistanceCoordinateSystem(Enum):
 
     ENTITY = auto()
     LANE = auto()
+    ROUTE = auto()
 
 
 def entity_axes(actor: "carla.Actor") -> Optional[tuple[Vector3, Vector3]]:

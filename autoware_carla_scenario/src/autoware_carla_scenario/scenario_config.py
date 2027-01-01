@@ -768,10 +768,12 @@ class DriverConfig:
     #: with one.  0 starts the policy cold.
     warmup_s: float = 0.0
 
-    #: How far ahead the submitted route extends, in metres.
+    #: How far ahead the submitted route extends, in metres, from level with
+    #: the rig out to and including this (80 m at 2 m: 41 points).
     route_horizon_m: float = 80.0
 
-    #: Spacing between route waypoints, in metres.
+    #: Spacing between route waypoints, in metres, out to and including
+    #: ``route_horizon_m``.
     route_resolution_m: float = 2.0
 
     #: Offset from the CARLA actor origin back to the rig origin, in metres.
