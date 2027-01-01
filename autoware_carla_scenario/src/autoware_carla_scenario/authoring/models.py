@@ -3113,7 +3113,7 @@ class ScenarioDocument(_Node):
         and kerb pass's, its route vertices' and route poses' (a routing
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
-        progress, route arrival time).  A card left out (``enabled``
+        progress, route arrival time), a selector's ``where`` too.  A card left out (``enabled``
         false, or an action of an entity so; :meth:`disabled_action_ids`) is
         not read, nor are its trigger and waypoint conditions; the
         assertions are always read.  Read on the document as written, an
@@ -3202,6 +3202,8 @@ class ScenarioDocument(_Node):
         roots.extend(gate.condition for a in kept for gate in a.advance_conditions)
         for _verdict, conditions in self.assertions.by_verdict():
             roots.extend(conditions)
+        # The selectors' where trees are checked every tick of every run.
+        roots.extend(s.where for s in self.selectors if s.where is not None)
         for root in roots:
             for node in root.walk():
                 take_rows(node.params.get("route_pose"))

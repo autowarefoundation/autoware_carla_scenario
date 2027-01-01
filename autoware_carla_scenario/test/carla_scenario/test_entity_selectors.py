@@ -185,6 +185,26 @@ class TestValidation:
             for e in _errors(doc)
         )
 
+    def test_a_where_naming_a_disabled_entity_is_warned_of(self) -> None:
+        """#4664: a where that names an entity disabled in some cases sees no
+        such actor there, as a trigger does."""
+        doc = _document()
+        doc["entities"][2]["enabled"] = False
+        doc["selectors"][0]["where"] = {
+            "type": "entity_distance",
+            "params": {
+                "source": "$candidate",
+                "target": "other",
+                "rule": "less_than",
+                "distance": 10.0,
+            },
+        }
+        report = validate_document(ScenarioDocument.model_validate(doc))
+        assert [i.path for i in report.warnings if "disabled in some" in i.message] == [
+            "selectors[0].where"
+        ]
+        assert not any(i.path.startswith("selectors") for i in report.errors)
+
     def test_an_initialization_action_may_not_read_one(self) -> None:
         doc = _document()
         doc["actions"][0]["phase"] = "init"

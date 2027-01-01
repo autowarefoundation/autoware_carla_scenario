@@ -4292,7 +4292,7 @@ def _reference_sites(
     """Every place that names an action or an entity, as ``(path, owner,
     kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
     whose trigger, waypoint condition or parameter it is (``None`` in an
-    assertion).  A condition is reported at its own node's path.  A route
+    assertion or a selector's ``where``).  A condition is reported at its own node's path.  A route
     vertex's ``ref=`` (the entity a ``gap`` is measured from, #4411) names an
     entity too, in a card's ``route_trajectory`` field or a condition's."""
     found: list[tuple[str, Optional[ActionNode], str, str]] = []
@@ -4341,6 +4341,11 @@ def _reference_sites(
     for verdict, nodes in document.assertions.by_verdict():
         for index, node in enumerate(nodes):
             walk(f"assertions.{verdict}[{index}]", None, node)
+    # A selector's where is checked every tick, whatever reads the pick: it
+    # belongs to no action (#4664).
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk(f"selectors[{index}].where", None, selector.where)
     # A condition naming an entity in a field and in its place's ref= is one
     # site, warned of once.
     seen: set[tuple[str, str, str]] = set()
@@ -4986,7 +4991,9 @@ def _condition_nodes(
     action's trigger and waypoint conditions, then the assertions -- walked
     as :func:`_node_ids` walks them, so an issue about a condition is
     reported at the path the rest of the validator uses for it
-    (``assertions.fail[2]``), its id going in ``object_id``.
+    (``assertions.fail[2]``), its id going in ``object_id``; then the
+    selectors' ``where`` trees (``selectors[0].where``), which a run checks
+    every tick as it checks a trigger (#4664).
     """
     found: "list[tuple[str, ConditionNode]]" = []
 
@@ -5004,6 +5011,9 @@ def _condition_nodes(
     for verdict, conditions in document.assertions.by_verdict():
         for index, condition in enumerate(conditions):
             walk(f"assertions.{verdict}[{index}]", condition)
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk(f"selectors[{index}].where", selector.where)
     return found
 
 
@@ -5374,7 +5384,7 @@ def signal_controller_nodes(
     """Every action and condition in *document* of the controller type.
 
     Conditions are reached wherever they are written -- a trigger, a nested
-    composition, an assertion -- because a phase name is just as wrong in each.
+    composition, an assertion, a selector's ``where`` -- because a phase name is just as wrong in each.
     """
     found: "list[tuple[str, Any]]" = []
 
@@ -5398,5 +5408,8 @@ def signal_controller_nodes(
     for verdict, conditions in document.assertions.by_verdict():
         for index, condition in enumerate(conditions):
             walk_condition(f"assertions.{verdict}[{index}]", condition)
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk_condition(f"selectors[{index}].where", selector.where)
 
     return found
