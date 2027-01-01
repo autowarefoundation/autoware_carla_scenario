@@ -2716,6 +2716,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Checking a planned route">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#turn-pockets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turn pockets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3343,6 +3360,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Checking a planned route">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#turn-pockets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turn pockets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3671,7 +3705,7 @@ make it a bound too, refer to it from a root, or name it in <code>roots</code>.<
 <tr>
 <td><code>in_junction</code></td>
 <td>bool</td>
-<td>Lanelet2 <code>turn_direction</code> tag of the ego's lanelet, else (no Lanelet2 map) the CARLA waypoint</td>
+<td>The ego's lanelet is a Lanelet2 junction lanelet (a <code>turn_direction</code> tag, no approach lane: <a href="#turn-pockets">Turn pockets</a>), else (no Lanelet2 map) the CARLA waypoint</td>
 </tr>
 <tr>
 <td><code>junction_type</code></td>
@@ -3681,7 +3715,7 @@ make it a bound too, refer to it from a root, or name it in <code>roots</code>.<
 <tr>
 <td><code>lane_count</code></td>
 <td>int</td>
-<td>Driving lanes in the ego's direction, outside junctions: the ego's lanelet and its neighbours in the Lanelet2 routing graph, else (no Lanelet2 map) the CARLA waypoint's OpenDRIVE road</td>
+<td>Driving lanes in the ego's direction, outside junctions: the ego's lanelet and its neighbours in the Lanelet2 routing graph up to a junction lanelet, else (no Lanelet2 map) the CARLA waypoint's OpenDRIVE road</td>
 </tr>
 <tr>
 <td><code>rainfall_rate_mm_h</code></td>
@@ -3783,8 +3817,10 @@ planned route is checked before a run
 (<a href="#checking-a-planned-route">Checking a planned route</a>) and how a sweep picks
 the road a drawn case is on (<a href="#the-road-a-case-is-on">The road a case is on</a>).</p>
 <p>What they read off a lanelet is public too, for code that has to judge a
-lanelet exactly as the ODD does: <code>lanelet_in_junction(lanelet)</code> (a
-<code>turn_direction</code> tag, the default ODD's <code>junction_type</code>), <code>lanelet_road_type(lanelet)</code> (the
+lanelet exactly as the ODD does: <code>lanelet_in_junction(lanelet, routing_graph=None)</code>
+(a <code>turn_direction</code> tag on no approach lane in <em>routing_graph</em>, by
+default the loaded map's: <a href="#turn-pockets">Turn pockets</a>; the default ODD's
+<code>junction_type</code>), <code>lanelet_road_type(lanelet)</code> (the
 <code>subtype</code> tag, which the road type and the drivable area type follow) and <code>lanelet_speed_limit(lanelet)</code> (the
 <code>speed_limit</code> tag in km/h: a number <code>float()</code> reads, else as Lanelet2 reads
 it, units included; None
@@ -6121,7 +6157,7 @@ reported as <strong>undetermined</strong> (below).</p>
 <tbody>
 <tr>
 <td><code>in_junction</code></td>
-<td>The lanelet has a <code>turn_direction</code> tag (Autoware tags every lanelet in an intersection with one): <code>lanelet_junction.is_junction_lanelet</code>, which the sweeper's <code>is_junction</code>, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree</td>
+<td>The lanelet is a junction lanelet: it has a <code>turn_direction</code> tag (Autoware tags every lanelet in an intersection with one), and it is no approach lane before one -- a pocket beside an untagged lane, or a flare leading only into approach lanes (<a href="#turn-pockets">Turn pockets</a>): <code>lanelet_junction.is_junction_lanelet</code>, which the sweeper's <code>is_junction</code>, its bindings and the route search ask too, so where a sweep places a scenario and what a run measures never disagree</td>
 <td>The same, on the ego's lanelet; without a Lanelet2 map, CARLA waypoint <code>is_junction</code></td>
 </tr>
 <tr>
@@ -6131,7 +6167,7 @@ reported as <strong>undetermined</strong> (below).</p>
 </tr>
 <tr>
 <td><code>lane_count</code></td>
-<td>The lanelet and every same-direction neighbour, walked left and right in the routing graph (<code>left</code>/<code>right</code>, else <code>adjacentLeft</code>/<code>adjacentRight</code>, so lanes behind a solid line count too); nothing in a junction</td>
+<td>The lanelet and every same-direction neighbour, walked left and right in the routing graph (<code>left</code>/<code>right</code>, else <code>adjacentLeft</code>/<code>adjacentRight</code>, so lanes behind a solid line count too) up to a junction lanelet, which it leaves out; nothing in a junction</td>
 <td>The same, on the ego's lanelet; without a Lanelet2 map, the driving lanes of the same sign on the CARLA waypoint's OpenDRIVE road</td>
 </tr>
 <tr>
@@ -6195,6 +6231,60 @@ route the same way and logs a warning when it leaves the ODD. It is a
 warning only. It is skipped for an ODD with no modules, and anything that
 keeps the route from being planned is logged at debug level; the run goes
 on regardless.</p>
+<h3 id="turn-pockets">Turn pockets<a class="headerlink" href="#turn-pockets" title="Permanent link">&para;</a></h3>
+<p>Autoware tags a turn pocket or turn-only lane before an intersection with
+<code>turn_direction</code> too, for the blinker, as it tags the lanelets inside the
+intersection. So a tagged lanelet is an <strong>approach lane</strong>, before the
+junction, when</p>
+<ul>
+<li>it runs abreast of an untagged lane: one of its neighbours (<code>left</code>/<code>right</code>,
+  else <code>adjacentLeft</code>/<code>adjacentRight</code>) lacks the tag -- a pocket; or</li>
+<li>it is a flare: the lanelet a pocket forks off its lane through, which
+  shares no bound with a lane and so has no neighbour. Every lanelet
+  following it (one at least) is an approach lane, and every lanelet before
+  it (one at least) is one too, or an untagged lane that goes on untagged --
+  the lane it forks off.</li>
+</ul>
+<p>The flare rule is worked out over the tagged lanelets beside no untagged
+lane joined to the lanelet, along their following and previous lanelets.
+Each must reach a pocket through them ahead and a fork behind (both least
+fixed points), and one that leads into, or comes from, a lanelet that is no
+flare then is none either. So a tagged lanelet that leads into a junction
+lanelet too, or into a loop of tagged lanelets, stays in the junction, and
+so does a junction lanelet a pocket follows (road, junction lanelet, pocket):
+the road before it goes on untagged nowhere, so it is no fork. It reads at
+most 64 such lanelets (<code>lanelet_junction.MAX_APPROACH_LANELETS</code>), walked
+breadth first from the lanelet asked, each one's following and then
+previous lanelets sorted by their key (id, then whether the view is
+inverted); those beyond count as junction lanelets, and within that the answer
+is the same whatever order lanelets are asked in. Every other tagged lanelet
+is a <strong>junction lanelet</strong> (#3083).</p>
+<p>On an approach lane <code>in_junction</code> reads false, <code>junction_type</code> nothing, and
+<code>lane_count</code> counts it with the lanes beside it, as they count it (a flare,
+beside none, counts 1). The neighbour rule looks one lane to either side and
+no further: a second pocket abreast of the first, beside no untagged lane,
+stays a junction lanelet unless it is a flare, and the lane count of the
+lanes beside it stops at it. A pocket is one whatever precedes it: a pocket
+between two junction lanelets -- one a short junction lanelet leads into,
+with a lane of the road beside it -- reads as road between two junctions,
+and so does a pocket between two untagged lanelets. The rule reads a
+lanelet's neighbours, which only a routing graph has: with none given and
+no map loaded, the tag alone says, as before.</p>
+<p>On the nishishinjuku fixture map, 14 of the 387 tagged lanelets are approach
+lanes: 11 pockets (554, 124229, 3002095, 3002108, 3002114, 3002116, 3002118,
+3002131, 3002133, 3002137, 3002161) and 3 flares -- 3002122, which forks off
+3002113 into the pocket 3002118; 3002162, off 3002156 into 3002161; and
+3002021, between the pockets 3002131 and 3002133. 3002133 (4.1 m), before
+the junction lanelet 3002083, is a pocket beside an untagged lane; 124229
+lies between the untagged 474 and 124214 and is road between them. On the
+way 3002113, 3002122, 3002118, 425, <code>in_junction</code> reads false until the
+junction lanelet 425.</p>
+<p>Without a Lanelet2 map, a run falls back to CARLA's <code>waypoint.is_junction</code>,
+which still reads these approach lanes as in the junction: the OpenDRIVE map
+(the nishishinjuku fixture's <code>.xodr</code> too) was converted with the tag alone as
+the junction, so its junctions' connecting roads cover the pockets and their
+flares. For the same reason <code>coordinate.route_road_ids</code>, the OpenDRIVE roads
+of a route, still leaves out every tagged lanelet.</p>
 <h2 id="what-the-report-says">What the report says<a class="headerlink" href="#what-the-report-says" title="Permanent link">&para;</a></h2>
 <p>For each ODD the merged runs were measured against, <code>scenario-coverage</code> says
 the following (<a href="../coverage/#the-report">Coverage</a>):</p>
@@ -6238,7 +6328,7 @@ target.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 08:00:19 UTC"><span class="timeago" datetime="2027-01-01T08:00:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 08:00:19 UTC">2027-01-01</span>
   </span>
 
     

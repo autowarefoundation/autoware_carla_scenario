@@ -2546,6 +2546,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-turn-pocket-before-an-intersection-is-outside-the-junction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A turn pocket before an intersection is outside the junction
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3003,6 +3014,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-turn-pocket-before-an-intersection-is-outside-the-junction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A turn pocket before an intersection is outside the junction
       
     </span>
   </a>
@@ -3509,6 +3531,41 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   metrics, the SLURM panel's helpers, <code>slurm.queue.availability</code> and
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
+</ul>
+<h2 id="a-turn-pocket-before-an-intersection-is-outside-the-junction">A turn pocket before an intersection is outside the junction<a class="headerlink" href="#a-turn-pocket-before-an-intersection-is-outside-the-junction" title="Permanent link">&para;</a></h2>
+<p>Autoware tags a turn pocket or turn-only lane before an intersection with
+<code>turn_direction</code>, for the blinker, as it tags the lanelets inside it. A
+tagged lanelet that runs abreast of an untagged lane, or the flare a pocket
+forks off its lane through (leading only into approach lanes, off the lane),
+is now an approach lane, not a junction lanelet
+(<a href="../odd/#turn-pockets">Turn pockets</a>, #3083): 14 of the 387 tagged lanelets
+of the nishishinjuku map, 11 pockets and 3 flares.</p>
+<ul>
+<li><strong>The ODD and coverage</strong>: there <code>in_junction</code> reads false, <code>junction_type</code>
+  nothing, and <code>lane_count</code> counts the pocket with the lanes beside it. An
+  ego in a pocket or a flare is no longer covered as <code>intersection</code>.</li>
+<li><strong>Sweeps</strong>: <code>is_junction</code>, <code>turn_direction</code> and <code>through_junction: false</code>
+  no longer match, or keep off, a pocket, so a sweep may draw other cases.</li>
+<li><strong>Route search</strong>: a junction segment starts at the intersection, not at the
+  pocket or its flare, which are the lane segment's before it. Matches, their
+  indices and the <code>junction:K:*</code> anchors can change.</li>
+<li><strong>The STL driver</strong> reads the same junctions: its stop lines and the
+  junctions it lights the indicator before.</li>
+<li><strong><code>intersection_passing</code></strong>: <code>turn_direction</code> is checked against the
+  route's first run of junction lanelets, so a route through a pocket
+  (<code>584, 554, 3001220, 579</code>) is checked against the junction after it
+  (<code>straight</code>), not the pocket's <code>left</code>.</li>
+<li><strong>Unchanged</strong>: the OpenDRIVE side. CARLA's <code>waypoint.is_junction</code>, which a
+  run without a Lanelet2 map reads, and <code>coordinate.route_road_ids</code> still
+  take the pockets as in the junction, as the <code>.xodr</code> was converted with the
+  tag alone.</li>
+<li><strong>The API</strong>: <code>is_junction_lanelet(lanelet, routing_graph=None)</code> and
+  <code>lanelet_in_junction(lanelet, routing_graph=None)</code> now also accept the
+  routing graph to judge by: a call without one reads the loaded map's
+  (<code>MapManager</code>), or falls back to the tag alone when none is loaded, as
+  do <code>MapFeatures.is_junction</code> and <code>turn</code> read on the class and
+  <code>IsJunctionConstraint</code> and <code>TurnDirectionConstraint</code> evaluated unbound;
+  read on features, <code>is_junction</code> and <code>turn</code> judge by their graph. <code>is_approach_lanelet</code> is new.</li>
 </ul>
 <h2 id="a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts">A sweep's distributions draw new values; the order of its keys no longer counts<a class="headerlink" href="#a-sweeps-distributions-draw-new-values-the-order-of-its-keys-no-longer-counts" title="Permanent link">&para;</a></h2>
 <p>A case's draws were seeded with its overrides in the order the config wrote
@@ -4107,7 +4164,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 08:00:19 UTC"><span class="timeago" datetime="2027-01-01T08:00:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 08:00:19 UTC">2027-01-01</span>
   </span>
 
     

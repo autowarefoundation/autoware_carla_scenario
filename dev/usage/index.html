@@ -4878,7 +4878,8 @@ the pick.</p>
 the approach is shorter than that. A <code>lanelet_length</code> on the lanelet before
 the pick cannot rule this out where the approach is split into several short
 lanelets. <code>through_junction: false</code> keeps the walk-back off junction lanelets
-(those tagged <code>turn_direction</code>), along the straightest predecessor that is
+(those tagged <code>turn_direction</code>, but not a turn pocket or the flare into one:
+<a href="../odd/#turn-pockets">Turn pockets</a>), along the straightest predecessor that is
 not one: a pick whose road before the line is clear of
 junctions for less than <code>offset</code> is dropped, so every case starts on the
 approach to its own junction; so is a pick whose walk forward would land on
@@ -6786,7 +6787,7 @@ defines; a key it does not define is left to the build, which refuses it.</p>
 <td>str | null</td>
 <td>null</td>
 <td>per config (above)</td>
-<td>The movement through the junction, <code>"left"</code>, <code>"right"</code> or <code>"straight"</code>, which the indicator checks judge; it steers nothing (the ego follows <code>expected_route_lanelet_ids</code>). It must be the movement of the route's first junction -- its first run of consecutive lanelets tagged <code>turn_direction</code> on the map: <code>straight</code> when every lanelet of the run is, else the run's one non-straight tag -- and one that is not is refused, naming the lanelets and their tags; a run that turns both ways (<code>mixed</code>) is refused whatever is set. <code>null</code> names none and is not checked</td>
+<td>The movement through the junction, <code>"left"</code>, <code>"right"</code> or <code>"straight"</code>, which the indicator checks judge; it steers nothing (the ego follows <code>expected_route_lanelet_ids</code>). It must be the movement of the route's first junction -- its first run of consecutive junction lanelets (tagged <code>turn_direction</code> on the map, a turn pocket before the junction left out: <a href="../odd/#turn-pockets">Turn pockets</a>): <code>straight</code> when every lanelet of the run is, else the run's one non-straight tag -- and one that is not is refused, naming the lanelets and their tags; a run that turns both ways (<code>mixed</code>) is refused whatever is set. <code>null</code> names none and is not checked</td>
 </tr>
 <tr>
 <td><code>scenario.turn_indicator_before_m</code></td>
@@ -6849,7 +6850,7 @@ finite and at least 0, got nan</code>).</p>
 <p><strong>Behavior:</strong>
 - Sets all traffic lights to GREEN
 - Routes the ego along <code>expected_route_lanelet_ids</code>: its lanelets after the spawn's are the route's waypoints and the last one the goal (unless <code>ego.goal_lanelet_id</code> or <code>ego.waypoint_lanelet_ids</code> is set), so the ego comes out of the junction on the route's exit road -- an Autoware ego plans the route, a TrafficManager ego is handed it as its path and picks the connector inside the junction itself (#4617)
-- Refuses a <code>turn_direction</code> that is not the movement of the route's first run of tagged lanelets (<code>straight</code> when all of them are, else their one non-straight tag), and a run that turns both ways
+- Refuses a <code>turn_direction</code> that is not the movement of the route's first run of junction lanelets (<code>straight</code> when all of them are, else their one non-straight tag), and a run that turns both ways
 - Pass condition: the ego has been on every OpenDRIVE road of the route's lanelets that are not in a junction, any lane of each (a StickyCondition per road, under an AndCondition when there are several)
 - Fail conditions: timeout; speed below <code>min_speed_kmh</code> (after <code>speed_check_delay_seconds</code>); with <code>turn_indicator_before_m</code> and a <code>turn_direction</code> of <code>left</code> or <code>right</code>, the indicator of the turn not shown near the junction for <code>turn_indicator_grace_seconds</code>, or not shown at all before entering it; the <code>steering_reversals</code> metric reaching <code>max_steering_reversals</code>, and the <code>turn_indicator_changes</code> metric reaching <code>max_turn_indicator_changes</code>; with <code>opposite_turn_indicator_fails</code>, the other side's indicator shown for <code>turn_indicator_grace_seconds</code> before the ego is on the road the route ends on</p>
 <h4 id="lane-change">Lane Change<a class="headerlink" href="#lane-change" title="Permanent link">&para;</a></h4>
@@ -8366,7 +8367,7 @@ its first case's config, so a later case's would be ignored (#3572, #3573,</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 06:29:55 UTC"><span class="timeago" datetime="2027-01-01T06:29:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 06:29:55 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 08:00:19 UTC"><span class="timeago" datetime="2027-01-01T08:00:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 08:00:19 UTC">2027-01-01</span>
   </span>
 
     
