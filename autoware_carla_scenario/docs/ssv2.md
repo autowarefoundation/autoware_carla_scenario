@@ -95,6 +95,19 @@ Where the frameworks differ, the document does what ssv2 does:
   else the first after its own), to where its lanes end or 2 km on. The
   TrafficManager would pick a way at random. A vehicle that changes lanes is
   given no such route, which would pull it back from the lane change.
+* A `RelativeLanePosition` is placed as the framework resolves one
+  (`trajectory.relative_lane`, `docs/trajectory.md`): `ds` on along the
+  reference entity's lane, then `dLane` lanes across from the point that comes
+  to, abreast of it. Past a lanelet's end it goes on along the lanelet ssv2
+  takes, the same rule as the route straight on: the one tagged
+  `turn_direction: straight`, else the first (and back past a lanelet's start,
+  the one before it tagged `straight`, else the first). A
+  `RelativeLanePosition {entityRef: ego, ds: 80}` from 50 m before a fork is
+  30 m along the branch straight on, not along the first branch listed. The
+  lane change target read straight on and a pedestrian's default walk go the
+  same way at a fork, and a world position is put on the lanelet the framework
+  puts it on (the one whose direction is nearest its heading, then the lowest
+  id).
 * A vehicle, motorcycle or bicycle spawned off its lane's centre (a
   `LanePosition` or `RelativeLanePosition` `offset`, by the `TeleportAction` of
   the Init or an `AddEntityAction`) keeps that offset as ssv2 drives it: each

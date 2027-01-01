@@ -1,5 +1,30 @@
 # Migrating
 
+## An ssv2 import places relative lane positions as ssv2 and the framework do
+
+The ssv2 importer used to walk a `RelativeLanePosition` itself: `dLane` lanes
+across from the reference entity's lanelet first, then `ds` along that lane,
+taking the first lanelet that follows (or precedes) past a lanelet's end. It
+now places one with the framework's lanelet helpers
+(`trajectory.relative_lane.advance_along_lane` and `shift_lanes`): `ds` along
+the reference entity's lane, then `dLane` lanes across from the point that
+comes to, and past a lanelet's end the lanelet ssv2 takes -- the one tagged
+`turn_direction: straight`, else the first -- as its route straight on already
+did (#4526). A pedestrian's default walk takes that lanelet at a fork too, and
+a world position is put on the lanelet the framework puts it on.
+
+- **Re-import** an ssv2 scenario with a `RelativeLanePosition` whose `ds`
+  runs past a fork or a merge, or with a `dLane`, to get the new place; one
+  imported before keeps the old. On the Nishishinjuku map, from the start,
+  middle and end of every road lanelet with `ds` of ±20, ±60 and ±120 m:
+  with no `dLane`, 674 of the 13,812 positions placed both ways move (median
+  19 m, up to 178 m: the other branch of a fork or a merge) and 139 are
+  placed one way only; with `dLane` ±1, where the lane change is now made at
+  the end of `ds` rather than at its start, 1,172 of 7,016 move by more than
+  1 m (most by a few centimetres, abreast across a bend), and 6,763 are
+  placed one way only (the lane beside ends, or begins, on the way). The
+  scenarios in the test data and the parity suite convert as before.
+
 ## An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
 
 `--vehicle-info` (the ssv2 import's `vehicle_info` option) used to give the
