@@ -2546,6 +2546,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#driveractor_horizon_m-defaults-to-300-m" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        driver.actor_horizon_m defaults to 300 m
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#crime_a_lat_req_mps2-and-crime_stn-read-the-road-users-lateral-offset-and-motion" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3025,6 +3036,17 @@
     <span class="md-ellipsis">
       
         To 32.0.0: the viewer and the server-rendered editor are removed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#driveractor_horizon_m-defaults-to-300-m" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        driver.actor_horizon_m defaults to 300 m
       
     </span>
   </a>
@@ -3553,6 +3575,31 @@ and <code>SCENARIO_EDITOR_HOST</code>, <code>_PORT</code>, <code>_EXPORT_DIR</co
   metrics, the SLURM panel's helpers, <code>slurm.queue.availability</code> and
   <code>partitions</code>, <code>authoring.registry.is_checked</code>, <code>web_guard</code>, <code>web_origin</code> and
   <code>serve_cli.add_bind_arguments</code> -- is removed with them.</li>
+</ul>
+<h2 id="driveractor_horizon_m-defaults-to-300-m"><code>driver.actor_horizon_m</code> defaults to 300 m<a class="headerlink" href="#driveractor_horizon_m-defaults-to-300-m" title="Permanent link">&para;</a></h2>
+<p>The road users a policy is told of (<code>renderer_data.actors</code>) are now those
+within 300 m of the ego by default, not 150 m
+(<a href="../driver_interface/#reporting-only-what-the-sensors-see">Reporting only what the sensors see</a>),
+and a policy the run serves itself (<code>driver.policy</code>) is lent the range
+(<code>lend_actor_range</code>). The STL driver no longer takes road beyond it for
+empty: it holds a pass while the way round needs to see farther
+(<code>stl_driver/docs/RULES.md</code>, passing; #3721). On a 50 km/h road that is
+about 228 m from just behind a parked car, and about 268 m from where the
+ego stops to wait for the pass: 150 m never covered either.</p>
+<ul>
+<li><strong>A run on the defaults</strong> reports road users out to 300 m. Only the actor
+  filter reads the horizon: the payload can hold more of them, and a policy
+  sees traffic, and oncoming cars in particular, sooner. The scenario hash
+  leaves <code>driver</code> out, so hashes are unchanged.</li>
+<li><strong>To keep the old reach</strong>, set <code>driver.actor_horizon_m: 150.0</code>. The STL
+  driver then holds most passes on roads faster than about 27 km/h, where
+  it used to set out blind to a car beyond 150 m.</li>
+<li><strong>With <code>driver.actor_sensors</code></strong>, the range lent is the longest range of a
+  sensor whose view takes in straight ahead, capped by <code>actor_horizon_m</code>,
+  and 0 when none does (the STL driver then never passes). The horizon
+  still caps what the sensors report.</li>
+<li><strong>A policy served in a process of its own</strong> is lent nothing, as before:
+  the egodriver contract carries no range.</li>
 </ul>
 <h2 id="crime_a_lat_req_mps2-and-crime_stn-read-the-road-users-lateral-offset-and-motion"><code>crime_a_lat_req_mps2</code> and <code>crime_stn</code> read the road user's lateral offset and motion<a class="headerlink" href="#crime_a_lat_req_mps2-and-crime_stn-read-the-road-users-lateral-offset-and-motion" title="Permanent link">&para;</a></h2>
 <p><code>crime_a_lat_req_mps2</code> (CriMe's ALatReq), and <code>crime_stn</code> derived from it,
@@ -4207,7 +4254,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 08:46:41 UTC"><span class="timeago" datetime="2027-01-01T08:46:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 08:46:41 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 09:10:00 UTC"><span class="timeago" datetime="2027-01-01T09:10:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 09:10:00 UTC">2027-01-01</span>
   </span>
 
     
