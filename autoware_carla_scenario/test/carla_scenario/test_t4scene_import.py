@@ -515,16 +515,18 @@ def test_the_ego_turns_as_the_vehicle_info_given(tmp_path: Path) -> None:
     assert document.ego is not None
     vehicle = document.ego.specified_vehicle
     assert vehicle is not None
-    radius = round(2.8 / math.sin(0.7), 3)
+    # The outer front wheel's centre, the rear axle's on a circle of L / tan.
+    radius = round(math.hypot(2.8, 2.8 / math.tan(0.7) + 0.8), 3)
     assert vehicle.minimum_turning_radius_m == radius
     assert (vehicle.wheelbase_m, vehicle.wheel_tread_m) == (2.8, 1.6)
     assert any(
         "vehicle_info" in note and str(radius) in note for note in imported.notes
     )
-    assert not any("wheelbase is" in note for note in imported.notes)
-    # A preview takes it with no --minimum-turning-radius.
+    assert not any("differs" in note for note in imported.notes)
+    # A preview takes it with no --minimum-turning-radius, and turns as
+    # tight as the bicycle model does: tan(max_steer_angle) / wheel_base.
     limits = preview_policy_settings(document)["config"]["limits"]
-    assert limits["max_curvature_per_m"] > 0.0
+    assert limits["max_curvature_per_m"] == pytest.approx(math.tan(0.7) / 2.8, rel=1e-3)
 
 
 def test_the_recorded_wheelbase_stays_and_another_is_noted(tmp_path: Path) -> None:
@@ -533,13 +535,20 @@ def test_the_recorded_wheelbase_stays_and_another_is_noted(tmp_path: Path) -> No
         tmp_path / "out",
         vehicle_info=_vehicle_info(tmp_path, wheel_base=3.2),
     )
-    vehicle = _specified(load_document(imported.document))
+    document = load_document(imported.document)
+    vehicle = _specified(document)
     assert vehicle is not None
+    # One vehicle: the recorded wheelbase, steered as the vehicle_info says.
     assert vehicle.wheelbase_m == 2.8
-    assert vehicle.minimum_turning_radius_m == round(3.2 / math.sin(0.7), 3)
-    assert any(
-        "wheelbase is 2.8 m" in note and "3.2 m" in note for note in imported.notes
+    assert vehicle.minimum_turning_radius_m == round(
+        math.hypot(2.8, 2.8 / math.tan(0.7) + 0.8), 3
     )
+    assert any(
+        "wheelbase, 3.2 m, differs from the scene's, 2.8 m" in note
+        for note in imported.notes
+    )
+    limits = preview_policy_settings(document)["config"]["limits"]
+    assert limits["max_curvature_per_m"] == pytest.approx(math.tan(0.7) / 2.8, rel=1e-3)
 
 
 def test_a_radius_given_comes_before_the_vehicle_info_s(tmp_path: Path) -> None:
@@ -574,6 +583,22 @@ def test_the_command_takes_a_vehicle_info(
     assert main([*args, "--vehicle-info", str(bad)]) == 1
     assert "max_steer_angle" in capsys.readouterr().err
     assert main([*args, "--vehicle-info", str(tmp_path / "none.yaml")]) == 1
+    malformed = tmp_path / "malformed.param.yaml"
+    malformed.write_text("wheel_base: [2.8\n")
+    assert main([*args, "--vehicle-info", str(malformed)]) == 1
+    assert f"Error: {malformed}: not a vehicle_info" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "line", ["wheel_base: .inf", "wheel_base: .nan", "wheel_base: true"]
+)
+def test_a_vehicle_info_s_numbers_are_finite_numbers(tmp_path: Path, line: str) -> None:
+    info = tmp_path / "vehicle_info.param.yaml"
+    info.write_text(f"{line}\nwheel_tread: 1.6\nmax_steer_angle: 0.7\n")
+    with pytest.raises(ValueError, match="wheel_base"):
+        import_t4_scene(
+            SceneCase(_write(tmp_path)), tmp_path / "out", vehicle_info=info
+        )
 
 
 def test_a_document_says_nothing_of_an_opendrive_not_generated(tmp_path: Path) -> None:

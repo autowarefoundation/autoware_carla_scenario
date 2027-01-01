@@ -1,5 +1,19 @@
 # Migrating
 
+## An ssv2 import's vehicle_info turns the ego as Autoware's vehicle model
+
+`--vehicle-info` (the ssv2 import's `vehicle_info` option) used to give the
+ego's `specified_vehicle.minimum_turning_radius_m` as
+`wheel_base / sin(max_steer_angle)`, the front axle's centre's circle, which a
+preview reads as the outer front wheel's. It is now the outer front wheel's
+centre's, with the rear axle's centre on a circle of
+`wheel_base / tan(max_steer_angle)`, as Autoware's bicycle model steers, so a
+preview's driver turns as tight as Autoware's vehicle model and no tighter
+(#4644). `import-t4scene` takes the same file (`--vehicle-info`).
+
+- **Re-import** an ssv2 scenario imported with a `vehicle_info` to get the
+  new radius; one imported before keeps the old, tighter-driven number.
+
 ## An entity distance along the road can be measured between the boxes
 
 `entity_distance` with `measure: lane` and `edge_to_edge: true`

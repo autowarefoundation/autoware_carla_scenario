@@ -245,11 +245,15 @@ which it used (#4644):
 
 1. `--minimum-turning-radius METRES`, as given.
 2. `--vehicle-info FILE`, the recorded vehicle's Autoware
-   `vehicle_info.param.yaml`: `wheel_base / sin(max_steer_angle)`, as the
-   [ssv2 import](ssv2.md) reads one. Its `wheel_tread` is the track
-   (`wheel_tread_m`) either way. The wheelbase stays the scene's; where the
-   two differ by more than a centimetre, the command says so, and the radius is
-   the `vehicle_info`'s vehicle's.
+   `vehicle_info.param.yaml`. Its `max_steer_angle` is the bicycle model's:
+   at full lock the rear axle's centre is on a circle of
+   `wheel_base / tan(max_steer_angle)`, and the radius is the outer front
+   wheel's centre's, half the `wheel_tread` further out and a wheelbase
+   ahead, so that a preview turns as tight as Autoware's vehicle model. Its
+   `wheel_tread` is the track (`wheel_tread_m`) either way. The wheelbase is
+   the scene's, where it has one: the document describes one vehicle, the
+   recorded one steering as the `vehicle_info` says. Where the two
+   wheelbases differ by more than a centimetre, the command says so.
 3. Neither: the document has no radius, is still valid, and a preview refuses
    it until one is given.
 
@@ -257,8 +261,8 @@ One `--vehicle-info` serves every case of a list, so a list of one vehicle's
 drives imports in one command. Nothing stands in for a missing one: a default
 per kind of vehicle would hide that the number is a guess, and the tightest
 turn a recording takes is not the tightest the vehicle can. The CARLA blueprint
-the ego runs as (`--vehicle-type`) is not read either: its steering is the
-simulator's, not the recorded vehicle's.
+the ego runs as (`--vehicle-type`) is not read either: the framework has no
+blueprint's wheelbase or steering angle without a simulator to ask.
 
 ### A run back beside its recording
 
