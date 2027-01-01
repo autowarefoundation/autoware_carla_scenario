@@ -215,14 +215,39 @@ _TIME_OF_DAY: dict[int, str] = {}
 
 #: The CARLA field that renders each recorded condition, by the condition's
 #: ``environment`` key: an action that sets the field and not the condition
-#: renders weather the recorded condition no longer names, so the world's is
-#: dropped (#3662).  The cloudiness is not among them: the cloud cover is the
-#: sky's, whatever the rain's clouds add to CARLA's cloudiness.
+#: renders weather the recorded condition no longer names, so the ODD stops
+#: measuring it (#3662).  The cloudiness is not among them: the cloud cover is
+#: the sky's, whatever the rain's clouds add to CARLA's cloudiness.
 _RENDERED_BY: tuple[tuple[str, str, dict[int, float]], ...] = (
     ("rainfall_rate_mm_h", "precipitation", _RAINFALL),
     ("fog_visibility_range_m", "fog_density", _FOG_VISIBILITY),
     ("wind_speed_kmh", "wind_intensity", _WIND_SPEED),
 )
+#: World (episode) id -> the conditions (by ``environment`` key) the ODD no
+#: longer measures there: recorded, and then rendered anew by an action that
+#: set their CARLA field alone (#3662).  Only the probes read it
+#: (:func:`world_rainfall_rate`, ...); the visibility, the road's water and
+#: the grip keep reading the condition recorded, the last one named -- as
+#: ``_TIME_OF_DAY`` is kept apart from the ``time_of_day`` probe (#4308).
+_UNMEASURED: dict[int, set[str]] = {}
+
+
+def _measured(store: dict[int, float], key: str, world_id: int) -> bool:
+    """Whether the ODD measures the condition *key*, recorded in *store*, in
+    the world *world_id*."""
+    return world_id in store and key not in _UNMEASURED.get(world_id, ())
+
+
+def _set_measured(world_id: int, key: str, measured: bool) -> None:
+    """Record whether the ODD measures the condition *key* in the world;
+    another world's is dropped."""
+    for old in [w for w in _UNMEASURED if w != world_id]:
+        del _UNMEASURED[old]
+    unmeasured = _UNMEASURED.setdefault(world_id, set())
+    if measured:
+        unmeasured.discard(key)
+    else:
+        unmeasured.add(key)
 
 
 def _record_condition(store: dict[int, float], world_id: int, value: float) -> None:
@@ -242,11 +267,12 @@ def _record_label(store: dict[int, str], world_id: int, label: str) -> None:
 def world_rainfall_rate(world_id: Optional[int]) -> Optional[float]:
     """The rainfall rate, mm/h, an action set the world *world_id* to, or
     ``None``: what the ODD's ``rainfall_rate_mm_h`` probe reads.  A run that
-    sets CARLA's precipitation alone names no rainfall rate, and a later
-    action that sets the precipitation and names no rainfall rate drops the
-    one recorded (#3662): the rain CARLA renders is then no rate the run
-    named."""
-    if world_id is None or world_id not in _RAINFALL:
+    sets CARLA's precipitation alone names no rainfall rate, and once a later
+    action sets the precipitation and names no rainfall rate, the ODD no
+    longer measures the one recorded (#3662): the rain CARLA renders is then
+    no rate the run named.  The drivers' visibility, the road's water and the
+    grip still follow the rate last named."""
+    if world_id is None or not _measured(_RAINFALL, "rainfall_rate_mm_h", world_id):
         return None
     return _RAINFALL[world_id]
 
@@ -254,19 +280,23 @@ def world_rainfall_rate(world_id: Optional[int]) -> Optional[float]:
 def world_fog_visibility_range(world_id: Optional[int]) -> Optional[float]:
     """The visibility through the fog, m, an action set the world *world_id*
     to, or ``None``: what the ODD's ``fog_visibility_range_m`` probe reads.
-    A later action that sets CARLA's *fog_density* and names no visibility
-    through the fog drops the one recorded (#3662)."""
-    if world_id is None or world_id not in _FOG_VISIBILITY:
+    Once a later action sets CARLA's *fog_density* and names no visibility
+    through the fog, the ODD no longer measures the one recorded, which the
+    drivers' visibility still follows (#3662)."""
+    if world_id is None or not _measured(
+        _FOG_VISIBILITY, "fog_visibility_range_m", world_id
+    ):
         return None
     return _FOG_VISIBILITY[world_id]
 
 
 def world_wind_speed(world_id: Optional[int]) -> Optional[float]:
     """The wind speed, km/h, an action set the world *world_id* to, or
-    ``None``: what the ODD's ``wind_speed_kmh`` probe reads.  A later action
-    that sets CARLA's *wind_intensity* and names no wind speed drops the one
-    recorded (#3662)."""
-    if world_id is None or world_id not in _WIND_SPEED:
+    ``None``: what the ODD's ``wind_speed_kmh`` probe reads.  Once a later
+    action sets CARLA's *wind_intensity* and names no wind speed, the ODD no
+    longer measures the one recorded, which the drivers' visibility still
+    follows (#3662)."""
+    if world_id is None or not _measured(_WIND_SPEED, "wind_speed_kmh", world_id):
         return None
     return _WIND_SPEED[world_id]
 
@@ -293,6 +323,7 @@ def forget_weather_conditions() -> None:
     _WIND_SPEED.clear()
     _CLOUD_COVER.clear()
     _TIME_OF_DAY.clear()
+    _UNMEASURED.clear()
 
 
 #: World (episode) id -> the grip share last applied in it.
@@ -778,12 +809,14 @@ class EnvironmentAction(BaseAction):
     condition -- *precipitation* without *rainfall_rate_mm_h*, *fog_density*
     without *fog_visibility_range_m*, *wind_intensity* without
     *wind_speed_kmh* -- renders weather the recorded one no longer names:
-    the world's is dropped, with a warning, so its probe reads nothing
-    rather than a stale bucket (#3662).  One that names the condition with
-    the field records the condition named.  The road's water (*wetness*,
-    *precipitation_deposits*) and *fog_distance* render no condition, and
-    the *cloudiness* renders the rain's clouds as well as the sky: setting
-    them drops nothing.
+    the ODD stops measuring it, with a warning, so its probe reads nothing
+    rather than a stale bucket (#3662).  The condition stays recorded as a
+    cause: the drivers' visibility, the road's water and the grip still
+    follow the one last named.  One that names the condition with the field
+    records the condition named, and the ODD measures it again.  The road's
+    water (*wetness*, *precipitation_deposits*) and *fog_distance* render no
+    condition, and the *cloudiness* renders the rain's clouds as well as the
+    sky: setting them changes nothing the ODD measures.
 
     Which phase it runs in is where it is registered; the Python API has no
     default (the editor's card defaults to ``init``).  Most scenarios set the
@@ -846,13 +879,13 @@ class EnvironmentAction(BaseAction):
     Args:
         cloudiness: 0-100.
         precipitation: Rain intensity, 0-100.  Without *rainfall_rate_mm_h*,
-            drops the rainfall rate the world recorded (#3662).
+            the ODD no longer measures the rainfall rate recorded (#3662).
         precipitation_deposits: Standing water on the road, 0-100.
         wetness: Surface wetness, 0-100.
-        wind_intensity: 0-100.  Without *wind_speed_kmh*, drops the wind
-            speed the world recorded (#3662).
-        fog_density: 0-100.  Without *fog_visibility_range_m*, drops the
-            visibility through the fog the world recorded (#3662).
+        wind_intensity: 0-100.  Without *wind_speed_kmh*, the ODD no longer
+            measures the wind speed recorded (#3662).
+        fog_density: 0-100.  Without *fog_visibility_range_m*, the ODD no
+            longer measures the visibility through the fog recorded (#3662).
         fog_distance: Metres before fog starts, not negative.
         sun_altitude_angle: Degrees above the horizon, -90 to 90; negative
             is night.
@@ -1105,8 +1138,7 @@ class EnvironmentAction(BaseAction):
     def _unnamed(self) -> tuple[str, ...]:
         """The conditions (by ``environment`` key) whose CARLA field the
         action sets and whose value it does not name (:data:`_RENDERED_BY`):
-        the ones it renders anew and a world's recorded value no longer
-        names (#3662)."""
+        the ones it renders anew, which the ODD no longer measures (#3662)."""
         own = {
             "rainfall_rate_mm_h": self._rainfall_rate_mm_h,
             "fog_visibility_range_m": self._fog_visibility_range_m,
@@ -1327,22 +1359,23 @@ class EnvironmentAction(BaseAction):
         elif light is not None:
             seen = self._relit(world.id, light, weather)
         # A CARLA field set without its condition renders weather the
-        # recorded condition no longer names: drop it rather than measure a
-        # stale bucket (#3662), as a moved sun updates the time of day.
-        # After the road's water and the visibility, worked out at it.
+        # recorded condition no longer names: the ODD stops measuring it
+        # rather than count a stale bucket (#3662).  It stays recorded, a
+        # cause the visibility, the road's water and the grip still read.
         unnamed = self._unnamed()
         for key, field, store in _RENDERED_BY:
-            if key in unnamed and world.id in store:
+            if key in unnamed and _measured(store, key, world.id):
                 logger.warning(
-                    "EnvironmentAction '%s' sets %s without %s: the run's "
-                    "%s of %g is dropped, and the ODD no longer measures it",
+                    "EnvironmentAction '%s' sets %s without %s: the ODD no "
+                    "longer measures the run's %s of %g (the drivers' "
+                    "visibility still follows it)",
                     self.label,
                     field,
                     key,
                     key,
                     store[world.id],
                 )
-                del store[world.id]
+                _set_measured(world.id, key, False)
         rainfall = self._rainfall_rate_mm_h
         if rainfall is not None:
             _record_condition(_RAINFALL, world.id, rainfall)
@@ -1352,6 +1385,14 @@ class EnvironmentAction(BaseAction):
         wind = self._wind_speed_kmh
         if wind is not None:
             _record_condition(_WIND_SPEED, world.id, wind)
+        # A condition named is measured again.
+        for key, named_value in (
+            ("rainfall_rate_mm_h", rainfall),
+            ("fog_visibility_range_m", fog),
+            ("wind_speed_kmh", wind),
+        ):
+            if named_value is not None:
+                _set_measured(world.id, key, True)
         sky = self._cloud_cover
         if sky is not None:
             _record_label(_CLOUD_COVER, world.id, sky)

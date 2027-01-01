@@ -1271,26 +1271,31 @@ rain at a sun 45 degrees below the horizon leaves the night's sight
 (#2458).
 
 **An action that sets the CARLA field rendering a recorded condition and
-names no value for it drops the condition** (#3662), with a warning: CARLA
-then renders weather the recorded value no longer names, so the probe reads
-nothing rather than a stale bucket, and coverage counts those ticks in none
-of its buckets -- as a moved sun is read as the time of day it renders
-(#4308). The fields are `precipitation` for the rainfall rate, `fog_density`
-for the visibility through the fog and `wind_intensity` for the wind speed:
-a config of `rainfall_rate_mm_h: 0` followed by
+names no value for it stops the ODD measuring the condition** (#3662), with a
+warning: CARLA then renders weather the recorded value no longer names, so
+the probe reads nothing rather than a stale bucket, and coverage counts those
+ticks in none of its buckets. The fields are `precipitation` for the rainfall
+rate, `fog_density` for the visibility through the fog and `wind_intensity`
+for the wind speed: a config of `rainfall_rate_mm_h: 0` followed by
 `EnvironmentAction(precipitation=80)` no longer counts the heavy rain as
 `no_rain`, and 5 mm/h followed by `precipitation=0` no longer as
-`moderate_rain`. The road's water the action leaves is still worked out at
-the recorded condition (a rule file whose water reads the rate reads the
-run's, #2063); the grip after it reads the rules' default, as a run that
-names none does. An action that names the condition
-with its field (what `resolve_environment` hands back) records the condition
-it names. The road's water (`wetness`, `precipitation_deposits`, which rain
-leaves behind) and `fog_distance` render no condition, and drop nothing; nor
-does the `cloudiness`, which renders the rain's clouds as well as the sky, so
-a mid-run rain-only `resolve_environment` keeps the run's cloud cover. The
-visibility the drivers were given is kept, as an action that sets the fog or
-the rain alone keeps it.
+`moderate_rain`. Only the ODD stops: the condition stays recorded as a cause,
+as the time of day an action names is kept apart from the `time_of_day`
+probe (#4308), so the drivers' visibility, the road's water and the grip
+still follow the condition last named -- a sun moved after it relights the
+5 mm/h rain, and a later fog merges with it. An action that names the
+condition with its field (what `resolve_environment` hands back) records the
+condition it names, and the ODD measures it again. The road's water
+(`wetness`, `precipitation_deposits`, which rain leaves behind) and
+`fog_distance` render no condition, and change nothing the ODD measures.
+
+The cloud cover can still go stale: an action that sets `cloudiness` alone
+after a named `cloud_cover` keeps the cloud cover measured, since the
+cloudiness renders the rain's clouds as well as the sky, and a mid-run
+rain-only `resolve_environment` sets it with no cloud cover. And the
+editor's "Set Weather" card has no condition fields, only CARLA's: a weather
+card authored to run mid-run makes the ODD stop measuring the conditions its
+fields render.
 
 **A config that names a condition and sets the CARLA field that renders it**
 keeps both, and the two can disagree. Before the run, each field the config

@@ -644,7 +644,7 @@ class TestProbes:
             ("wind_speed_kmh", "wind_intensity", 0.0, 90.0, "wind.wind_speed"),
         ],
     )
-    def test_coverage_drops_a_condition_a_carla_field_set_alone_renders_anew(
+    def test_coverage_stops_measuring_a_condition_a_carla_field_renders_anew(
         self, key: str, field: str, value: float, raw: float, item: str
     ) -> None:
         """A run set to a condition, then an action that sets the CARLA
