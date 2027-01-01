@@ -25,6 +25,9 @@ map or another data file, the lock, a ``conftest.py``) runs every test, and
 so does a missing record.  What the selection still misses, the nightly run,
 which runs everything, catches.
 
+The record also holds the compiled files of the sources, which a pull request
+starts with: see :func:`restore_bytecode`.
+
 Only the files the pull request touches are compared with the record.
 ``pytest --testmon`` compares every file, and so would also run the tests of
 whatever else was merged since the night before.
@@ -61,6 +64,8 @@ RECORD_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_RECORD"
 SELECTION_ENV = "AUTOWARE_CARLA_SCENARIO_TEST_SELECTION"
 
 TESTMON_FILE = "testmondata"
+#: The sources' compiled files, for the pull requests to start with.
+_BYTECODE = "bytecode"
 #: Where the processes of the tests write, until the run ends.
 _PROCESSES = "processes"
 
@@ -84,6 +89,44 @@ _START_FILE = f"autoware_carla_scenario_record_process_{os.getpid()}.pth"
 
 def _file_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0]
+
+
+# -- Compiled files ----------------------------------------------------------
+
+
+def _date_sources_by_content(root: Path) -> None:
+    """Give the sources under *root* modification times that follow from what is in
+    them, in place of when they were checked out.
+
+    Python and pytest take a compiled file for a source of the same time and size:
+    of the same content, then, in whichever checkout.
+    """
+    for directory in (_PACKAGE, _TESTS):
+        for source in (root / directory).rglob("*.py"):
+            digest = hashlib.sha256(source.read_bytes()).digest()
+            # Between 2000 and 2019: what packs a file expects neither a date
+            # before 1980 nor one in the future.
+            time = 946_684_800 + int.from_bytes(digest[:8], "big") % 600_000_000
+            os.utime(source, (time, time))
+
+
+def _copy_bytecode(source: Path, target: Path) -> None:
+    for directory in (_PACKAGE, _TESTS):
+        for compiled in (source / directory).rglob("__pycache__"):
+            shutil.copytree(
+                compiled, target / compiled.relative_to(source), dirs_exist_ok=True
+            )
+
+
+def restore_bytecode(root: Path, directory: Path) -> None:
+    """Put the compiled files of the record in *directory* next to the sources.
+
+    Compiling the test files, with pytest's rewritten asserts, is most of what
+    collecting them takes, and every xdist worker collects them all.
+    """
+    if (directory / _BYTECODE).is_dir():
+        _date_sources_by_content(root)
+        _copy_bytecode(directory / _BYTECODE, root)
 
 
 # -- Recording ---------------------------------------------------------------
@@ -113,6 +156,7 @@ class Recorder:
         self._unrecorded: defaultdict[str, set[str]] = defaultdict(set)
         self._reads: defaultdict[str, set[str]] = defaultdict(set)
         if not self._worker:
+            _date_sources_by_content(root)
             start = f"import sys; sys.path.insert(0, {str(_HERE)!r}); "
             start += "import record_process; sys.path.pop(0); "
             start += "record_process.start()"
@@ -181,6 +225,7 @@ class Recorder:
         if not self._worker:  # The workers are done: theirs are read here.
             _start_file().unlink(missing_ok=True)
             executed = self._read_processes()
+            _copy_bytecode(self._root, self._directory / _BYTECODE)
         record = {
             "unrecorded": {test: sorted(why) for test, why in self._unrecorded.items()},
             "reads": {test: sorted(names) for test, names in self._reads.items()},
@@ -854,3 +899,4 @@ if __name__ == "__main__":
         sys.exit("usage: select_tests.py RECORD_DIRECTORY BASE_COMMIT OUTPUT")
     _root = Path(__file__).resolve().parents[2]
     print(write_selection(_root, Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])))
+    restore_bytecode(_root, Path(sys.argv[1]))
