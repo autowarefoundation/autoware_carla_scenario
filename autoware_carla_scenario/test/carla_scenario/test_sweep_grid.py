@@ -723,6 +723,34 @@ def test_reading_a_key_interpolated_from_a_drawn_one_is_refused(
         expand_config(cfg)
 
 
+def test_a_derived_term_reads_an_element_of_a_list_an_argument_sets() -> None:
+    """An element of a list an argument sets reads the argument's value,
+    though the config interpolates it from a drawn key: nothing is refused
+    (#4607)."""
+    from omegaconf import OmegaConf
+
+    from autoware_carla_scenario.sweeper.expand import config_lookup
+
+    cfg = OmegaConf.create(
+        {"scenario": {"speed": 10, "drawn_ends": ["${scenario.speed}", 1]}}
+    )
+    sweep = {
+        "constraints": {
+            "scenario.road_m": _values(50, 80),
+            "scenario.speed": [{"type": "uniform", "low": 0, "high": 60}],
+        },
+        "derived": {"scenario.gap_m": "scenario.drawn_ends[0] - 10"},
+    }
+    cases = expand_sweep(
+        sweep,
+        None,
+        ["scenario.drawn_ends=[40,1]"],
+        scenario="s",
+        config_value=config_lookup(cfg),
+    )
+    assert [_value(case, "scenario.gap_m") for case in cases] == ["30", "30"]
+
+
 def test_a_derived_read_interpolated_from_an_odd_sample_key_is_refused() -> None:
     from omegaconf import OmegaConf
 
