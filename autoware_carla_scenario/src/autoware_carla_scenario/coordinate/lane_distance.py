@@ -1075,9 +1075,23 @@ _LOOP_GAP_M = 30.0
 #: The most a lanelet holding the source (or the target) may turn from the
 #: way it faces, and how far from its centreline it may be, and be a lanelet
 #: it may be on (rad, m): where lanelets overlap -- a junction, a fork's
-#: start, a seam -- it may be on any such, and each must read the same.
+#: start, a seam -- it may be on any such, and each must read the same.  On
+#: none that turns so little, it is in no lane; on none so near, it may be
+#: on any that turns so little (:func:`_candidates`).
 _MAX_CANDIDATE_TURN = math.radians(20.0)
 _MAX_CANDIDATE_OFFSET_M = 1.0
+
+#: How far along a lanelet's centreline, either way from a point's foot on
+#: it, the segments whose heading the way the point faces is compared with
+#: reach (m), besides the foot's segment and the one either side of it: a
+#: turn's centreline is drawn in few segments, and a car off it projects
+#: onto the neighbour of the segment it is beside, 20 to 30 degrees round.
+_CANDIDATE_HEADING_REACH_M = 1.0
+
+#: The lanelets a pedestrian walks, by subtype (as
+#: :data:`..route.geometry._WALKABLE`): walked either way, whichever way
+#: they are drawn, so :func:`_runs_along` reads them both ways.
+_WALKED_SUBTYPES = frozenset({"crosswalk", "walkway", "stairs"})
 
 #: How many places along the lanes :func:`_looped` keeps its answer for.
 _MAX_LOOPS = 4096
@@ -1395,20 +1409,63 @@ def _left_in_carla(heading: float) -> "tuple[float, float]":
     return (-math.sin(heading), -math.cos(heading))
 
 
+def _runs_along(
+    lanelet_id: int, x: float, y: float, facing: float
+) -> "tuple[bool, float]":
+    """Whether the map point ``(x, y)``, facing *facing* (map frame, rad),
+    runs along *lanelet_id*, and how far it is from its centreline (m).
+
+    It runs along it facing within :data:`_MAX_CANDIDATE_TURN` of the
+    heading of a segment of the centreline near the foot -- the foot's
+    segment, the one either side, or one within
+    :data:`_CANDIDATE_HEADING_REACH_M` along it -- or, on a crosswalk or a
+    walkway (:data:`_WALKED_SUBTYPES`), of its opposite: a pedestrian
+    walking over one against the way it is drawn is on it, and not on a turn
+    that happens to run that way under it."""
+    attributes = (
+        MapManager.get_instance().lanelet_map.laneletLayer[lanelet_id].attributes
+    )
+    walked = "subtype" in attributes and (
+        str(attributes["subtype"]) in _WALKED_SUBTYPES
+    )
+    xy, arcs = _centreline(lanelet_id)
+    segment, _dist, s, _heading, t = foot_on_polyline(xy, arcs, x, y)
+    deltas = np.diff(xy, axis=0)
+    near = (arcs[1:] >= s - _CANDIDATE_HEADING_REACH_M) & (
+        arcs[:-1] <= s + _CANDIDATE_HEADING_REACH_M
+    )
+    near[max(segment - 1, 0) : segment + 2] = True
+    near &= np.hypot(deltas[:, 0], deltas[:, 1]) > 0.0
+    headings = np.arctan2(deltas[near, 1], deltas[near, 0])
+    turns = np.abs(np.remainder(headings - facing + math.pi, math.tau) - math.pi)
+    if walked:
+        turns = np.minimum(turns, math.pi - turns)
+    return bool(np.any(turns <= _MAX_CANDIDATE_TURN)), abs(t)
+
+
 def _candidates(x: float, y: float, facing: float, placed: int) -> "list[int]":
     """The lanelets the map point ``(x, y)``, facing *facing* (map frame,
-    rad), may be on: each holding it that runs within
-    :data:`_MAX_CANDIDATE_TURN` of that way with the point within
-    :data:`_MAX_CANDIDATE_OFFSET_M` of its centreline, or, if none does,
-    *placed* alone (where :func:`.transform.to_lanelet2` put it)."""
-    found = []
+    rad), may be on, *placed* (where :func:`.transform.to_lanelet2` put it)
+    first: each holding it that it runs along (:func:`_runs_along`) within
+    :data:`_MAX_CANDIDATE_OFFSET_M` of the centreline, or, if none is, each
+    it runs along however far off -- between two lanes side by side,
+    changing lanes, it is as much on either.
+
+    None where it runs along no lanelet holding it -- a pedestrian crossing
+    the road off a crosswalk, a car across its lane: it is in no lane to be
+    measured in, and is not measured, rather than read against the lanelet
+    it is placed on whichever way that runs.  A pedestrian on a crosswalk,
+    walking either way, is on the crosswalk, which is in no lane either
+    (:func:`_across`)."""
+    along = []
     for lanelet_id in _holding(x, y, placed):
-        _s, t, heading = _on(lanelet_id, x, y)
-        if _turn(heading, facing) <= _MAX_CANDIDATE_TURN and (
-            abs(t) <= _MAX_CANDIDATE_OFFSET_M
-        ):
-            found.append(lanelet_id)
-    return found or [placed]
+        runs, offset = _runs_along(lanelet_id, x, y, facing)
+        if runs:
+            along.append((lanelet_id, offset))
+    near = [
+        lanelet_id for lanelet_id, offset in along if offset <= _MAX_CANDIDATE_OFFSET_M
+    ]
+    return near or [lanelet_id for lanelet_id, _offset in along]
 
 
 def _across(
@@ -1472,6 +1529,17 @@ def _across(
     )
 
 
+def _loaded_mgrs_offset() -> "Optional[tuple[float, float]]":
+    """The loaded map's MGRS offset, or ``None`` when no map is loaded
+    (:class:`MapManager` sets it with the map): the one condition
+    :func:`lane_lateral` warns of (:func:`_warn_without_map`), told from a
+    ``RuntimeError`` reading the map raises for anything else."""
+    try:
+        return MapManager.get_instance().mgrs_offset
+    except RuntimeError:
+        return None
+
+
 def lane_lateral(
     source: CarlaWorldPose, target: CarlaWorldPose
 ) -> Optional[LaneLateral]:
@@ -1490,14 +1558,18 @@ def lane_lateral(
     the lane's left positive: a target in the lane to its left reads about a
     lane's width.
 
-    Where lanelets overlap -- a junction, where turns merge into its exit, a
-    fork's start, a seam -- a point may be on any of them
-    (:func:`_candidates`), and each lane built from a lanelet the source may
-    be on, with each lanelet the target may be on, must read the target,
-    within :data:`_AGREE_M` of the others; the one built from the lanelet
-    :func:`.transform.to_lanelet2` places the source on answers.  Where they
-    do not all agree, it is not measured: what lane the source is in is not
-    known there.
+    Each of the two may be on any lanelet holding it that it runs along
+    (:func:`_candidates`): where lanelets overlap -- a junction, where turns
+    merge into its exit, a fork's start, a seam -- on more than one, and
+    each lane built from a lanelet the source may be on, with each lanelet
+    the target may be on, must read the target, within :data:`_AGREE_M` of
+    the others; the one built from the lanelet :func:`.transform.to_lanelet2`
+    places the source on answers.  Where they do not all agree, it is not
+    measured: what lane the source is in is not known there.  Where either
+    runs along no lanelet holding it -- a pedestrian crossing the road, a
+    car across its lane -- it is in no lane, and is not measured either.  A
+    crosswalk or a walkway is walked either way: a pedestrian on one, facing
+    along it either way, may be on it, and it is in no lane.
 
     Returns:
         A :class:`LaneLateral`, or ``None`` -- as :func:`lane_separation`
@@ -1505,18 +1577,24 @@ def lane_lateral(
         either cannot be located on it, the target is in neither the
         source's lane nor a lane beside it where it is abreast of it (the
         lane the other way, the crossing road, a road the lane does not go
-        on along, a crosswalk), is past either end of the lane, or the
-        lanelets either may be on do not all read the same.
+        on along, a crosswalk), either runs along no lanelet holding it, is
+        past either end of the lane, or the lanelets either may be on do not
+        all read the same.
     """
+    mgrs_offset = _loaded_mgrs_offset()
+    if mgrs_offset is None:
+        _warn_without_map()
+        return None
     try:
         placed = int(to_lanelet2(source).lanelet_id)
         target_placed = int(to_lanelet2(target).lanelet_id)
-        mgrs_offset = MapManager.get_instance().mgrs_offset
         source_xy = carla_xy_to_map(source.x, source.y, mgrs_offset)
         target_xy = carla_xy_to_map(target.x, target.y, mgrs_offset)
         facing = -math.radians(source.yaw)
         sources = _candidates(*source_xy, facing, placed)
         targets = _candidates(*target_xy, -math.radians(target.yaw), target_placed)
+        if not sources or not targets:
+            return None
         readings: "list[LaneLateral]" = []
         for source_lanelet in sources:
             chain = _chain(source_lanelet)
@@ -1527,9 +1605,6 @@ def lane_lateral(
                 if reading is None:
                     return None
                 readings.append(reading)
-    except RuntimeError:
-        _warn_without_map()
-        return None
     except Exception:
         logger.debug(
             "lane-coordinate lateral distance: (%.2f, %.2f) or (%.2f, %.2f) "

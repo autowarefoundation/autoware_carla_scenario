@@ -1179,13 +1179,17 @@ width) comes off, zero while the two overlap across it.
 It is measured only where the lane is unambiguous. Where lanelets overlap --
 a junction, where turns merge into its exit, a fork's start, where the
 branches share it, a merge -- nothing says which of them the subject or the
-target is on. Each may be on any lanelet holding it that runs within 20
-degrees of the way it faces with it within 1 m of the centreline (else the
-one it is placed on), and the subject's lane built from each of its
-lanelets, with each of the target's, must read the target, all within
-0.3 m of each other. Otherwise the target is not measured, as along the road
-for two no chain of roads joins, and the condition does not hold. That is,
-it is not measured:
+target is on. Each may be on any lanelet holding it that it runs along --
+facing within 20 degrees of the way the lanelet runs there (any segment of
+its centreline within 1 m along it, or next to the segment it is beside: a
+turn is drawn in few segments; a crosswalk or a walkway runs either way) --
+with it within 1 m of the centreline, or, on
+none so near, however far off: between two lanes side by side it may be on
+either. The subject's lane built from each of its lanelets, with each of the
+target's, must read the target, all within 0.3 m of each other. Where either
+runs along no lanelet holding it, it is in no lane. Otherwise, or then, the
+target is not measured, as along the road for two no chain of roads joins,
+and the condition does not hold. That is, it is not measured:
 
 - in the lane the other way;
 - behind the subject, on the crossing road and the roads that turn in from
@@ -1200,7 +1204,9 @@ it is not measured:
   branch); at a merge;
 - in lanes side by side inside a junction, or a lane merging in, where the
   map gives them no neighbour relation;
-- on a crosswalk, which is a lanelet of its own;
+- on a crosswalk, which is a lanelet of its own, walking over it either way;
+- where the subject or the target faces along no lane holding it: a
+  pedestrian crossing the road, a car turned across its lane;
 - past either end of the lane, past where it has turned 135 degrees from the
   way the subject faces, or more than 200 m along it from the subject.
 

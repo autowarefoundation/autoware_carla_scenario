@@ -1147,17 +1147,86 @@ class TestAcrossTheLane:
         assert self._distance(world) is None
         assert self._distance(side_by_side) is None
 
+    @pytest.mark.parametrize(
+        "walking", [pytest.param(0.0, id="along"), pytest.param(180.0, id="against")]
+    )
+    @pytest.mark.parametrize(
+        ("source", "crosswalk"),
+        [
+            # Crosswalk 606 crosses lanelet 340 34 m along it.
+            pytest.param((340, 32.0), (606, None), id="340-606"),
+            pytest.param((249, 91.19), (590, 3.0), id="249-590"),
+            # Walkway 610 lies over a right turn, 568, that runs its way.
+            pytest.param((568, 13.29), (610, 4.05), id="568-610"),
+        ],
+    )
     def test_a_pedestrian_on_a_crosswalk_is_not_in_the_lane(
-        self, loaded_map: MapManager
+        self,
+        loaded_map: MapManager,
+        source: "tuple[int, float]",
+        crosswalk: "tuple[int, float | None]",
+        walking: float,
     ) -> None:
-        """Crosswalk 606 crosses lanelet 340 34 m along it: a pedestrian
-        halfway over, walking along it, is placed on the crosswalk."""
+        """Whichever way the pedestrian walks over it.  Against the way the
+        crosswalk is drawn, it ran along no lanelet holding it, and was read
+        against the road it is placed on (-0.53 m from 249); or along the
+        turn under the walkway, and was read on that (-0.43 m from 568)."""
+        crosswalk_id, s = crosswalk
         world = _world(
-            _on_lanelet("Ego", 340, 32.0),
-            _on_lanelet("npc1", 606, lanelet_length(606) / 2.0),
+            _on_lanelet("Ego", *source),
+            _on_lanelet(
+                "npc1",
+                crosswalk_id,
+                lanelet_length(crosswalk_id) / 2.0 if s is None else s,
+                yaw=walking,
+            ),
         )
 
         assert self._distance(world) is None
+
+    def test_a_target_across_its_lane_is_not_measured(
+        self, loaded_map: MapManager
+    ) -> None:
+        """Facing along no lanelet holding it, a target is in no lane: not
+        read against the lanelet it is placed on, whichever way that runs."""
+        source = _on_lanelet("Ego", LANE, 50.0)
+        along = _on_lanelet("npc1", LANE, 80.0, yaw=15.0)
+        across = _on_lanelet("npc1", LANE, 80.0, yaw=90.0)
+
+        assert self._distance(_world(source, along)) == pytest.approx(0.0, abs=1e-3)
+        assert self._distance(_world(source, across)) is None
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
+            pytest.param((1, 9.0), (568, 20.3, 0.6), id="1-568"),
+            pytest.param((3013180, 3.0), (301034, 20.59, -0.6), id="3013180-301034"),
+            pytest.param((67, 24.23), (466, 10.5, 0.6), id="67-466"),
+            pytest.param((3001041, 18.0), (302, 3.04, 0.6), id="3001041-302"),
+            pytest.param((3001062, 9.0), (301027, 4.5, 0.6), id="3001062-301027"),
+        ],
+    )
+    def test_off_a_coarse_turn_s_centreline_the_overlap_is_still_seen(
+        self,
+        loaded_map: MapManager,
+        source: "tuple[int, float]",
+        target: "tuple[int, float, float]",
+    ) -> None:
+        """At a junction's exit or a fork's start, 0.6 m off a turn drawn in
+        few segments, the target projects onto the neighbour of the segment
+        it is beside, 23 to 29 degrees round: its own lanelet was dropped,
+        and the one it overlaps read it (0.21 m to 1.1 m), as on the
+        centreline it does not."""
+        target_id, s, t = target
+        on_centreline = _world(
+            _on_lanelet("Ego", *source), _on_lanelet("npc1", target_id, s)
+        )
+        off_it = _world(
+            _on_lanelet("Ego", *source), _on_lanelet("npc1", target_id, s, t)
+        )
+
+        assert self._distance(on_centreline) is None
+        assert self._distance(off_it) is None
 
     @pytest.mark.parametrize(
         ("source", "target"),
@@ -1706,6 +1775,50 @@ class TestAcrossTheLane:
             )
             is None
         )
+
+    def test_without_a_map_it_says_so_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        saved_instance = MapManager._instance
+        saved_flag = lane_distance._warned_without_map
+        MapManager._instance = None
+        lane_distance._warned_without_map = False
+        try:
+            with caplog.at_level("WARNING"):
+                for _ in range(3):
+                    result = lane_distance.lane_lateral(
+                        CarlaWorldPose(x=0.0, y=0.0, z=0.0, yaw=0.0),
+                        CarlaWorldPose(x=20.0, y=0.0, z=0.0, yaw=0.0),
+                    )
+        finally:
+            MapManager._instance = saved_instance
+            lane_distance._warned_without_map = saved_flag
+
+        assert result is None
+        assert caplog.text.count("needs a loaded map") == 1
+
+    def test_another_runtime_error_is_not_taken_for_no_map(
+        self,
+        loaded_map: MapManager,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """With a map loaded, a ``RuntimeError`` from reading it is a pose
+        that could not be located, not a map that is missing."""
+
+        def fail(*_args: object) -> "list[int]":
+            raise RuntimeError("not about the map")
+
+        monkeypatch.setattr(lane_distance, "_candidates", fail)
+        monkeypatch.setattr(lane_distance, "_warned_without_map", False)
+        with caplog.at_level("WARNING"):
+            result = lane_distance.lane_lateral(
+                _facing(LANE, 50.0), _facing(LANE, 80.0)
+            )
+
+        assert result is None
+        assert "needs a loaded map" not in caplog.text
+        assert lane_distance._warned_without_map is False
 
     def test_past_where_the_lane_is_followed_is_not_measured(
         self, loaded_map: MapManager, monkeypatch: pytest.MonkeyPatch
