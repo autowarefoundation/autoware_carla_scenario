@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 # ``_parse_geo_reference`` moved to `projection`, beside `map_origin`, which is
 # the only thing that consults it now.  Re-exported because it is the
 # geoReference parser this package has always offered under this name.
-from .map_cache import derived_from_map
+from .map_cache import loaded_maps
 from .projection import (
     LOCAL_XY,
     PROJECTOR_INFO_FILENAME,
@@ -762,7 +762,10 @@ def build_routing_graph(
         )
         return lanelet2.routing.RoutingGraph(lanelet_map, rules)
 
-    return derived_from_map(lanelet_map, ("routing_graph", str(participant)), build)
+    shared = loaded_maps.derived(
+        lanelet_map, ("routing_graph", str(participant)), build
+    )
+    return build() if shared is None else shared
 
 
 def create_routing_graph(

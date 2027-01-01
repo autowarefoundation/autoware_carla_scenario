@@ -2883,6 +2883,7 @@ def _expand_batch(
     config value's, instead.  *documents* are the scenario documents already
     loaded, by name (:func:`check_scenario_maps`), filled here;
     *build_scenario_fn* the one the cases are built with, if any."""
+    from ..coordinate.map_cache import loaded_maps  # noqa: PLC0415
     from ..odd.controls import ControlsError, format_diagnostics  # noqa: PLC0415
     from ..odd.sampler import OddDraws  # noqa: PLC0415
     from ..sweeper.expand import (  # noqa: PLC0415 -- loads Lanelet2
@@ -2939,6 +2940,9 @@ def _expand_batch(
         if not expanded:
             errors.append(f"Error: {name}: {EMPTY_SWEEP_MESSAGE}")
         cases.extend((name, case) for case in expanded)
+    # The runs load their map themselves (MapManager): the gigabytes the
+    # expansion shared between the scenarios are not held through them.
+    loaded_maps.clear()
     if errors:
         for line in errors:
             print(line, file=sys.stderr)  # noqa: T201

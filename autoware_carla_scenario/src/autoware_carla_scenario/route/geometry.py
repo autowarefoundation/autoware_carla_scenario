@@ -52,6 +52,7 @@ from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # 
 import lanelet2.core
 import lanelet2.geometry
 
+from ..coordinate.map_cache import loaded_maps
 from ..coordinate.stacked import STACKED_HEIGHT_TOLERANCE_M, height_at
 from ..kinematics.angle import normalize_angle_rad
 from ..lanelet_junction import TURN_DIRECTION_TAG, is_junction_lanelet
@@ -1856,7 +1857,6 @@ def map_features(
     routing graph is *routing_graph*, or one made only when the features
     are (:func:`~..coordinate.map_manager.create_routing_graph`).
     """
-    from ..coordinate.map_cache import loaded_maps  # noqa: PLC0415
 
     def build() -> MapFeatures:
         graph = routing_graph

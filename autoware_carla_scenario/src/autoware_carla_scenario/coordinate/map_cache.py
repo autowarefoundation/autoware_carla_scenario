@@ -30,6 +30,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Hashable, Optional, TypeVar
 
+from ..file_identity import FileIdentity, file_identity
 from .projection import PROJECTOR_INFO_FILENAME
 
 if TYPE_CHECKING:
@@ -41,7 +42,6 @@ __all__ = [
     "DEFAULT_LOADED_MAPS",
     "LOADED_MAPS_ENV",
     "MapCache",
-    "derived_from_map",
     "loaded_maps",
     "map_cache_size",
     "map_key",
@@ -75,13 +75,6 @@ def map_cache_size() -> int:
     return size
 
 
-def _file_identity(path: Path) -> tuple[str, int, int]:
-    """*path*'s real path, modification time and size."""
-    real = path.resolve()
-    stat = real.stat()
-    return str(real), stat.st_mtime_ns, stat.st_size
-
-
 def map_key(
     lanelet2_path: Path,
     xodr_path: Optional[Path],
@@ -96,14 +89,14 @@ def map_key(
     Raises:
         OSError: If a named file is missing.
     """
-    descriptor = Path(lanelet2_path).parent / PROJECTOR_INFO_FILENAME
+    descriptor = lanelet2_path.parent / PROJECTOR_INFO_FILENAME
     try:
-        described: Optional[tuple[str, int, int]] = _file_identity(descriptor)
+        described: Optional[FileIdentity] = file_identity(descriptor)
     except (OSError, RuntimeError):  # none, or a link going round in a circle
         described = None
     return (
-        _file_identity(Path(lanelet2_path)),
-        None if xodr_path is None else _file_identity(Path(xodr_path)),
+        file_identity(lanelet2_path),
+        None if xodr_path is None else file_identity(xodr_path),
         described,
         projector_type,
         pack_sha256,
@@ -188,12 +181,3 @@ class MapCache:
 
 #: The process's maps.
 loaded_maps = MapCache()
-
-
-def derived_from_map(
-    lanelet_map: lanelet2.core.LaneletMap, name: Hashable, build: Callable[[], _T]
-) -> _T:
-    """What *build* makes of *lanelet_map*: kept with the map under *name*
-    when :data:`loaded_maps` holds it, else made anew each time."""
-    held = loaded_maps.derived(lanelet_map, name, build)
-    return build() if held is None else held

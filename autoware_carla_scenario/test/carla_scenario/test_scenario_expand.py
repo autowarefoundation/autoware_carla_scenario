@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from omegaconf import OmegaConf
 
+from autoware_carla_scenario.maps import MapPaths
 from autoware_carla_scenario.sweeper import bindings as bindings_module
 from autoware_carla_scenario.sweeper import expand as expand_module
 from autoware_carla_scenario.sweeper.expand import expand_config, expand_sweep
@@ -1008,9 +1009,7 @@ class TestExpandConfig:
         # A directory: Lanelet2's parser refuses it with a bare RuntimeError.
         monkeypatch.setattr(
             "autoware_carla_scenario.maps.resolve_map_paths",
-            lambda _m: SimpleNamespace(
-                lanelet2_path=tmp_path, xodr_path=None, projector_type=None
-            ),
+            lambda _m: MapPaths(lanelet2_path=tmp_path),
         )
         cfg = OmegaConf.create(
             {"sweep": {"constraints": {"ego.spawn_lanelet_id": [{}]}}}
