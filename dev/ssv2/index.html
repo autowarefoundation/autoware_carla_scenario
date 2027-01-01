@@ -2865,6 +2865,19 @@ document opens as a draft, and a dialog lists what the conversion said of each.<
   else the first after its own), to where its lanes end or 2 km on. The
   TrafficManager would pick a way at random. A vehicle that changes lanes is
   given no such route, which would pull it back from the lane change.</li>
+<li>A vehicle, motorcycle or bicycle spawned off its lane's centre (a
+  <code>LanePosition</code> <code>offset</code>, by the <code>TeleportAction</code> of the Init or an
+  <code>AddEntityAction</code>) keeps that offset along its route, as ssv2 drives it: each
+  of its <code>driver</code> mode <code>routing</code> actions (its own route or the one straight on)
+  gets <code>lane_offset_m</code>, the spawn's <code>t</code>. A bicycle spawned with <code>offset: 2.5</code>
+  rides 2.5 m left of the lane centre along its route, rather than on the
+  centre where the TrafficManager would drive it. The offset is the spawn's:
+  the route goal's own <code>offset</code> is not honoured separately. It is kept after
+  the route ends, as ssv2 keeps it. The ego and pedestrians are given none.</li>
+<li>A <code>ReachPositionCondition</code> at a <code>LanePosition</code> off the centreline (<code>offset</code>)
+  is a <code>distance</code> to that point (its <code>t</code>), the straight-line distance ssv2
+  measures: not whether the entity is on that lanelet near it, which an entity
+  riding along the lane's edge may be matched beside (a shoulder).</li>
 <li>A vehicle added during the run (<code>AddEntityAction</code>) is driven at its lane's
   speed limit once it is in, as ssv2 drives one no <code>SpeedAction</code> gives a speed.</li>
 <li>Every vehicle but the ego keeps 5 m to the vehicle ahead (<code>vehicle_parameters</code>
@@ -3080,7 +3093,7 @@ lane. From there it drives the lanes it drives in ssv2.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 06:08:52 UTC"><span class="timeago" datetime="2027-01-01T06:08:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 06:08:52 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 09:46:00 UTC"><span class="timeago" datetime="2027-01-01T09:46:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 09:46:00 UTC">2027-01-01</span>
   </span>
 
     

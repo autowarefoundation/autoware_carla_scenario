@@ -4004,6 +4004,7 @@ own bookkeeping on the vehicle rather than in a table of its own:</p>
 <a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">turn_at_junction</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entity</span><span class="p">,</span> <span class="n">world</span><span class="p">,</span> <span class="n">direction</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
 <a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">follow_route</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entity</span><span class="p">,</span> <span class="n">world</span><span class="p">,</span> <span class="n">stops</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
 <a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">end_route</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entity</span><span class="p">,</span> <span class="n">world</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">set_lane_offset</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">entity</span><span class="p">,</span> <span class="n">world</span><span class="p">,</span> <span class="n">offset_m</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
 </code></pre></div>
 <p><code>change_lane</code> answers whether it took the request up. <code>False</code> -- the base's
 answer, a vehicle the backend does not drive or cannot change lane (SUMO's
@@ -4081,6 +4082,15 @@ waiting for its <code>start_after_m</code>, or being stretched over its
 drives given back; one that is done, or was handed on at once, is left as it
 is. It does nothing by default. The TrafficManager and SUMO backends drop
 their pending request for the vehicle.</p>
+<p><code>set_lane_offset</code> is called by a <code>driver</code> mode <code>RoutingAction</code> given
+<code>lane_offset_m</code>, just before its route: the vehicle keeps that many metres left
+of its lane's centre (negative right, acs's <code>t</code>) from then on, after the route
+too, as a scenario_simulator_v2 NPC spawned off its lane's centre keeps its
+offset. The base warns once that it cannot and the vehicle drives on the
+centre (SUMO). The TrafficManager backend sends it to
+<code>vehicle_lane_offset</code> negated, as the TrafficManager counts positive to the
+right, keeps it per actor (forgotten with the actor and when the run closes),
+and a stretched lane change ramps to it and ends on it, not on the centre.</p>
 <p><code>end_route</code> is called when a route a <code>RoutingAction</code> watched is over: the
 vehicle arrived, or the action was stopped, overridden or closed first. It gives
 back what the route changed in how the vehicle drives, and does nothing by
@@ -5678,7 +5688,7 @@ CARLA co-simulation; its adversarial behaviour generation is left to scenarios.<
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 05:27:58 UTC"><span class="timeago" datetime="2027-01-01T05:27:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 05:27:58 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 09:46:00 UTC"><span class="timeago" datetime="2027-01-01T09:46:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 09:46:00 UTC">2027-01-01</span>
   </span>
 
     
