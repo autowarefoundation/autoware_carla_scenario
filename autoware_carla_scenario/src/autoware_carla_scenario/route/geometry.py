@@ -245,6 +245,59 @@ _WALKABLE = frozenset({"crosswalk", "walkway", "stairs"})
 _NOT_ROADS = _WALKABLE | {"bicycle_lane", "road_shoulder", "parking"}
 
 
+#: The lanelet subtypes roadgen reads as a road's lanes (roadgen-lanelet2's
+#: ``lane_type``): the lanelets :func:`shared_bound_traffic_side` counts.
+_ROAD_LANE_SUBTYPES = frozenset(
+    {
+        "road",
+        "highway",
+        "play_street",
+        "bus_lane",
+        "emergency_lane",
+        "exit",
+        "road_shoulder",
+        "bicycle_lane",
+    }
+)
+
+
+def shared_bound_traffic_side(lanelet_map: lanelet2.core.LaneletMap) -> Optional[str]:
+    """The side of a lane its opposite traffic keeps to on *lanelet_map*, by
+    the bounds opposite lanes share: ``"left"`` in right-hand traffic,
+    ``"right"`` in left-hand traffic; ``None`` when no two-way road says, or
+    as many say each side.
+
+    The two lanes of a two-way road with nothing between them share a bound.
+    Each keeps it on its left where traffic keeps right, and on its right
+    where traffic keeps left.  So a bound (its points, either way round) that
+    is the left bound of exactly two road lanelets (a subtype in
+    :data:`_ROAD_LANE_SUBTYPES`, ``road`` when untagged) votes for
+    right-hand traffic, and one that is the right bound of both votes for
+    left-hand traffic; the side more bounds vote for is the map's.  This is
+    how roadgen reads the handedness of a Lanelet2 map (roadgen-lanelet2's
+    ``read::strips::handedness``), which its OpenDRIVE then writes as each
+    road's ``rule``: one reading, whichever map a run measures on.
+    """
+    users: dict[tuple[int, ...], list[bool]] = {}
+    for lanelet in lanelet_map.laneletLayer:
+        attributes = lanelet.attributes
+        subtype = str(attributes["subtype"]) if "subtype" in attributes else "road"
+        if subtype not in _ROAD_LANE_SUBTYPES:
+            continue
+        for bound, is_left in ((lanelet.leftBound, True), (lanelet.rightBound, False)):
+            key = tuple(int(point.id) for point in bound)
+            if len(key) < 2:
+                continue
+            if key[0] > key[-1]:
+                key = key[::-1]
+            users.setdefault(key, []).append(is_left)
+    keep_right = sum(1 for sides in users.values() if sides == [True, True])
+    keep_left = sum(1 for sides in users.values() if sides == [False, False])
+    if keep_right == keep_left:
+        return None
+    return "left" if keep_right > keep_left else "right"
+
+
 def approach_of(entry_heading: float, other_heading: float) -> str:
     """Where a lanelet entering a junction comes from, seen from the ego.
 
@@ -1446,12 +1499,17 @@ class MapFeatures:
         """The side of a lane its opposite traffic keeps to on this map:
         ``"left"`` in right-hand traffic, ``"right"`` in left-hand traffic.
 
-        Read off the map's two-way roads: the side of each road lanelet
-        outside a junction that its :meth:`opposite` is on, in id order,
-        until one side leads by :data:`_TRAFFIC_SIDE_LEAD` or every lanelet
-        has said; the side more of them say.  ``None`` when no road on the
-        map has an opposite lane, or as many say each side.  Asked once.
+        Read off the bounds the opposite lanes of its two-way roads share
+        (:func:`shared_bound_traffic_side`, as roadgen reads it).  Where none
+        do, or as many say each side, off where the opposite lanes are: the
+        side of each road lanelet outside a junction that its
+        :meth:`opposite` is on, in id order, until one side leads by
+        :data:`_TRAFFIC_SIDE_LEAD` or every lanelet has said; the side more
+        of them say.  ``None`` when neither says.  Asked once.
         """
+        if not self._traffic_side_known:
+            self._traffic_side = shared_bound_traffic_side(self.map)
+            self._traffic_side_known = self._traffic_side is not None
         if not self._traffic_side_known:
             votes = {"left": 0, "right": 0}
             for each in sorted(self.map.laneletLayer, key=lambda ll: int(ll.id)):

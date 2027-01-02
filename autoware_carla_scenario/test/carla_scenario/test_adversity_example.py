@@ -33,6 +33,7 @@ from autoware_carla_scenario.examples.configs import (
     AdversityConfig,
 )
 from autoware_carla_scenario.scenario_runner import _register_default_timeout
+from autoware_carla_scenario.traffic_side import TrafficSide
 
 
 def _scenario(config: AdversityConfig) -> AdversityScenario:
@@ -107,15 +108,16 @@ def test_the_jaywalker_waits_at_the_kerb_the_road_s_traffic_keeps_to(
     monkeypatch: pytest.MonkeyPatch, rule: str, offset: float, t: float, heading: int
 ) -> None:
     """As the dart-out pedestrian does: the sign of npc_offset_m used to pick
-    the side, whatever the road's traffic rule."""
+    the side, whatever the map's driving side."""
     kerbs: list[Lanelet2Pose] = []
 
     def spawn_transform(kerb: Lanelet2Pose) -> carla.Transform:
         kerbs.append(kerb)
         return carla.Transform()
 
-    monkeypatch.setattr(adversity, "road_traffic_rule", lambda road_id: rule)
-    monkeypatch.setattr(adversity, "to_opendrive", lambda pose: MagicMock(road_id="1"))
+    monkeypatch.setattr(
+        adversity, "map_driving_side", lambda: TrafficSide.from_opendrive_rule(rule)
+    )
     monkeypatch.setattr(adversity, "walker_spawn_transform", spawn_transform)
     monkeypatch.setattr(adversity, "PedestrianEntity", MagicMock())
     scenario = _scenario(

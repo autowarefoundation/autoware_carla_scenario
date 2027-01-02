@@ -56,7 +56,7 @@ from stl_driver.config import (
     config_to_json,
 )
 from stl_driver.lane_paths import LanePaths, RouteLanes
-from stl_driver.lanelet2_osm import Osm, read_osm
+from stl_driver.lanelet2_osm import Osm, driving_side, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
 from stl_driver.stop_lines import (
@@ -1190,47 +1190,33 @@ def _route_lanes(ctx: DriveContext, route: np.ndarray, anchor: Pose | None) -> R
     return lanes.route_lanes(_route_local(route, anchor))
 
 
-#: The side traffic keeps to on an OpenDRIVE road, by its ``rule``.
-_RULE_SIDES = {"RHT": "right", "LHT": "left"}
-
-
 @lru_cache(maxsize=4)
 def _driving_side_of(path: str) -> str | None:
-    """The side traffic keeps to on the OpenDRIVE map at ``path``: the side
-    most of its roads keep to by their ``rule`` (``RHT``, which a road
-    without one keeps, or ``LHT``); ``None`` when no road says, or as many
-    keep each side. Read once.
+    """The side traffic keeps to on the Lanelet2 map at ``path``, by the
+    bounds its opposite lanes share (:func:`~.lanelet2_osm.driving_side`);
+    ``None`` when no two-way road says, or as many say each side. Read once.
 
     Raises:
-        OSError, xml.etree.ElementTree.ParseError: The file cannot be read.
+        OSError, xml.etree.ElementTree.ParseError, ValueError: The file
+            cannot be read.
     """
-    votes = {"left": 0, "right": 0}
-    for _, element in ET.iterparse(path):
-        if element.tag.rsplit("}", 1)[-1] == "road":
-            side = _RULE_SIDES.get(element.get("rule", "RHT"))
-            if side is not None:
-                votes[side] += 1
-        element.clear()
-    if votes["left"] == votes["right"]:
-        return None
-    return max(votes, key=lambda side: votes[side])
+    return driving_side(read_osm(path))
 
 
 def _map_driving_side(road: Any) -> str | None:
-    """The side traffic keeps to on ``road`` (``ctx.map``), as the OpenDRIVE
-    its map set was converted from says (``MapFiles.opendrive_path``,
-    :func:`_driving_side_of`); ``None`` when there is no map, it names no
-    OpenDRIVE, or that does not say.
+    """The side traffic keeps to on ``road`` (``ctx.map``), as its Lanelet2
+    map says (:func:`_driving_side_of`); ``None`` when there is no map, it is
+    no Lanelet2 map, or that does not say.
 
     A map that cannot be read is logged once and then left alone: the core
     keeps right unless the config says otherwise.
     """
-    path = getattr(road, "opendrive_path", None)
-    if path is None:
+    path = getattr(road, "path", None)
+    if path is None or getattr(road, "format", "lanelet2") != "lanelet2":
         return None
     try:
         return _driving_side_of(str(path))
-    except (OSError, ET.ParseError):
+    except (OSError, ET.ParseError, ValueError):
         key = f"{path} driving side"
         if key not in _UNREADABLE_MAPS:
             _UNREADABLE_MAPS.add(key)

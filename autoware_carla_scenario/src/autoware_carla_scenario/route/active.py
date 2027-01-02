@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 from .model import RouteMatch
+from ..traffic_side import TrafficSide
 
 if TYPE_CHECKING:
     from lanelet2.core import LaneletMap
@@ -280,6 +281,19 @@ def map_features() -> "MapFeatures":
     from ..coordinate.map_manager import MapManager  # noqa: PLC0415
 
     return MapManager.get_instance().features
+
+
+def map_driving_side() -> TrafficSide:
+    """The side opposite traffic keeps to on the loaded map, as a
+    :class:`~..traffic_side.TrafficSide`: :func:`map_traffic_side`, and
+    right-hand traffic (OpenDRIVE's default, :attr:`TrafficSide.LEFT
+    <..traffic_side.TrafficSide.LEFT>`) where the map does not tell it.
+
+    What the framework reads a map's driving side by wherever the side must
+    be known, one reading for every map: never the OpenDRIVE's ``rule``,
+    which roadgen writes from the same reading of the Lanelet2 map."""
+    side = map_traffic_side()
+    return TrafficSide.LEFT if side is None else TrafficSide.of(side)
 
 
 def map_traffic_side() -> Optional[str]:

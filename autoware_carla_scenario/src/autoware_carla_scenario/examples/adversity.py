@@ -68,9 +68,8 @@ from autoware_carla_scenario import (
     VehicleEntity,
     VehicleEntityConfig,
     snap_to_carla_road,
-    to_opendrive,
 )
-from autoware_carla_scenario.coordinate import road_traffic_rule
+from autoware_carla_scenario.route.active import map_driving_side
 
 from .configs import ADVERSITY_KINDS, ADVERSITY_VEHICLE_KINDS, AdversityConfig
 from .pedestrian_dart_out import kerb_pose, walker_spawn_transform
@@ -226,7 +225,7 @@ class AdversityScenario(BaseScenario):
         kerb = kerb_pose(
             on_lanelet,
             cfg.npc_offset_m,
-            road_traffic_rule(to_opendrive(on_lanelet).road_id),
+            map_driving_side().opendrive_rule,
         )
         pedestrian = PedestrianEntity(
             PedestrianEntityConfig(

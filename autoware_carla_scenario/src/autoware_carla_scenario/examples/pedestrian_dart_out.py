@@ -47,7 +47,8 @@ from autoware_carla_scenario import (
     WalkStraightAction,
     to_carla_world,
 )
-from autoware_carla_scenario.coordinate import lanelet_length, road_traffic_rule
+from autoware_carla_scenario.coordinate import lanelet_length
+from autoware_carla_scenario.route.active import map_driving_side
 from autoware_carla_scenario.traffic_side import SideByTraffic, TrafficSide
 
 from .configs import DART_OUT_PASS_RADIUS_M, PedestrianDartOutConfig
@@ -158,7 +159,7 @@ class PedestrianDartOutScenario(BaseScenario):
         # An ego that plans its own route is sent past the crossing.
         if self.goal_pose is None:
             self.goal_pose = beyond
-        od_spawn = self._setup_ego_spawn()
+        self._setup_ego_spawn()
 
         self.register_init(
             TrafficSignalAction(
@@ -172,7 +173,7 @@ class PedestrianDartOutScenario(BaseScenario):
         kerb = kerb_pose(
             Lanelet2Pose(lanelet_id=spawn.lanelet_id, s=crossing_s),
             cfg.pedestrian_offset_m,
-            road_traffic_rule(od_spawn.road_id),
+            map_driving_side().opendrive_rule,
         )
         pedestrian = PedestrianEntity(
             PedestrianEntityConfig(

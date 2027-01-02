@@ -400,9 +400,12 @@ comfort bounds allow where a cut-in leaves it short (off by default;
 `{"config": {"driving_side": "left"}}` drives as traffic keeping left: a right
 turn gives way to oncoming traffic, and a left turn, on the kerb side, to
 none; `"right"` the mirror. Unset (`null`, the default) it is the side the
-map says, and the right where nothing says -- no map, or an OpenDRIVE whose
-roads say no `rule` (the standard's default is right-hand traffic). Set it
-where the map set's OpenDRIVE does not tell the map's side
+map set's Lanelet2 map says by the bounds its two-way roads' opposite lanes
+share (a bound both lanes keep on their left: right-hand traffic; on their
+right: left-hand traffic), as roadgen reads it when it writes the OpenDRIVE's
+`rule`; and the right where nothing says -- no map, or no two-way road
+sharing a bound (OpenDRIVE's default is right-hand traffic). Set it where the
+map does not tell its side
 ([docs/RULES.md](docs/RULES.md), `yield_at_crosswalk`).
 
 Without a simulator, against carla_driver_interface's fake straight road:

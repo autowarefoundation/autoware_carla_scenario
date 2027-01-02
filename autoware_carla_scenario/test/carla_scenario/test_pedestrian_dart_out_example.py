@@ -102,11 +102,8 @@ def _road_lanelets_at(pose: Any) -> list[int]:
 def test_the_fixed_case_puts_the_pedestrian_off_the_road(nishishinjuku: None) -> None:
     from dataclasses import replace
 
-    from autoware_carla_scenario.coordinate import (
-        Lanelet2Pose,
-        road_traffic_rule,
-        to_opendrive,
-    )
+    from autoware_carla_scenario.coordinate import Lanelet2Pose
+    from autoware_carla_scenario.route.active import map_driving_side
 
     cfg = run._compose_config("pedestrian_dart_out/pedestrian_dart_out", [])
     spawn = Lanelet2Pose(
@@ -116,7 +113,8 @@ def test_the_fixed_case_puts_the_pedestrian_off_the_road(nishishinjuku: None) ->
         pedestrian_ahead_m=float(cfg.scenario.pedestrian_ahead_m),
         pedestrian_offset_m=float(cfg.scenario.pedestrian_offset_m),
     )
-    rule = road_traffic_rule(to_opendrive(spawn).road_id)
+    # The map's driving side, read off its Lanelet2 map as roadgen reads it.
+    rule = map_driving_side().opendrive_rule
     assert rule == "LHT"
 
     kerb = kerb_pose(

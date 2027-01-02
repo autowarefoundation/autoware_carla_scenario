@@ -2,8 +2,8 @@
 """Giving way to oncoming traffic only on the turn across it, by the side
 traffic keeps to (``driving_side``; ``core/src/oncoming.rs``), on the
 nishishinjuku fixture map (``data/nishishinjuku.osm``, keep-left): a step of
-the policy as a run drives it, its map set the Lanelet2 map and the
-OpenDRIVE it is said to be converted from.
+the policy as a run drives it, its map set the Lanelet2 map, whose two-way
+roads say which side traffic keeps to.
 
 The ego is 15 m before the junction at 4 m/s, along its lanelets' centrelines;
 an oncoming car 10 m before the end of its lane at 10 m/s (#4413).
@@ -16,6 +16,7 @@ import logging
 import math
 from functools import lru_cache
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -33,25 +34,23 @@ from carla_driver_interface.protocol import Pose as PoseProto
 from carla_driver_interface.protocol import Quat as QuatProto
 
 from stl_driver.config import config_from_mapping
-from stl_driver.lanelet2_osm import read_osm
+from stl_driver.lanelet2_osm import driving_side, read_osm
 from stl_driver.policy import EgoPolicy, _driving_side_of, _map_driving_side
 from stl_driver.stop_lines import _Graph, _Map
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 OSM = DATA / "nishishinjuku.osm"
-XODR = DATA / "nishishinjuku_carla.xodr"
 TIME_NOW_US = 1_700_000_000_000_000
 
 
 class _MapSet:
     """A map set's Lanelet2 map (``MapFiles``), that cannot say where the
-    road is, and the OpenDRIVE it was converted from (``None``: it names none)."""
+    road is."""
 
     format = "lanelet2"
 
-    def __init__(self, opendrive_path: Path | None) -> None:
-        self.path = OSM
-        self.opendrive_path = opendrive_path
+    def __init__(self, path: Path = OSM) -> None:
+        self.path = path
 
     def drivable_extent(self, *_: object) -> None:
         raise ValueError("this map set does not say where the road is")
@@ -90,11 +89,12 @@ def _turn_step(
     lanelets: tuple[int, int, int],
     oncoming: int | tuple[int, ...],
     policy: EgoPolicy,
-    opendrive_path: Path | None = XODR,
+    map_says: bool = True,
 ) -> dict[str, float]:
     """The debug scalars of one step: the ego 15 m before turning from
     ``lanelets[0]`` through ``lanelets[1]`` onto ``lanelets[2]``, a car on
-    ``oncoming`` 10 m before its end at 10 m/s."""
+    ``oncoming`` 10 m before its end at 10 m/s. Unless ``map_says``, the map
+    does not say which side traffic keeps to."""
     before, turn, after = (_centreline(k) for k in lanelets)
     route_local = np.vstack([before, turn[1:], after[1:]])
     ego, yaw = _back(before, 15.0)
@@ -135,8 +135,11 @@ def _turn_step(
         time_query_us=TIME_NOW_US + 100_000,
         renderer_data=data,
     )
-    ctx = dataclasses.replace(ctx, map=_MapSet(opendrive_path))
-    return policy.drive(ctx).debug_scalars
+    ctx = dataclasses.replace(ctx, map=_MapSet())
+    if map_says:
+        return policy.drive(ctx).debug_scalars
+    with patch("stl_driver.policy._map_driving_side", return_value=None):
+        return policy.drive(ctx).debug_scalars
 
 
 def _yields(scalars: dict[str, float]) -> bool:
@@ -159,20 +162,23 @@ def by_the_map() -> EgoPolicy:
     return EgoPolicy()
 
 
-def test_the_fixture_map_keeps_left_by_its_opendrive():
-    assert _driving_side_of(str(XODR)) == "left"
-    # No map, or a map set that names no OpenDRIVE: nothing says.
+def test_the_fixture_map_keeps_left_by_its_two_way_roads():
+    assert _driving_side_of(str(OSM)) == "left"
+    assert _map_driving_side(_MapSet()) == "left"
+    # No map, or a map that is no Lanelet2 map: nothing says.
     assert _map_driving_side(None) is None
-    assert _map_driving_side(_MapSet(None)) is None
+    other = _MapSet()
+    other.format = "opendrive"
+    assert _map_driving_side(other) is None
 
 
 def test_a_kerb_side_left_turn_gives_way_to_no_oncoming_car(by_the_map):
     """#4413: keeping left, an oncoming car that may turn right into the
     exit of the ego's left turn turns across it and gives way to it."""
     assert not _yields(_turn_step(*KERB_SIDE_LEFT, by_the_map))
-    # Keeping left by the setting, the map naming no OpenDRIVE.
+    # Keeping left by the setting, the map not saying.
     keep_left = EgoPolicy(config=config_from_mapping({"driving_side": "left"}))
-    assert not _yields(_turn_step(*KERB_SIDE_LEFT, keep_left, opendrive_path=None))
+    assert not _yields(_turn_step(*KERB_SIDE_LEFT, keep_left, map_says=False))
 
 
 @pytest.mark.parametrize("turn", [ACROSS_RIGHT, OFFSET_RIGHT])
@@ -181,37 +187,62 @@ def test_a_right_turn_across_oncoming_traffic_still_gives_way(by_the_map, turn):
     assert scalars["oncoming_yielding_to"] == 1.0
     assert scalars["crosswalk_active"] == 1.0
     keep_left = EgoPolicy(config=config_from_mapping({"driving_side": "left"}))
-    assert _yields(_turn_step(*turn, keep_left, opendrive_path=None))
+    assert _yields(_turn_step(*turn, keep_left, map_says=False))
 
 
 def test_traffic_keeps_right_where_nothing_says_otherwise_and_the_rule_mirrors():
     """Without a map to say, traffic keeps right (CARLA's towns): the left
     turn is the one across, and the right turn the kerb-side one. The setting
     wins over the map."""
-    for policy, opendrive_path in [
-        (EgoPolicy(), None),
-        (EgoPolicy(config=config_from_mapping({"driving_side": "right"})), XODR),
+    for policy, map_says in [
+        (EgoPolicy(), False),
+        (EgoPolicy(config=config_from_mapping({"driving_side": "right"})), True),
     ]:
-        assert _yields(_turn_step(*KERB_SIDE_LEFT, policy, opendrive_path))
-        assert not _yields(_turn_step(*ACROSS_RIGHT, policy, opendrive_path))
+        assert _yields(_turn_step(*KERB_SIDE_LEFT, policy, map_says))
+        assert not _yields(_turn_step(*ACROSS_RIGHT, policy, map_says))
 
 
-def test_the_side_of_an_opendrive_is_that_of_most_of_its_roads(tmp_path, caplog):
-    def written(name: str, roads: str) -> str:
-        path = tmp_path / name
-        path.write_text(f'<?xml version="1.0"?><OpenDRIVE>{roads}</OpenDRIVE>')
-        return str(path)
-
-    # A road without a rule keeps right, the standard's default.
-    assert (
-        _driving_side_of(written("rht.xodr", '<road id="1"/><road id="2" rule="RHT"/>')) == "right"
+def _osm(tmp_path: Path, name: str, lanelets: list[tuple[str, str, str]]) -> str:
+    """A Lanelet2 file of *lanelets*, each ``(subtype, left way, right way)``,
+    over ways ``a``..``d``: four parallel lines of two nodes each."""
+    nodes = "".join(f'<node id="{k}" lat="0" lon="0"/>' for k in range(1, 9))
+    ways = "".join(
+        f'<way id="{w}"><nd ref="{2 * k + 1}"/><nd ref="{2 * k + 2}"/></way>'
+        for k, w in enumerate("1234")
     )
-    left = '<road id="1" rule="LHT"/><road id="2" rule="LHT"/><road id="3"/>'
-    assert _driving_side_of(written("lht.xodr", left)) == "left"
-    assert _driving_side_of(written("even.xodr", '<road id="1" rule="LHT"/><road id="2"/>')) is None
-    assert _driving_side_of(written("none.xodr", "")) is None
+    relations = "".join(
+        f'<relation id="{100 + k}"><member type="way" ref="{left}" role="left"/>'
+        f'<member type="way" ref="{right}" role="right"/>'
+        f'<tag k="type" v="lanelet"/><tag k="subtype" v="{subtype}"/></relation>'
+        for k, (subtype, left, right) in enumerate(lanelets)
+    )
+    path = tmp_path / name
+    path.write_text(f'<?xml version="1.0"?><osm>{nodes}{ways}{relations}</osm>')
+    return str(path)
+
+
+def test_the_side_of_a_lanelet2_map_is_that_of_its_shared_bounds(tmp_path, caplog):
+    # Two lanes sharing way 2 as both their lefts: traffic keeps right.
+    keep_right = _osm(tmp_path, "rht.osm", [("road", "2", "1"), ("road", "2", "3")])
+    assert driving_side(read_osm(keep_right)) == "right"
+    # As both their rights: it keeps left.
+    keep_left = _osm(tmp_path, "lht.osm", [("road", "1", "2"), ("road", "3", "2")])
+    assert driving_side(read_osm(keep_left)) == "left"
+    # Lanes one way only (a left bound one's right): nothing says.
+    one_way = _osm(tmp_path, "one.osm", [("road", "2", "1"), ("road", "3", "2")])
+    assert driving_side(read_osm(one_way)) is None
+    # Nor do two crosswalks, which are no road's lanes.
+    walks = _osm(tmp_path, "walk.osm", [("crosswalk", "1", "2"), ("crosswalk", "3", "2")])
+    assert driving_side(read_osm(walks)) is None
+    # As many bounds each way: nothing says.
+    even = _osm(
+        tmp_path,
+        "even.osm",
+        [("road", "2", "1"), ("road", "2", "3"), ("road", "1", "4"), ("road", "3", "4")],
+    )
+    assert driving_side(read_osm(even)) is None
     # One that cannot be read says nothing, and is warned of once.
-    missing = _MapSet(tmp_path / "missing.xodr")
+    missing = _MapSet(tmp_path / "missing.osm")
     with caplog.at_level(logging.WARNING, logger="stl_driver.policy"):
         assert _map_driving_side(missing) is None
         assert _map_driving_side(missing) is None

@@ -108,6 +108,13 @@ class TrafficSide(Enum):
         return cls.RIGHT if rule == "LHT" else cls.LEFT
 
     @property
+    def opendrive_rule(self) -> str:
+        """This side as an OpenDRIVE road's ``rule``: ``"RHT"`` for
+        :attr:`LEFT`, ``"LHT"`` for :attr:`RIGHT`
+        (:meth:`from_opendrive_rule`'s inverse)."""
+        return "RHT" if self is TrafficSide.LEFT else "LHT"
+
+    @property
     def side(self) -> Side:
         """This side as ``"left"`` or ``"right"``."""
         return "left" if self is TrafficSide.LEFT else "right"

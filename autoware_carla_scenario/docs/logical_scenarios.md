@@ -3003,11 +3003,16 @@ them to `left` or `right` where the thing is placed:
 The side is read lane by lane: `opposite` is the side the opposite road is
 on abreast of the point ([Opposite lanes](#opposite-lanes)), `kerb` the
 other. On a lane with no opposite road beside it (a one-way road) or on a
-junction lanelet, the map's traffic side says: the side most of the map's
-two-way road lanelets (outside junctions) have their opposite lane on --
-asked in id order, until one side leads by **20** or every lanelet has
-answered. A map with no two-way road cannot tell, and refuses the
-placement. `left` and `right` keep their meaning.
+junction lanelet, the map's traffic side says. It is read off the bounds
+the opposite lanes of the map's two-way roads share, as roadgen reads a
+Lanelet2 map's handedness and writes it as its OpenDRIVE roads' `rule`: a
+bound that is the left bound of both lanes says right-hand traffic, one that
+is the right bound of both says left-hand traffic, and the side more bounds
+say is the map's. Where no two lanes share a bound, or as many say each
+side, it is the side most of the map's two-way road lanelets (outside
+junctions) have their opposite lane on -- asked in id order, until one side
+leads by **20** or every lanelet has answered. A map with no two-way road
+cannot tell, and refuses the placement. `left` and `right` keep their meaning.
 
 They are taken by a `roadside` route vertex's `side` (`kerb` is beyond the
 kerb past the lanes beside the route; `opposite` past the opposite road), a
