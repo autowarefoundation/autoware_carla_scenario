@@ -877,7 +877,16 @@ So the distance is measured to the stop lines on the lanes the walk went down --
 ego's own -- and to all of the light's only when none of them is on those lanes, or
 no walk ran (a zero sight distance) (#2477).
 
-The walk ends at a junction, or at `traffic_light_sight_distance_m`. A road that
+The walk ends at a junction, or at `traffic_light_sight_distance_m` -- but not at a
+junction where no light stops the ego when its route runs through it. Along the
+route's roads the walk goes on through such a junction, the way the route takes, up to
+the sight distance, and finds the next light as CARLA assigns it: to the lanes its
+OpenDRIVE signal stands on, whatever junctions lie before them. A map converted from
+Lanelet2 can have a junction a metre long a few metres before a signalised stop line;
+a walk that stopped there found the light only once past it, too late to stop for a
+red. Inside a junction the walk went through this way the light ahead still governs,
+as no line was crossed to enter it. Without a route the walk stops at the first
+junction, which way the ego takes through it unknown. A road that
 never reaches a junction ends it too: a closed loop when the walk comes back to
 where it has been, and any road after 10 000 steps of `route_resolution_m` (at
 least a metre each). So `traffic_light_sight_distance_m: .inf` -- every lane up

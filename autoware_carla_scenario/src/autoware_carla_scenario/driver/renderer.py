@@ -35,6 +35,7 @@ from typing import (
     NamedTuple,
     Optional,
     Sequence,
+    Set,
     Tuple,
     cast,
 )
@@ -185,6 +186,18 @@ class RendererDataBuilder:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    @property
+    def route_roads(self) -> Optional[Set[str]]:
+        """The OpenDRIVE roads of the ego's route outside its junctions, or
+        ``None`` for none: which way the light that governs the ego is looked
+        for through a junction, and past it (:attr:`StopLines.route_roads
+        <autoware_carla_scenario.driver.stop_lines.StopLines.route_roads>`)."""
+        return self._stop_lines.route_roads
+
+    @route_roads.setter
+    def route_roads(self, roads: Optional[Set[str]]) -> None:
+        self._stop_lines.route_roads = roads
 
     def reset(self) -> None:
         """Forget where every walker stood (the session ended), so no

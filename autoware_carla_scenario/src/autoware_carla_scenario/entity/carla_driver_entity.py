@@ -1591,6 +1591,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             from ..t4_scene.decisions import scene_anchor_ns  # noqa: PLC0415
 
             anchor_ns = scene_anchor_ns(scene)
+        # The route's roads, which the light governing the ego is looked for
+        # along through a junction: routed afresh, they change.
+        self._renderer.route_roads = self._route_roads
         payload = self._renderer.build(
             self._sim_time_us,
             observation.pose,

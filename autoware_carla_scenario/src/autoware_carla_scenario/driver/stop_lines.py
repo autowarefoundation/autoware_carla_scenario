@@ -20,7 +20,16 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple, cast
+from typing import (
+    TYPE_CHECKING,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    cast,
+)
 
 import numpy as np
 import numpy.typing as npt
@@ -28,7 +37,7 @@ import numpy.typing as npt
 from ..kinematics.angle import normalize_angle_rad
 from .base import DriverClientConfig
 from .geometry import Pose
-from .observation import to_local_pose
+from .observation import _leads_onto, _on_the_route_through_a_junction, to_local_pose
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -91,6 +100,14 @@ def _lane_key(waypoint: "carla.Waypoint") -> Tuple[int, Optional[int], int]:
     )
 
 
+def _join(lanes: List[Tuple[int, int]], stretch: List[Tuple[int, int]]) -> None:
+    """Add *stretch*'s lanes to *lanes*, the lane where one stretch ends and
+    the next begins once."""
+    for lane in stretch:
+        if not lanes or lane != lanes[-1]:
+            lanes.append(lane)
+
+
 def _mouth_frame(mouth: "carla.Waypoint") -> Tuple[Pose, float]:
     """The frame a light's stop points are matched to *mouth* in
     (:meth:`StopLines.lights_at_mouth`): the local frame into *mouth*'s, and
@@ -144,6 +161,12 @@ class StopLines:
     _light_stops: Dict[int, List["carla.Waypoint"]]
     _lanes: List[Tuple[int, int]]
     _mouth: Optional["carla.Waypoint"]
+    _through: Set[Tuple[int, int]]
+    route_roads: Optional[Set[str]]
+    """The OpenDRIVE roads the ego's route runs on outside its junctions
+    (:func:`~autoware_carla_scenario.coordinate.route_road_ids`), which say
+    which way the walk goes through a junction and whether it goes on past
+    one (:meth:`governing_light`); ``None``, or empty, for no route."""
 
     def __init__(
         self,
@@ -163,6 +186,8 @@ class StopLines:
         self._light_stops = {}
         self._lanes = []
         self._mouth = None
+        self._through = set()
+        self.route_roads = None
 
     def governing_light(
         self, ego_pose: Pose
@@ -186,12 +211,27 @@ class StopLines:
         stop line meets the junction where the walk did, pointing the way the
         ego's lane does, governs us (:meth:`lights_at_mouth`).
 
+        A junction where no light stops the ego is no place to stop looking
+        when the ego's route runs through it (:attr:`route_roads`): the walk
+        goes on through it, along the route, up to the sight distance, and the
+        light of the next junction, and its stop line, are found from as far
+        back as any other -- as CARLA has it, a light governs the lanes its
+        OpenDRIVE signal stands on, whatever junctions lie before them.  A map
+        converted from Lanelet2 can have a junction of a metre's length a few
+        metres before a signalised stop line; stopping at it, the walk would
+        find the light only once past it, too late to stop for a red.
+        Without a route the walk stops at the first junction, as it always
+        has: which way the ego takes through it is not known.
+
         Inside a junction nothing governs us: having crossed the line, the
         thing to do is clear the box.  Reading a light there is an active
         hazard, since a trigger volume reaches past its own line and a junction
         has four of them -- a vehicle in the middle can stand in the volume of
         a light governing traffic that crosses its path, and be told to stop
-        where stopping is worst.
+        where stopping is worst.  A junction a walk went through, as above, is
+        the exception: no light stopped the ego at it, there is no line behind
+        to have crossed, and the walk goes on from the ego's lane through it
+        -- a light found ahead governs, else none, never the trigger volume.
 
         Returns:
             ``(decided, light)``: ``decided`` is true when the walk answers --
@@ -206,20 +246,41 @@ class StopLines:
         self._lanes = []
         if self._config.traffic_light_sight_distance_m > 0.0:
             waypoint = self.ego_waypoint()
-            if waypoint is not None and waypoint.is_junction:
+            inside = waypoint is not None and waypoint.is_junction
+            if inside and not self._walked_through(waypoint):
                 return True, None
-            lanes = self.lanes_ahead(self._config.traffic_light_sight_distance_m)
-            self._lanes = lanes
-            light = self.nearest_light_ahead(lanes, ego_pose)
-            if light is None and self._mouth is not None:
-                light = self.nearest_of(self.lights_at_mouth(self._mouth), ego_pose)
-            if light is not None:
-                return True, light
+            lanes: List[Tuple[int, int]] = []
+            sight = self._config.traffic_light_sight_distance_m
+            for stretch, mouth in self._walk(sight):
+                _join(lanes, stretch)
+                self._lanes = list(lanes)
+                light = self.nearest_light_ahead(lanes, ego_pose)
+                if light is None and mouth is not None:
+                    light = self.nearest_of(self.lights_at_mouth(mouth), ego_pose)
+                if light is not None:
+                    return True, light
+            if inside:
+                return True, None
         return False, None
 
     def ego_waypoint(self) -> Optional["carla.Waypoint"]:
         """Where the ego sits on the lane graph, or ``None`` if nowhere."""
         return self._map.get_waypoint(self._ego.get_location(), project_to_road=True)
+
+    def _walked_through(self, waypoint: "carla.Waypoint") -> bool:
+        """Whether the ego, at *waypoint* inside a junction, is on a lane of it
+        that an earlier walk went through (:meth:`governing_light`): placed on
+        the junction's lane onto the route, as the road ahead sent to the
+        policy places it."""
+        if not self.route_roads or not self._through:
+            return False
+        on_route = _on_the_route_through_a_junction(
+            waypoint,
+            self._ego,
+            self.route_roads,
+            self._config.traffic_light_sight_distance_m,
+        )
+        return (on_route.road_id, on_route.lane_id) in self._through
 
     def lanes_ahead(self, distance_m: float) -> List[Tuple[int, int]]:
         """``(road_id, lane_id)`` of the lanes up to the next junction.
@@ -229,6 +290,9 @@ class StopLines:
         it needs to know.  The walk stops at the junction it reaches -- the
         lane at the mouth may still carry the line, but nothing past it is ours
         to obey yet -- and reports nothing once the ego is already inside one.
+        With :attr:`route_roads`, it goes on through each junction onto the
+        route, up to *distance_m*: :meth:`governing_light` stops it at the
+        first of them where a light stops the ego, this walk at none.
 
         A road that never reaches a junction ends the walk too, even with an
         unlimited *distance_m*: on a closed loop, where the walk comes back to a
@@ -236,13 +300,36 @@ class StopLines:
         same step of ``s``), and after :data:`_MAX_LANE_WALK_STEPS` steps
         whatever the road.
         """
+        lanes: List[Tuple[int, int]] = []
+        for stretch, _ in self._walk(distance_m, from_a_junction=False):
+            _join(lanes, stretch)
+        return lanes
+
+    def _walk(
+        self, distance_m: float, from_a_junction: bool = True
+    ) -> Iterator[Tuple[List[Tuple[int, int]], Optional["carla.Waypoint"]]]:
+        """:meth:`lanes_ahead`'s walk, a stretch at a time: the lanes walked
+        up to each junction it meets, with the waypoint where it met it, and
+        up to where it ends, with ``None``.  :attr:`_mouth` is the last
+        junction it met, or ``None``.  It goes on past a junction, when asked
+        for the next stretch,
+        only into one that leads onto :attr:`route_roads`; the junction's lanes
+        it walks are kept (:meth:`_walked_through`).  With *from_a_junction*,
+        it starts from the ego inside a junction as well, on its lane onto the
+        route."""
         self._mouth = None
         waypoint = self.ego_waypoint()
-        if waypoint is None or waypoint.is_junction:
-            return []
+        if waypoint is None or (waypoint.is_junction and not from_a_junction):
+            return
+        roads = self.route_roads
+        in_junction = bool(waypoint.is_junction)
+        if in_junction and roads:
+            waypoint = _on_the_route_through_a_junction(
+                waypoint, self._ego, roads, distance_m
+            )
 
         step = max(1.0, self._config.route_resolution_m)
-        lanes = [(waypoint.road_id, waypoint.lane_id)]
+        stretch = [(waypoint.road_id, waypoint.lane_id)]
         # Each step moves s along a lane by *step*, so a lap comes back to a
         # stretch of s already walked; the step just taken may share one.
         last = (
@@ -259,26 +346,39 @@ class StopLines:
             if not options:
                 break
             waypoint = options[0]
+            if roads and len(options) > 1:
+                for way in options:
+                    if _leads_onto(way, roads, step, distance_m - travelled):
+                        waypoint = way
+                        break
             travelled += step
             steps += 1
-            stretch = (
+            here = (
                 waypoint.road_id,
                 waypoint.section_id,
                 waypoint.lane_id,
                 int(waypoint.s // step),
             )
-            if stretch != last and stretch in walked:
+            if here != last and here in walked:
                 break
-            walked.add(stretch)
-            last = stretch
+            walked.add(here)
+            last = here
             lane = (waypoint.road_id, waypoint.lane_id)
-            if lane != lanes[-1]:
-                lanes.append(lane)
-            if waypoint.is_junction:
+            if not stretch or lane != stretch[-1]:
+                stretch.append(lane)
+            if waypoint.is_junction and not in_junction:
                 # Where the walk met the junction, for `lights_at_mouth`.
                 self._mouth = waypoint
-                break
-        return lanes
+                yield stretch, waypoint
+                if not roads or not _leads_onto(
+                    waypoint, roads, step, distance_m - travelled
+                ):
+                    return
+                stretch = []
+            in_junction = bool(waypoint.is_junction)
+            if in_junction:
+                self._through.add(lane)
+        yield stretch, None
 
     def nearest_light_ahead(
         self, lanes: List[Tuple[int, int]], ego_pose: Pose
