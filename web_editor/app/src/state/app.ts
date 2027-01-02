@@ -194,13 +194,24 @@ export function select(selection: Selection): void {
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 function scheduleSave(): void {
+  keepSample();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 400);
 }
 
+/** The open draft was changed: if it was the untouched starter, it is now a
+ *  draft of the user's. */
+function keepSample(): void {
+  const { draft } = app.get();
+  if (!draft?.sample) return;
+  const { sample: _, ...mine } = draft;
+  app.set({ draft: mine });
+}
+
 export function saveNow(): void {
   const { draft, doc } = app.get();
-  if (!draft || !doc) return;
+  // An untouched starter has nothing to save, and may have been replaced.
+  if (!draft || !doc || draft.sample) return;
   const meta: DraftMeta = {
     ...draft,
     name: doc.title || doc.id || draft.name,
@@ -226,6 +237,8 @@ export function onDraftClosed(fn: () => void): () => void {
   draftClosedListeners.add(fn);
   return () => draftClosedListeners.delete(fn);
 }
+
+const OPEN_DRAFT = "acs-editor.open";
 
 /** Open draft *id*; whether it could be read. */
 export function openDraft(id: string): boolean {
@@ -262,7 +275,8 @@ export function openDraft(id: string): boolean {
   });
   previewStore.set({ outcome: null, stale: false });
   try {
-    localStorage.setItem("acs-editor.last", id);
+    // This tab's, so a reload goes on with it and a new visit does not.
+    sessionStorage.setItem(OPEN_DRAFT, id);
   } catch {
     /* private mode */
   }
@@ -281,6 +295,7 @@ export function createDraft(
   doc: ScenarioDocument,
   mapSource?: MapSource | null,
   github?: GitHubSource,
+  sample = false,
 ): void {
   const normal = normaliseDocument(doc);
   syncLayout(normal);
@@ -290,6 +305,7 @@ export function createDraft(
     updatedAt: new Date().toISOString(),
     mapSource: mapSource === undefined ? mapSourceFor(normal) : mapSource,
     ...(github ? { github } : {}),
+    ...(sample ? { sample: true as const } : {}),
   };
   saveDraft(meta, { document: normal });
   app.set({ drafts: listDrafts() });
@@ -298,9 +314,9 @@ export function createDraft(
 
 /** Change draft *id*'s entry in the index, whether it is open or not. */
 export function updateDraftMeta(id: string, patch: Partial<DraftMeta>): void {
-  const { draft } = app.get();
-  if (draft?.id === id) {
-    app.set({ draft: { ...draft, ...patch } });
+  if (app.get().draft?.id === id) {
+    keepSample();
+    app.set({ draft: { ...app.get().draft!, ...patch } });
     saveNow();
     return;
   }
@@ -311,7 +327,10 @@ export function updateDraftMeta(id: string, patch: Partial<DraftMeta>): void {
 }
 
 export function newFromTemplate(name: "starter" | "blank"): void {
-  createDraft(template(name));
+  const sample = name === "starter";
+  // Untouched starters would only pile up, each of its own release.
+  if (sample) for (const d of listDrafts()) if (d.sample) deleteDraft(d.id);
+  createDraft(template(name), undefined, undefined, sample);
 }
 
 export function duplicateDraft(id: string): void {
@@ -381,7 +400,9 @@ export async function shareUrl(): Promise<string | null> {
   return url.toString();
 }
 
-/** Open the draft a shared URL carries, the last draft, or a new one. */
+/** Open the draft a shared URL carries; after a reload, the draft this tab had
+ *  open; else this release's starter, never a copy of an older one: the
+ *  user's drafts are in the Drafts menu. */
 export async function boot(): Promise<void> {
   app.set({ drafts: listDrafts() });
   const m = /[#&]doc=([\w-]+)/.exec(location.hash);
@@ -401,16 +422,17 @@ export async function boot(): Promise<void> {
       );
     }
   }
-  let last: string | null = null;
+  let open: string | null = null;
   try {
-    last = localStorage.getItem("acs-editor.last");
+    open = sessionStorage.getItem(OPEN_DRAFT);
   } catch {
-    last = null;
+    /* private mode */
   }
-  const drafts = listDrafts();
-  const pick = drafts.find((d) => d.id === last) ?? drafts[0];
-  if (pick && openDraft(pick.id)) return;
+  const drafts = listDrafts().filter((d) => !d.sample);
+  if (open && drafts.some((d) => d.id === open) && openDraft(open)) return;
   newFromTemplate("starter");
+  if (drafts.length && !app.get().toast)
+    toast("This is the sample scenario. Your drafts are in the menu at its name, top left");
 }
 
 // --- Map --------------------------------------------------------------------------
