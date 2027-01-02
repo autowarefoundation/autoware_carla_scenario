@@ -1212,7 +1212,7 @@ def _set_up(
     monkeypatch.setattr(
         module,
         "EntityLanePositionCondition",
-        lambda entity, pose, label: AlwaysTrueCondition(label=label),
+        lambda entity, pose, label, **_: AlwaysTrueCondition(label=label),
     )
     scenario = scenario_cls(
         EgoConfig(SpawnPointIndex(0)), Lanelet2Pose(lanelet_id=242, s=25.0), config

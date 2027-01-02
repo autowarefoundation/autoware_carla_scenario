@@ -94,11 +94,16 @@ class ReachGoalScenario(BaseScenario):
             # resolves it.  Reducing it to a road here would assert only that
             # the ego reached the road, which is also true in the lane beside
             # the one the goal names.
+            # The ego is sent to the start of the last one, and may stop a
+            # little short of it: its front bumper is on it by then, its
+            # centre may never be.
+            last = lanelet_id == cfg.goal_lanelet_ids[-1]
             stickies.append(
                 StickyCondition(
                     EntityLanePositionCondition(
                         EGO_ROLE_NAME,
                         Lanelet2Pose(lanelet_id=lanelet_id, s=0.0),
+                        reference_point="front_bumper" if last else "origin",
                         label=f"ego_on_lanelet_{lanelet_id}",
                     )
                 )
