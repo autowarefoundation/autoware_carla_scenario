@@ -21,7 +21,7 @@
 use crate::config::StlDriverConfig;
 use crate::frenet::{RouteTable, P2};
 use crate::geometry::Pose;
-use crate::hook::{time_to_cover, HookTurn};
+use crate::hook::{time_to_cover, Band, HookTurn};
 use crate::perception::{Actor, TrafficLight};
 
 /// What [`read_oncoming`] found, for the debug scalars: the road users it
@@ -46,8 +46,10 @@ pub struct OncomingReading {
 /// faster than `crosswalk.walking_mps`, and one of its ways along its lanes
 /// (`lanes`, in the rig's `local` frame; none, and it is not read) enters the
 /// band the ego's body sweeps through the junction -- where it drives, at its
-/// offset off the route `offset0_m`, out to half the ego's width and half the
-/// road user's either side -- before the ego's rear could be past where that
+/// offset off the route `offset0_m`, out to half the ego's width and half of
+/// what the road user's body covers across the route either side, its width
+/// and its length as its way runs at an angle to the route ([`Band`]) --
+/// before the ego's rear could be past where that
 /// way leaves the band, driving on from its speed at `limits.pace_accel_mps2`
 /// up to the speed the turn's cap is held at, or the target speed (as
 /// [`crate::hook::read_hook`]). It is taken to drive its way at the speed it
@@ -118,7 +120,7 @@ pub fn read_oncoming(
         {
             continue;
         }
-        let band = 0.5 * (limits.ego_width_m + actor.size_m[1]);
+        let band = Band::of(actor, offset0_m, limits.ego_width_m);
         let mut found: Option<(f64, f64)> = None;
         for way in ways {
             let rig: Vec<P2> = way
@@ -128,13 +130,9 @@ pub fn read_oncoming(
                     [q[0], q[1]]
                 })
                 .collect();
-            let Some(((in_m, ahead_m), out_m)) = lane_crossing(
-                table,
-                &rig,
-                (offset0_m, band),
-                turn.entry_m.max(front),
-                turn.exit_m,
-            ) else {
+            let Some(((in_m, ahead_m), out_m)) =
+                lane_crossing(table, &rig, band, turn.entry_m.max(front), turn.exit_m)
+            else {
                 continue;
             };
             // Already in its way, or too near to stop short of it: go on through.
@@ -175,9 +173,8 @@ pub fn read_oncoming(
 }
 
 /// Where a road user going along `way` (a polyline in the rig frame, from
-/// where it is) crosses the band `band_m` either side of where the ego
-/// drives, `offset_m` off the route (left positive), between stations
-/// `from_m` and `to_m`: the station it enters it at and how far along its way
+/// where it is) crosses the ego's `band`, between stations `from_m` and
+/// `to_m`, the band as wide at each point as the way runs there: the station it enters it at and how far along its way
 /// it goes to get there, and the station it leaves it at; `None` when it does
 /// not. Read station by station, where the route's normal there meets the
 /// way (the nearest such point along the way within the band); from `from_m`
@@ -185,7 +182,7 @@ pub fn read_oncoming(
 pub(crate) fn lane_crossing(
     table: &RouteTable,
     way: &[P2],
-    (offset_m, band_m): (f64, f64),
+    band: Band,
     from_m: f64,
     to_m: f64,
 ) -> Option<((f64, f64), f64)> {
@@ -218,7 +215,9 @@ pub(crate) fn lane_crossing(
             let u = fa / (fa - fb);
             let q = [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])];
             let across = (q[0] - p[0]) * n[0] + (q[1] - p[1]) * n[1];
-            if (across - offset_m).abs() <= band_m {
+            let length = arc[k + 1] - arc[k];
+            let heading = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+            if band.holds(across, heading, t) {
                 let along = arc[k] + u * (arc[k + 1] - arc[k]);
                 if ahead.is_none_or(|m| along < m) {
                     ahead = Some(along);
@@ -334,7 +333,7 @@ mod tests {
     #[test]
     fn an_oncoming_car_going_straight_is_yielded_to_short_of_its_lane() {
         // Its lane 3.5 m to the right; the turn meets it about x = 38.5.
-        let (stop, reading) = read_at(&[car(80.0, -3.5, -10.0)], 30.0, 2.0, None);
+        let (stop, reading) = read_at(&[car(80.0, -3.5, -10.0)], 26.0, 2.0, None);
         assert!(stop.active);
         assert_eq!(reading.yielding_to, 1);
         let config = capped();
@@ -344,19 +343,19 @@ mod tests {
 
     #[test]
     fn not_one_going_the_same_way_nor_far_off_nor_a_cyclist() {
-        assert!(!read_at(&[car(80.0, -3.5, 10.0)], 30.0, 2.0, None).0.active);
+        assert!(!read_at(&[car(80.0, -3.5, 10.0)], 26.0, 2.0, None).0.active);
         assert!(
-            !read_at(&[car(400.0, -3.5, -10.0)], 30.0, 2.0, None)
+            !read_at(&[car(400.0, -3.5, -10.0)], 26.0, 2.0, None)
                 .0
                 .active
         );
         let mut walker = car(80.0, -3.5, -5.0);
         walker.pedestrian = true;
-        assert!(!read_at(&[walker], 30.0, 2.0, None).0.active);
+        assert!(!read_at(&[walker], 26.0, 2.0, None).0.active);
         // A two-wheeler is given way to, as fast as the car.
         let mut rider = car(80.0, -3.5, -10.0);
         (rider.pedestrian, rider.two_wheeler) = (true, true);
-        assert!(read_at(&[rider], 30.0, 2.0, None).0.active);
+        assert!(read_at(&[rider], 26.0, 2.0, None).0.active);
     }
 
     #[test]
@@ -366,26 +365,26 @@ mod tests {
         // y = -3.5 before the junction, across the ego's turn.
         let truck = car(80.0, 6.0, -10.0);
         let bending = vec![vec![[80.0, 6.0], [50.0, 6.0], [40.0, -3.5], [0.0, -3.5]]];
-        let (stop, reading) = read_along(&[truck], &[bending], 30.0, 2.0, None);
+        let (stop, reading) = read_along(&[truck], &[bending], 26.0, 2.0, None);
         assert!(stop.active);
         assert_eq!(reading.yielding_to, 1);
         let straight = straight_lane(&truck);
-        assert!(!read_along(&[truck], &[straight], 30.0, 2.0, None).0.active);
+        assert!(!read_along(&[truck], &[straight], 26.0, 2.0, None).0.active);
         // No lane, no way to read: not yielded to.
-        assert!(!read_along(&[truck], &[vec![]], 30.0, 2.0, None).0.active);
+        assert!(!read_along(&[truck], &[vec![]], 26.0, 2.0, None).0.active);
     }
 
     #[test]
     fn the_front_stops_where_the_route_meets_its_band() {
         let config = capped();
         let actor = car(80.0, -3.5, -10.0);
-        let (stop, _) = read_at(&[actor], 30.0, 2.0, None);
-        let band = 0.5 * (config.limits.ego_width_m + 1.9);
+        let (stop, _) = read_at(&[actor], 26.0, 2.0, None);
+        let band = Band::of(&actor, 0.0, config.limits.ego_width_m);
         let ((in_m, _), _) = lane_crossing(
             &right_turn(),
             &straight_lane(&actor)[0],
-            (0.0, band),
-            30.0 + config.limits.ego_front_m(),
+            band,
+            RIGHT.entry_m,
             RIGHT.exit_m,
         )
         .unwrap();
@@ -400,6 +399,127 @@ mod tests {
         );
     }
 
+    /// Whether two boxes, each its centre, its heading (a unit vector) and
+    /// its length and width, overlap: separated along none of their sides'
+    /// normals.
+    fn overlap(a: (P2, P2, [f64; 2]), b: (P2, P2, [f64; 2])) -> bool {
+        let corners = |(c, h, [l, w]): (P2, P2, [f64; 2])| {
+            let n = [-h[1], h[0]];
+            [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)].map(|(i, j)| {
+                [
+                    c[0] + 0.5 * (i * l * h[0] + j * w * n[0]),
+                    c[1] + 0.5 * (i * l * h[1] + j * w * n[1]),
+                ]
+            })
+        };
+        let (ca, cb) = (corners(a), corners(b));
+        [a.1, [-a.1[1], a.1[0]], b.1, [-b.1[1], b.1[0]]]
+            .iter()
+            .all(|axis| {
+                let span = |box_: &[P2; 4]| {
+                    box_.iter()
+                        .map(|q| q[0] * axis[0] + q[1] * axis[1])
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                            (lo.min(v), hi.max(v))
+                        })
+                };
+                let ((a_lo, a_hi), (b_lo, b_hi)) = (span(&ca), span(&cb));
+                a_hi > b_lo && b_hi > a_lo
+            })
+    }
+
+    /// The ego's box standing with its front at `front_m` along the route,
+    /// laid along the route where its front is, as the band reads it.
+    fn ego_box(table: &RouteTable, front_m: f64, config: &StlDriverConfig) -> (P2, P2, [f64; 2]) {
+        let limits = &config.limits;
+        let (p, t, _) = table.lookup(front_m);
+        let half = 0.5 * limits.ego_length_m;
+        (
+            [p[0] - half * t[0], p[1] - half * t[1]],
+            t,
+            [limits.ego_length_m, limits.ego_width_m],
+        )
+    }
+
+    /// Whether `actor`, driven along its straight lane from where it is,
+    /// ever overlaps the ego standing with its front at `front_m`.
+    fn runs_into(actor: &Actor, front_m: f64) -> bool {
+        let table = right_turn();
+        let ego = ego_box(&table, front_m, &capped());
+        let [x, y, _] = actor.pose.position;
+        let heading = [actor.velocity_mps[0].signum(), 0.0];
+        (0..4000).any(|i| {
+            let c = [x + heading[0] * i as f64 * 0.02, y];
+            overlap(ego, (c, heading, actor.size_m))
+        })
+    }
+
+    #[test]
+    fn a_long_truck_skewed_to_the_route_is_yielded_to_where_its_body_reaches() {
+        // An 8 m truck on the oncoming lane: where the ego would stop, the
+        // turn runs some 25 degrees off it, and the truck's length reaches
+        // about 1.7 m across the route where its width alone reaches 1.1 m.
+        let config = capped();
+        let mut truck = car(80.0, -3.5, -10.0);
+        truck.size_m = [8.2, 2.5];
+        let (stop, reading) = read_at(&[truck], 26.0, 2.0, None);
+        assert!(stop.active);
+        assert_eq!(reading.yielding_to, 1);
+        let front = stop.stop_station_m + config.limits.ego_front_m();
+        // Its width alone: the band before, as with its heading unknown.
+        let width_only = Band {
+            any_heading: true,
+            ..Band::of(&truck, 0.0, config.limits.ego_width_m)
+        };
+        let ((before, _), _) = lane_crossing(
+            &right_turn(),
+            &straight_lane(&truck)[0],
+            width_only,
+            RIGHT.entry_m,
+            RIGHT.exit_m,
+        )
+        .unwrap();
+        assert!(front < before - 0.5, "front {front}, before {before}");
+        // Stopped where its width alone reads clear, the ego stands in the
+        // truck's way; where its body reaches, it does not.
+        assert!(runs_into(&truck, before));
+        assert!(!runs_into(&truck, front), "front {front}");
+    }
+
+    #[test]
+    fn a_road_user_whose_way_runs_along_the_route_reads_its_width_alone() {
+        // Along the route, or straight against it, a body covers its width
+        // across it, however long it is.
+        let mut truck = car(80.0, -3.5, -10.0);
+        truck.size_m = [12.0, 2.5];
+        let band = Band::of(&truck, 0.0, 2.0);
+        for u in [[1.0, 0.0], [-1.0, 0.0]] {
+            assert!((band.half_m(u, [1.0, 0.0]) - 0.5 * (2.0 + 2.5)).abs() < 1e-12);
+        }
+        // Square across it, its length.
+        assert!((band.half_m([0.0, 1.0], [1.0, 0.0]) - 0.5 * (2.0 + 12.0)).abs() < 1e-12);
+        // Its heading unknown, its size the square that covers it at any
+        // heading: that square's side, at any angle.
+        let square = Band {
+            any_heading: true,
+            length_m: 12.0,
+            width_m: 12.0,
+            ..band
+        };
+        assert!((square.half_m([0.6, 0.8], [1.0, 0.0]) - 0.5 * (2.0 + 12.0)).abs() < 1e-12);
+        // A way beside a straight route reads the same band as before.
+        let straight = RouteTable::build(
+            &(0..120).map(|i| [i as f64, 0.0]).collect::<Vec<_>>(),
+            1.0,
+            119.0,
+            0.0,
+        )
+        .unwrap();
+        let beside = |y: f64| lane_crossing(&straight, &[[80.0, y], [0.0, y]], band, 10.0, 60.0);
+        assert!(beside(-2.25).is_some());
+        assert!(beside(-2.26).is_none());
+    }
+
     #[test]
     fn not_once_in_its_way_nor_too_near_to_stop_short_of_it() {
         // Front past where its way enters the band: going on through.
@@ -410,7 +530,7 @@ mod tests {
 
     #[test]
     fn one_given_way_to_is_let_by_while_it_comes() {
-        let (stop, _) = read_at(&[car(80.0, -3.5, -10.0)], 30.0, 2.0, None);
+        let (stop, _) = read_at(&[car(80.0, -3.5, -10.0)], 26.0, 2.0, None);
         // Slowed to 3 m/s far off: would no longer arrive first, still waited for.
         let (held, _) = read_at(&[car(150.0, -3.5, -3.0)], 31.0, 0.0, Some(&stop));
         assert!(held.active);
@@ -446,7 +566,7 @@ mod tests {
         config
     }
 
-    /// `read_oncoming` at station 30 and 2 m/s, for `config`, the map saying
+    /// `read_oncoming` at station 26 (4 m short of the junction) and 2 m/s, for `config`, the map saying
     /// `map_side`.
     fn read_turn(
         actors: &[Actor],
@@ -460,7 +580,7 @@ mod tests {
             lanes,
             &origin(),
             &table,
-            30.0,
+            26.0,
             0.0,
             Some(turn),
             map_side,

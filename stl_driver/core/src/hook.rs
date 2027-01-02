@@ -27,6 +27,54 @@ pub struct HookTurn {
     pub side: f64,
 }
 
+/// The band the ego's body sweeps along its route, as a road user crossing
+/// it reads it: where the ego drives, `offset_m` off the route (left
+/// positive), out to half the ego's width and, at each station, half of what
+/// the road user's body covers across the route there, either side.
+///
+/// A road user `length_m` long and `width_m` wide whose way runs at θ to the
+/// route covers `W |cos θ| + L |sin θ|` across it: its width where the two
+/// run alike, its length where it crosses square. With its heading unknown
+/// (`any_heading`: [`Actor::heading_unknown`], its size the square that
+/// covers it at any heading) it covers its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Band {
+    pub offset_m: f64,
+    pub ego_half_m: f64,
+    pub length_m: f64,
+    pub width_m: f64,
+    pub any_heading: bool,
+}
+
+impl Band {
+    /// The band `actor` reads, the ego driving `offset_m` off the route.
+    pub(crate) fn of(actor: &Actor, offset_m: f64, ego_width_m: f64) -> Self {
+        Band {
+            offset_m,
+            ego_half_m: 0.5 * ego_width_m,
+            length_m: actor.size_m[0],
+            width_m: actor.size_m[1],
+            any_heading: actor.heading_unknown,
+        }
+    }
+
+    /// Half the band's width where the route runs along the unit `t` and
+    /// the road user's way along the unit `u`.
+    pub(crate) fn half_m(&self, u: P2, t: P2) -> f64 {
+        if self.any_heading {
+            return self.ego_half_m + 0.5 * self.width_m;
+        }
+        let cos = (u[0] * t[0] + u[1] * t[1]).abs();
+        let sin = (u[0] * t[1] - u[1] * t[0]).abs();
+        self.ego_half_m + 0.5 * (self.width_m * cos + self.length_m * sin)
+    }
+
+    /// Whether a point `across_m` off the route is in the band.
+    pub(crate) fn holds(&self, across_m: f64, u: P2, t: P2) -> bool {
+        (across_m - self.offset_m).abs() <= self.half_m(u, t)
+    }
+}
+
 /// What [`read_hook`] found, for the debug scalars: the road users it
 /// yields to, and when the first of them reaches the ego's way, s.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,8 +93,9 @@ pub struct HookReading {
 /// moving on along the route, and its way crosses the ego's: going straight
 /// on as it goes now, it enters the band the ego's body sweeps through the
 /// junction (where it drives, at its offset off the route `offset0_m`, out
-/// to half the ego's width and half the road user's either side) -- or is in it already -- before the ego's rear could
-/// be past where it leaves it, driving on from its speed at
+/// to half the ego's width and half of what the road user's body covers
+/// across the route either side, [`Band`]) -- or is in it already -- before
+/// the ego's rear could be past where it leaves it, driving on from its speed at
 /// `limits.pace_accel_mps2` up to the speed the turn's cap
 /// (`turning.speed_mps`) is held at, or the target speed.
 ///
@@ -122,16 +171,12 @@ pub fn read_hook(
             continue;
         }
         // Where its way crosses the ego's: the band the ego's body sweeps,
-        // out to its half width and the road user's on either side.
-        let band = 0.5 * (limits.ego_width_m + actor.size_m[1]);
-        let Some(((in_m, ahead_m), out_m)) = crossing(
-            table,
-            c,
-            v,
-            (offset0_m, band),
-            turn.entry_m.max(front),
-            turn.exit_m,
-        ) else {
+        // out to its half width and half of what the road user's covers
+        // across the route, on either side.
+        let band = Band::of(actor, offset0_m, limits.ego_width_m);
+        let Some(((in_m, ahead_m), out_m)) =
+            crossing(table, c, v, band, turn.entry_m.max(front), turn.exit_m)
+        else {
             continue;
         };
         let arrives_s = ahead_m / speed;
@@ -174,9 +219,8 @@ pub fn read_hook(
     (stop, reading)
 }
 
-/// Where a road user at `c` going straight on at `v` crosses the band
-/// `band_m` either side of where the ego drives, `offset_m` off the route
-/// (left positive), between stations `from_m` and `to_m`:
+/// Where a road user at `c` going straight on at `v` crosses the ego's
+/// `band`, between stations `from_m` and `to_m`:
 /// the station it enters it at and how far it goes to get there, and the
 /// station it leaves it at; `None` when it does not. Read station by
 /// station, where its way meets the route's normal; from `from_m` when it is
@@ -185,7 +229,7 @@ pub(crate) fn crossing(
     table: &RouteTable,
     c: P2,
     v: P2,
-    (offset_m, band_m): (f64, f64),
+    band: Band,
     from_m: f64,
     to_m: f64,
 ) -> Option<((f64, f64), f64)> {
@@ -208,7 +252,7 @@ pub(crate) fn crossing(
         let ahead = (w[0] * n[1] - w[1] * n[0]) / denom;
         let at = [c[0] + ahead * u[0], c[1] + ahead * u[1]];
         let across = (at[0] - p[0]) * n[0] + (at[1] - p[1]) * n[1];
-        let inside = ahead >= 0.0 && (across - offset_m).abs() <= band_m;
+        let inside = ahead >= 0.0 && band.holds(across, u, t);
         match (inside, entered) {
             (true, None) => entered = Some((station, ahead)),
             (true, Some(_)) => {}
