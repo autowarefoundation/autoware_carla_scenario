@@ -1411,6 +1411,7 @@ class _Translation:
 
     def _entities(self) -> None:
         from ..authoring.models import Entity, EntitySize  # noqa: PLC0415
+        from pydantic import ValidationError  # noqa: PLC0415
 
         objects = children(child(self.root, "Entities"), "ScenarioObject")
         # Each object's controller, read once: one from a catalog that is not
@@ -1511,13 +1512,35 @@ class _Translation:
                     fields["vehicle_type"] = chosen
                 else:
                     try:
-                        fields["size"] = EntitySize(
+                        size = EntitySize(
                             length=values.number(attr(dimensions, "length")),
                             width=values.number(attr(dimensions, "width")),
                         )
-                        fields["vehicle_type"] = "auto"
                     except Unsupported as why:
                         self.warn(path, f"its size is left to the default model: {why}")
+                    else:
+                        # The height too, so that a tall van is not taken
+                        # for a car of its length and width; optional, so
+                        # one that cannot be read leaves the length and
+                        # width.
+                        try:
+                            size = EntitySize(
+                                length=size.length,
+                                width=size.width,
+                                height=values.number(attr(dimensions, "height")),
+                            )
+                        except Unsupported as why:
+                            self.warn(
+                                path, f"its height is left out of its size: {why}"
+                            )
+                        except ValidationError:
+                            self.warn(
+                                path,
+                                "its height is left out of its size: "
+                                "it is not a positive size",
+                            )
+                        fields["size"] = size
+                        fields["vehicle_type"] = "auto"
             elif document_kind == "pedestrian" and self.options.get("pedestrian_type"):
                 fields["vehicle_type"] = self.options["pedestrian_type"]
             elif document_kind == "prop":
