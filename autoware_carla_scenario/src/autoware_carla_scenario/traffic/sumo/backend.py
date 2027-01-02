@@ -120,6 +120,12 @@ from ...entity_role import canonical_role_name
 from ...coordinate.map_manager import run_carla_map
 from ...utils.clearance import HIDDEN_BELOW_M, actor_box_centre
 from ...utils.traffic_light import traffic_light_state_name
+from ...utils.turn_indicator import (
+    TurnIndicatorState,
+    set_turn_indicators,
+    turn_indicators_of,
+    with_turn_indicators,
+)
 from ...utils.vehicles import (
     apply_physics_control,
     is_emergency_vehicle_type,
@@ -475,6 +481,17 @@ def is_emergency(actor: Any) -> bool:
     )
 
 
+def _turn_signal(signals: int) -> TurnIndicatorState:
+    """The turn indicators of SUMO's ``vehicle.getSignals`` bits: 1 the right
+    blinker, 2 the left, 4 the hazard lights."""
+    right, left = bool(signals & 1), bool(signals & 2)
+    if signals & 4 or (left and right):
+        return TurnIndicatorState.HAZARD
+    if left:
+        return TurnIndicatorState.LEFT
+    return TurnIndicatorState.RIGHT if right else TurnIndicatorState.OFF
+
+
 def _sumo_class(actor: Any) -> tuple[str, str]:
     """The SUMO vehicle class and type the scenario's vehicle *actor* joins
     SUMO as: an emergency vehicle's whatever its body, else by its
@@ -751,6 +768,11 @@ class SumoTrafficBackend(TrafficBackend):
         self._commands: list[Any] = []
         #: Actor id -> the constant velocity (m/s) teleport mode last gave it.
         self._constant_speed: dict[int, float] = {}
+        #: The turn signal of SUMO's each actor shows, by actor id; none for
+        #: one that shows none.
+        self._signalling: dict[int, TurnIndicatorState] = {}
+        #: The entities whose lights the scenario took (:meth:`take_lights`).
+        self._own_lights: list[Any] = []
         #: Actor id -> its bounding box's offset from its origin, forward and
         #: to the right (m): what turns the box centre SUMO's front bumper
         #: gives into the origin CARLA puts the actor at (#887).
@@ -931,9 +953,22 @@ class SumoTrafficBackend(TrafficBackend):
     def take_lights(self, entity: Any, bits: int = 0) -> None:
         """Leave *entity*'s vehicle's lights to the scenario
         (:meth:`TrafficBackend.take_lights`): the TrafficManager, when it
-        drives the scenario's vehicles, lights them; SUMO lights none."""
+        drives the scenario's vehicles, lights them; else SUMO's turn signals
+        are no longer shown on it.  An indicator they left on goes out, unless
+        *bits*, which the scenario is about to set, hold it."""
         if self._tm_drives_scenario:
             self._tm.take_lights(entity, bits)
+            return
+        if any(own is entity for own in self._own_lights):
+            return
+        self._own_lights.append(entity)
+        actor = getattr(entity, "actor", None)
+        if actor is None:
+            return
+        if bits & with_turn_indicators(0, TurnIndicatorState.HAZARD):
+            self._signalling.pop(actor.id, None)
+        else:
+            self._end_signal(actor)
 
     def _sound_siren(self, sumo_id: str, entity: Any, active: bool) -> None:
         """Switch the bluelight device of *entity*'s emergency vehicle
@@ -1859,6 +1894,7 @@ class SumoTrafficBackend(TrafficBackend):
         constant velocity (``teleport``) and its last control (``physics``)."""
         import typesafe_carla.carla as carla  # noqa: PLC0415
 
+        self._end_signal(actor)
         self._constant_speed.pop(actor.id, None)
         self._physics.pop(actor.id, None)
         try:
@@ -2030,6 +2066,8 @@ class SumoTrafficBackend(TrafficBackend):
         self._physics = {}
         self._commands = []
         self._constant_speed = {}
+        self._signalling = {}
+        self._own_lights = []
         self._box_offsets = {}
         self._feedback_count = 0
         self._visibility = None
@@ -3247,6 +3285,7 @@ class SumoTrafficBackend(TrafficBackend):
         """Have CARLA drive *sumo_id*'s *actor* from now on, published into
         SUMO; the speed and lane-change modes it had, or None when SUMO
         could not say (it is published all the same)."""
+        self._end_signal(actor)
         self._constant_speed.pop(actor.id, None)
         try:
             actor.disable_constant_velocity()
@@ -4307,6 +4346,36 @@ class SumoTrafficBackend(TrafficBackend):
             self._drive(actor, sumo_id, length)
         else:
             self._teleport(actor, sumo_id, length)
+        self._show_signal(actor, sumo_id)
+
+    def _show_signal(self, actor: Any, sumo_id: str) -> None:
+        """Show on *actor* the turn signal its SUMO vehicle gives: as it
+        changes, and not on a bicycle, which has no indicators."""
+        shows = _turn_signal(int(self._traci.vehicle.getSignals(sumo_id)))
+        if shows == self._signalling.get(actor.id, TurnIndicatorState.OFF):
+            return
+        if is_bicycle(actor) or any(
+            getattr(getattr(own, "actor", None), "id", None) == actor.id
+            for own in self._own_lights
+        ):
+            return
+        if shows == TurnIndicatorState.OFF:
+            del self._signalling[actor.id]
+        else:
+            self._signalling[actor.id] = shows
+        set_turn_indicators(actor, shows)
+
+    def _end_signal(self, actor: Any) -> None:
+        """Put out the turn signal of SUMO's *actor* shows, if any: SUMO no
+        longer drives it, and nothing else would.  One set since is left."""
+        shown = self._signalling.pop(actor.id, None)
+        if shown is None:
+            return
+        try:
+            if turn_indicators_of(actor) == shown:
+                set_turn_indicators(actor, TurnIndicatorState.OFF)
+        except RuntimeError as exc:  # destroyed meanwhile
+            logger.debug("SUMO: %s's indicators: %s", actor.id, exc)
 
     def _flush_commands(self) -> None:
         """Send this tick's physics commands in one batch."""
@@ -5025,6 +5094,7 @@ class SumoTrafficBackend(TrafficBackend):
             self._mirror_lengths.pop(sumo_id, None)
             self._physics.pop(gone.id, None)
             self._constant_speed.pop(gone.id, None)
+            self._signalling.pop(gone.id, None)
             self._box_offsets.pop(gone.id, None)
             try:
                 gone.destroy()
@@ -5652,6 +5722,7 @@ class SumoTrafficBackend(TrafficBackend):
             return
         self._physics.pop(actor.id, None)
         self._constant_speed.pop(actor.id, None)
+        self._signalling.pop(actor.id, None)
         self._box_offsets.pop(actor.id, None)
         try:
             actor.destroy()
