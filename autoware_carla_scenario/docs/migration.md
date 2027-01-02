@@ -1,5 +1,28 @@
 # Migrating
 
+## An ssv2 entity whose every add is left out is left out
+
+An entity that an ssv2 storyboard brings in during the run with an
+`AddEntityAction`, and that its init does not place, stayed in the document
+on no lanelet when every such add was left out -- its trigger too large or
+over the document's budget, waiting on a condition the document cannot
+write, or the add itself not translated. The document then failed
+validation (`A fixed spawn needs a positive lanelet ID.`), with the entity's
+own actions, a teleport or delete of it, and what was placed against it
+still written. The entity is now left out with an error (`left out: the
+storyboard adds it during the run, but the document writes no action that
+adds it`), and so is each action, `exitSuccess`, `exitFailure` and stop
+trigger that names it, and what waits on that (`left out: npc_tp names
+entity 'late', which the document leaves out`): ssv2 never has it in the
+scene either (#4702). The importer's own behaviour for it -- its default
+speed, its following -- goes with it unsaid. A document whose every add is
+written converts as before.
+
+What to do:
+
+- **Write the add** the error says is left out: shorten its trigger, or
+  wait on what the document can write.
+
 ## An ssv2 trigger too large to write is left out
 
 A condition an ssv2 trigger repeats -- on both its edges, or waited on twice

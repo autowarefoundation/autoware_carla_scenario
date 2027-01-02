@@ -908,6 +908,9 @@ class _Translation:
         self._groups_by_actor: Optional[dict[str, list[Node]]] = None
         self._commanded: Optional[set[float]] = None
         self._assigned_parameters: Optional[set[str]] = None
+        #: The entities the storyboard adds during the run, by name
+        #: (:meth:`_never_added`).
+        self._added: Optional[set[str]] = None
         self.values = Values(self._parameters())
 
     # ---------------------------------------------------------- diagnostics
@@ -3296,11 +3299,25 @@ class _Translation:
         has no action for, and leave out what waits on it, so a translation
         they settle on names none: this holds the document to that whatever
         they end on (#4702).  It leaves out nothing from one that is
-        already whole."""
+        already whole.
+
+        An entity the storyboard adds during the run (``AddEntityAction``),
+        placed nowhere before, whose every add is left out -- too large,
+        over the budget, unsupported, or waiting on what is left out -- is
+        left out with them (:meth:`_never_added`): it has no place to be in,
+        and ssv2 never has it in the scene.  What names it -- its own
+        actions, one placed against it, a condition or selector on it -- is
+        left out the same way, and what names that in turn."""
         from ..authoring.models import condition_refs  # noqa: PLC0415
         from ..authoring.registry import field_holders, get_action_spec  # noqa: PLC0415
 
-        def missing(nodes: list[Optional["ConditionNode"]], written: set[str]) -> str:
+        def missing(
+            nodes: list[Optional["ConditionNode"]],
+            written: Optional[set[str]],
+            gone: set[str],
+        ) -> tuple[str, str]:
+            """The first action not *written* (none looked for without
+            *written*) or entity *gone* that *nodes* name, with its kind."""
             seen: set[int] = set()
             stack = [n for n in nodes if n is not None]
             while stack:
@@ -3308,61 +3325,172 @@ class _Translation:
                 if id(node) in seen:
                     continue
                 seen.add(id(node))
-                for ref in condition_refs(node, "action"):
-                    if ref not in written:
-                        return ref
+                if written is not None:
+                    for ref in condition_refs(node, "action"):
+                        if ref not in written:
+                            return "action", ref
+                if gone:
+                    for ref in condition_refs(node, "entity"):
+                        if ref in gone:
+                            return "entity", ref
                 stack.extend(reversed(node.children))
-            return ""
+            return "", ""
 
-        def named(action: Any, written: set[str]) -> str:
+        def named(action: Any, written: set[str], gone: set[str]) -> tuple[str, str]:
+            if gone and (action.actor or "") in gone:
+                return "entity", str(action.actor)
             spec = get_action_spec(action.type)
             if spec is not None:
                 for field_spec, holder in field_holders(spec.fields, action.params):
                     value = holder.get(field_spec.name)
-                    if (
-                        field_spec.kind == "action"
-                        and value
-                        and str(value) not in written
-                    ):
-                        return str(value)
+                    if not value:
+                        continue
+                    if field_spec.kind == "action" and str(value) not in written:
+                        return "action", str(value)
+                    if not gone or field_spec.kind not in ("entity", "entity_list"):
+                        continue
+                    for ref in value if isinstance(value, list) else [value]:
+                        if str(ref) in gone:
+                            return "entity", str(ref)
             gates = [g.condition for g in action.advance_conditions]
-            return missing([action.trigger, *gates], written)
+            return missing([action.trigger, *gates], written, gone)
 
+        def why(kind: str, ref: str) -> str:
+            if kind == "action":
+                return f"action {ref!r}, which the document does not write"
+            return f"entity {ref!r}, which the document leaves out"
+
+        selectors = list(self.selectors)
+        entities: dict[str, str] = {}
         while True:
             written = {a.id for a in self.actions}
+            for name, entity_id in self._never_added(written).items():
+                if name not in entities:
+                    entities[name] = entity_id
+                    self.error(
+                        f"Entities/{name}",
+                        "left out: the storyboard adds it during the run, but "
+                        "the document writes no action that adds it",
+                    )
+            gone = set(entities.values())
+            dropped: dict[str, tuple[str, str]] = {}
+            while True:
+                for selector in selectors:
+                    if selector.id in dropped:
+                        continue
+                    of = selector.pick.of or ""
+                    found = ("entity", of) if of in gone else ("", "")
+                    if not found[0]:
+                        found = missing([selector.where], None, gone)
+                    if found[0]:
+                        dropped[selector.id] = found
+                        gone.add(selector.id)
+                        break
+                else:
+                    break
             kept = []
             for action in self.actions:
-                if ref := named(action, written):
+                kind, ref = named(action, written, gone)
+                if kind == "entity" and action.id not in self._written_at:
+                    # ssv2's own behaviour of an entity left out (its
+                    # default speed, its following, ...), which the
+                    # scenario does not write: it goes with it unsaid.
+                    continue
+                if kind:
+                    verb = "waits on" if kind == "action" else "names"
                     self.error(
                         self._written_at.get(action.id, "Storyboard"),
-                        f"left out: {action.id} waits on action {ref!r}, which "
-                        "the document does not write",
+                        f"left out: {action.id} {verb} {why(kind, ref)}",
                     )
                 else:
                     kept.append(action)
             if len(kept) == len(self.actions):
                 break
             self.actions = kept
+        for name, entity_id in entities.items():
+            self.models.pop(entity_id, None)
+            self.entities.pop(name, None)
         for conditions in (self.pass_conditions, self.fail_conditions):
             whole = []
             for condition in conditions:
-                if ref := missing([condition], written):
+                kind, ref = missing([condition], written, gone)
+                if kind:
+                    verb = "waits on" if kind == "action" else "names"
                     self.error(
                         self._verdicts_at.get(id(condition), "Storyboard"),
-                        f"left out: a trigger that waits on action {ref!r}, "
-                        "which the document does not write",
+                        f"left out: a trigger that {verb} {why(kind, ref)}",
                     )
                 else:
                     whole.append(condition)
             conditions[:] = whole
+        kept_selectors = []
         for selector in self.selectors:
+            if selector.id in dropped:
+                kind, ref = dropped[selector.id]
+                if selector.pick.of == ref:
+                    continue  # its look-ahead, as ssv2 follows: unsaid
+                self.error(
+                    f"Selector[{selector.id}]",
+                    f"left out: the selector {selector.id} names {why(kind, ref)}",
+                )
+                continue
+            kept_selectors.append(selector)
             # A selector is no trigger: it is written, and said of.
-            if ref := missing([selector.where], written):
+            kind, ref = missing([selector.where], written, set())
+            if kind:
                 self.error(
                     f"Selector[{selector.id}]",
                     f"the selector {selector.id} picks on action {ref!r}, which "
                     "the document does not write",
                 )
+        self.selectors[:] = kept_selectors
+
+    def _never_added(self, written: set[str]) -> dict[str, str]:
+        """The entities, name to id, that the storyboard's stories add
+        during the run (``AddEntityAction``), that the init does not place
+        -- hidden until added, or on no lanelet at all -- and that no action
+        of *written* adds: every add of theirs was left out."""
+        if self._added is None:
+            storyboard = child(self.root, "Storyboard")
+
+            def adds(node: Any) -> set[str]:
+                return {
+                    self._safe_text(attr(action, "entityRef")) or ""
+                    for action in _walk(node, "EntityAction")
+                    if isinstance(action.get("AddEntityAction"), dict)
+                }
+
+            init = child(storyboard, "Init")
+            # An add in the init is written with no actor: what it adds is
+            # not known from the document, so nothing it names is left out;
+            # nor is one the init places, there from the start.
+            placed = {
+                self._safe_text(attr(private, "entityRef")) or ""
+                for private in children(child(init, "Actions"), "Private")
+                if any(
+                    child(action, "TeleportAction") is not None
+                    for action in children(private, "PrivateAction")
+                )
+            }
+            self._added = adds(children(storyboard, "Story")) - adds(init) - placed
+            self._added.discard("")
+        spawned = {
+            a.actor for a in self.actions if a.type == "spawn" and a.id in written
+        }
+        out: dict[str, str] = {}
+        for name, entity in self.entities.items():
+            model = self.models.get(entity.id)
+            if (
+                name not in self._added
+                or model is None
+                or entity.kind == "ego"
+                or entity.id in spawned
+            ):
+                continue
+            spawn = model.spawn
+            if spawn.hidden or (spawn.mode == "fixed" and spawn.lanelet_id <= 0):
+                out[name] = entity.id
+        return out
 
     def _count(self, text: Optional[str]) -> float:
         try:
