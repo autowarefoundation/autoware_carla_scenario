@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -54,6 +55,12 @@ class _Blueprint:
 class _Library(list):
     def filter(self, pattern: str) -> "_Library":
         return self
+
+    def find(self, blueprint_id: str) -> _Blueprint:
+        for blueprint in self:
+            if blueprint.id == blueprint_id:
+                return blueprint
+        raise IndexError(blueprint_id)
 
 
 class _Probe:
@@ -545,3 +552,163 @@ class TestARangeInTheDocument:
             }
         )
         assert not [m for m in _errors(document) if "size" in m]
+
+
+def _clear_boxes() -> None:
+    for kept in (fit._SIZES, fit._BASE_TYPE_SIZES, fit._BOXES, fit._CENTRES):
+        kept.clear()
+    fit._HEIGHTS.clear()
+
+
+@pytest.fixture
+def server() -> Any:
+    """A server in use (``fit.use_server``) for the test, none after it."""
+    _clear_boxes()
+    fit.use_server(("1.0.0", (("Pack", "1.0.0", "carla-1.0", "/packs/Pack", "ab"),)))
+    yield
+    fit.use_server(None)
+    _clear_boxes()
+
+
+def _everything(world: _World) -> tuple[Any, ...]:
+    """What a world's boxes give: every function reading them."""
+    return (
+        fit.vehicle_sizes(world),
+        fit.vehicle_heights(world),
+        fit.base_type_sizes(world, "bicycle"),
+        fit.blueprint_sizes(world, ["vehicle.firetruck.actors"]),
+        fit.blueprint_centres(world, sorted(_SERVER)),
+    )
+
+
+class TestTheBoxesOfOneServer:
+    """A queue names its server (``use_server``): its boxes are read once
+    for every world of it, not once a world -- the map is loaded again
+    before each case, and a multirun starts a server per case."""
+
+    def test_a_second_world_reads_no_box_and_gets_the_same_ones(
+        self, server: None
+    ) -> None:
+        first, second = _World(1), _World(2)
+        read = _everything(first)
+        assert _everything(second) == read
+        assert second.spawned == []
+        assert second.ticks == []
+
+    def test_they_are_the_boxes_each_world_reads_of_its_own(self, server: None) -> None:
+        shared = _everything(_World(1))
+        fit.use_server(None)
+        _clear_boxes()
+        own = _World(1)
+        assert _everything(own) == shared
+        assert own.spawned != []
+
+    def test_the_server_started_again_with_the_same_packs_reads_none(
+        self, server: None
+    ) -> None:
+        read = _everything(_World(1))
+        key = fit._SERVER
+        fit.use_server(None)
+        fit.use_server(key)  # the next queue's server: a world id seen before
+        again = _World(1)
+        assert _everything(again) == read
+        assert again.spawned == []
+
+    def test_another_server_reads_them_again(self, server: None) -> None:
+        _everything(_World(1))
+        fit.use_server(("1.0.0", None))
+        other = _World(2)
+        _everything(other)
+        assert sorted(set(other.spawned)) == sorted(_SERVER)
+
+    def test_other_blueprints_are_read_again(
+        self, server: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _everything(_World(1))
+        fewer = dict(_SERVER)
+        del fewer["vehicle.small.car"]
+        monkeypatch.setattr(sys.modules[__name__], "_SERVER", fewer)
+        other = _World(2)
+        sizes = fit.vehicle_sizes(other)
+        assert "vehicle.small.car" not in sizes
+        assert sorted(other.spawned) == sorted(sizes)
+
+    def test_without_a_server_each_world_reads_its_own(self) -> None:
+        _clear_boxes()
+        first, second = _World(1), _World(2)
+        assert fit.vehicle_sizes(second) == fit.vehicle_sizes(first)
+        assert second.spawned == first.spawned != []
+
+
+class _Pack(SimpleNamespace):
+    pass
+
+
+class _Client:
+    def __init__(self, packs: Any) -> None:
+        self._packs = packs
+
+    def get_server_version(self) -> str:
+        return "1.0.0"
+
+    def get_content_packs(self) -> list[Any]:
+        if isinstance(self._packs, Exception):
+            raise self._packs
+        return list(self._packs)
+
+
+class TestServerKey:
+    def _pack(self, path: Any, *, mounted: bool = True) -> _Pack:
+        return _Pack(
+            name="Pack",
+            version="1.0.0",
+            base_release="carla-1.0",
+            path=str(path),
+            mounted=mounted,
+            maps=[],
+        )
+
+    def test_the_mounted_packs_and_their_manifests(self, tmp_path: Any) -> None:
+        (tmp_path / "carla-pack.json").write_text('{"files": {"a": "sha256:1"}}')
+        key = fit.server_key(_Client([self._pack(tmp_path)]))
+        (tmp_path / "carla-pack.json").write_text('{"files": {"a": "sha256:2"}}')
+        assert fit.server_key(_Client([self._pack(tmp_path)])) != key
+        # Unmounted, a pack is no part of it.
+        unmounted = _Client([self._pack(tmp_path), self._pack("/x", mounted=False)])
+        assert fit.server_key(unmounted) == fit.server_key(
+            _Client([self._pack(tmp_path)])
+        )
+
+    def test_a_pack_not_on_this_host_by_what_the_server_says(self) -> None:
+        key = fit.server_key(_Client([self._pack("/nowhere/Pack")]))
+        assert key == (
+            "1.0.0",
+            (("Pack", "1.0.0", "carla-1.0", "/nowhere/Pack", None),),
+        )
+
+    def test_a_server_without_packs(self) -> None:
+        assert fit.server_key(_Client(RuntimeError("no packs"))) == ("1.0.0", None)
+
+
+class TestTheQueueNamesItsServer:
+    def test_started_and_stopped(self) -> None:
+        from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+        queue = SimpleNamespace(_runner=SimpleNamespace(_client=_Client([])))
+        try:
+            ScenarioQueue._use_server_boxes(queue)  # type: ignore[arg-type]
+            assert fit._SERVER == ("1.0.0", ())
+        finally:
+            fit.use_server(None)
+
+    def test_a_server_that_cannot_say_reads_each_world(self) -> None:
+        from autoware_carla_scenario.scenario_queue import ScenarioQueue
+
+        class _Down(_Client):
+            def get_server_version(self) -> str:
+                raise RuntimeError("time-out")
+
+        fit.use_server(("1.0.0", None))
+        queue = SimpleNamespace(_runner=SimpleNamespace(_client=_Down([])))
+        ScenarioQueue._use_server_boxes(queue)  # type: ignore[arg-type]
+        assert fit._SERVER is None
