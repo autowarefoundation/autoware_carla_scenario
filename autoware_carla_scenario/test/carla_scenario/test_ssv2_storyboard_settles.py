@@ -1793,11 +1793,13 @@ def test_a_trigger_too_large_to_write_is_left_out_in_time(
     tracemalloc.start()
     start = time.perf_counter()
     try:
-        lines = _summary(_convert(tree))
+        conversion = _convert(tree)
         seconds = time.perf_counter() - start
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+    _names_only_what_it_writes(conversion)
+    lines = _summary(conversion)
     assert seconds < 10, seconds
     assert peak < 300e6, peak
     assert said in lines, lines
@@ -1835,6 +1837,37 @@ def test_a_trigger_s_size_counts_what_it_shares_each_time() -> None:
         node = convert._node("all", [node, node])
     # Each node is visited once: 2**101 - 1 of them as a tree.
     assert convert._size(node) == 2**101 - 1
+
+
+def _names_only_what_it_writes(conversion: Conversion) -> None:
+    """Assert that what *conversion*'s document writes -- triggers, waypoint
+    conditions, assertions, selectors, action parameters -- names only the
+    actions it writes, and that the validator found none it does not."""
+    from autoware_carla_scenario.authoring.models import condition_refs
+    from autoware_carla_scenario.authoring.registry import (
+        field_holders,
+        get_action_spec,
+    )
+
+    document = conversion.document
+    written = {a.id for a in document.actions}
+    named: list[str] = []
+    stack = list(document.condition_roots())
+    stack += [s.where for s in document.selectors if s.where is not None]
+    while stack:
+        node = stack.pop()
+        named += condition_refs(node, "action")
+        stack.extend(node.children)
+    for action in document.actions:
+        spec = get_action_spec(action.type)
+        if spec is None:
+            continue
+        for field_spec, holder in field_holders(spec.fields, action.params):
+            if field_spec.kind == "action" and holder.get(field_spec.name):
+                named.append(str(holder.get(field_spec.name)))
+    assert set(named) <= written, sorted(set(named) - written)
+    unknown = [d for d in conversion.diagnostics if "unknown action" in d.message]
+    assert not unknown, unknown
 
 
 def _events_of_r(tree: Tree) -> list[Tree]:
@@ -1899,13 +1932,14 @@ def test_a_document_too_large_to_write_leaves_out_its_later_triggers(
         if a.id.startswith("npc_r")
     )
     left_out = [
-        f"error ['Event[R{i}]', 'Action[r{i}]']: left out: a trigger written out as "
-        "2045 conditions, which would bring the document's triggers to 12272, "
+        f"error ['Event[R{i}]', 'Action[r{i}]']: left out: a trigger of npc written "
+        "out as 2045 conditions, which would bring the document's triggers to 12272, "
         "more than 10235"
         for i in range(5, 40)
     ]
     assert [line for line in said if line.startswith("error")] == left_out
     assert "pass: time>30" in said and "fail: time>55" in said
+    _names_only_what_it_writes(conversion)
     assert seconds < 10, seconds
     # The same document leaves out the same triggers.
     tracemalloc.start()
@@ -1936,11 +1970,14 @@ def test_a_document_up_to_its_limit_is_written(monkeypatch: pytest.MonkeyPatch) 
     at = _convert(tree)
     assert dump_document_yaml(at.document) == dump_document_yaml(before.document)
     assert _summary(at) == _summary(before)
+    _names_only_what_it_writes(at)
     monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", total - 1)
-    said = _summary(_convert(tree))
+    below = _convert(tree)
+    _names_only_what_it_writes(below)
+    said = _summary(below)
     assert [line for line in said if line.startswith("error")] == [
-        "error ['Event[R2]', 'Action[r2]']: left out: a trigger written out as "
-        f"2045 conditions, which would bring the document's triggers to {total}, "
+        "error ['Event[R2]', 'Action[r2]']: left out: a trigger of npc written out "
+        f"as 2045 conditions, which would bring the document's triggers to {total}, "
         f"more than {total - 1}"
     ]
     assert [line for line in said if line.startswith(("npc_r", "pass:", "fail:"))] == [
@@ -1990,8 +2027,8 @@ def test_a_document_over_its_budget_settles_on_what_it_leaves_out(
         "state of action 'cc', which the document has no action for",
         "error ['Maneuver[g1]', 'Event[R]']: the event cannot start in the "
         "document; left out",
-        "error ['Event[Cc]', 'Action[cc]']: left out: a trigger written out as 2045 "
-        "conditions, which would bring the document's triggers to 6138, more than "
+        "error ['Event[Cc]', 'Action[cc]']: left out: a trigger of npc written out as "
+        "2045 conditions, which would bring the document's triggers to 6138, more than "
         "4190",
     ], errors
     # No error says an action is missing that the document has.
@@ -1999,6 +2036,7 @@ def test_a_document_over_its_budget_settles_on_what_it_leaves_out(
         for name in re.findall(r"action '([^']+)', which the document has no", line):
             assert f"npc_{name}" not in ids, line
     assert "pass: time>30" in said and "fail: time>55" in said
+    _names_only_what_it_writes(conversion)
     again = _convert(tree)
     assert dump_document_yaml(again.document) == dump_document_yaml(conversion.document)
     assert _summary(again) == said
@@ -2026,7 +2064,154 @@ def test_a_document_over_its_budget_settles_on_what_it_leaves_out(
 def test_an_action_left_out_once_a_chain_is_learned_says_why(
     build: Callable[[], Tree], said: str
 ) -> None:
-    lines = _summary(_convert(build()))
+    conversion = _convert(build())
+    _names_only_what_it_writes(conversion)
+    lines = _summary(conversion)
     assert said in lines, lines
     assert not any("not set as a flag" in line for line in lines), lines
     assert not any(line.startswith("npc_r:") for line in lines)
+
+
+def _k_chain_on_r2(links: int) -> Tree:
+    """R, R1 and R2 of 2045 conditions each, and before them in R's
+    maneuver speeds k0..k<links - 1>, each waiting on the next, the last on
+    r2."""
+    tree = _r_again(widened(forward_checks(8), 2), 2)
+    _events_of_r(tree)[:0] = [
+        _event(
+            f"k{i}",
+            [_speed(f"k{i}", 5 + i % 7)],
+            _trigger([_state(f"k{i + 1}" if i < links - 1 else "r2")]),
+        )
+        for i in range(links)
+    ]
+    return tree
+
+
+@pytest.mark.parametrize("links", [2, 8, 9, 10, 14])
+def test_what_waits_on_a_trigger_left_out_of_the_budget_is_left_out(
+    monkeypatch: pytest.MonkeyPatch, links: int
+) -> None:
+    # R2 is left out of a document of two Rs, and the ks, which wait on it
+    # link by link, with it.  The budget's round went on from what the
+    # first learned, where every k was written: it unlearned them a link a
+    # pass and, past the eighth, fell back on what the eighth learned, which
+    # wrote the first links-8 ks, the last waiting on one it did not write
+    # (#4702).
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 2 * 2045 + 100)
+    tree = _k_chain_on_r2(links)
+    conversion = _convert(tree)
+    _names_only_what_it_writes(conversion)
+    ids = [a.id for a in conversion.document.actions]
+    assert not [i for i in ids if i.startswith("npc_k")], ids
+    assert "npc_r" in ids and "npc_r1" in ids and "npc_r2" not in ids, ids
+    said = _summary(conversion)
+    # Counted before R2 in the first round, the ks add to the total it says.
+    assert any(
+        line.startswith(
+            "error ['Event[R2]', 'Action[r2]']: left out: a trigger of npc written "
+            "out as 2045 conditions, which would bring the document's triggers to "
+        )
+        and line.endswith(", more than 4190")
+        for line in said
+    ), said
+    assert (
+        f"error ['Maneuver[g1]', 'Event[k{links - 1}]']: the event cannot start in the document; left out"
+        in said
+    )
+    again = _convert(tree)
+    assert dump_document_yaml(again.document) == dump_document_yaml(conversion.document)
+    assert _summary(again) == said
+
+
+def test_a_long_chain_over_the_budget_is_left_out_with_its_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Thirteen speeds, each waiting on the next: of 60 conditions, k11's
+    # trigger is the one that does not fit, and k0..k10, waiting on it, go
+    # with it.  The round fell back on the eighth pass's, which wrote k0 on
+    # k1, which it did not write.
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 60)
+    conversion = _convert(deep_chain())
+    _names_only_what_it_writes(conversion)
+    said = _summary(conversion)
+    ids = [a.id for a in conversion.document.actions if a.id.startswith("npc_k")]
+    assert ids == ["npc_k12"], ids
+    assert (
+        "error ['Event[k11]', 'Action[k11]']: left out: a trigger of npc written out "
+        "as 6 conditions, which would bring the document's triggers to 62, more "
+        "than 60"
+    ) in said, said
+    assert _summary(_convert(deep_chain())) == said
+
+
+def test_a_budget_error_says_one_condition(monkeypatch: pytest.MonkeyPatch) -> None:
+    # k12 waits on a time: one condition, the one that does not fit.
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 0)
+    said = _summary(_convert(deep_chain()))
+    assert (
+        "error ['Event[k12]', 'Action[k12]']: left out: a trigger of npc written out "
+        "as 1 condition, which would bring the document's triggers to 1, more than 0"
+    ) in said, said
+    assert not any(line.startswith("npc_k") for line in said), said
+
+
+def test_a_document_names_only_what_it_writes_whatever_the_passes_end_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The passes of a budget's round made to go on from what the round
+    # before learned, as they did: they end on a translation that writes k0
+    # on k1, which it does not write.  What names an action the document
+    # does not write is left out, and says why, until nothing does.
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 2 * 2045 + 100)
+    learn = convert._Translation._learn
+
+    def from_the_round_before(self: Any, learned: Any) -> None:
+        if learned.ids != ({}, {}):
+            learn(self, learned)
+
+    monkeypatch.setattr(convert._Translation, "_learn", from_the_round_before)
+    conversion = _convert(_k_chain_on_r2(10))
+    _names_only_what_it_writes(conversion)
+    said = _summary(conversion)
+    assert [line for line in said if "does not write" in line] == [
+        "error ['Event[k1]', 'Action[k1]']: left out: npc_k1 waits on action "
+        "'npc_k2', which the document does not write",
+        "error ['Event[k0]', 'Action[k0]']: left out: npc_k0 waits on action "
+        "'npc_k1', which the document does not write",
+    ], said
+    assert not any(line.startswith("npc_k") for line in said), said
+
+
+def test_an_end_that_pushes_out_what_it_waits_on_is_left_out_with_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # E ends the run with success once r is done.  Ends are counted first:
+    # E's six conditions leave no room for R's 2045, and E, waiting on an
+    # action the document does not write, goes with it.
+    convert = _converter()
+    tree = widened(forward_checks(8), 2)
+    _events_of_r(tree).append(
+        _event("E", [_exit("exitSuccess")], _trigger([_state("r")]))
+    )
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 2045 + 2)
+    conversion = _convert(tree)
+    _names_only_what_it_writes(conversion)
+    said = _summary(conversion)
+    assert [line for line in said if line.startswith(("pass", "fail", "npc_r"))] == [
+        "pass: time>30",
+        "fail: time>55",
+    ]
+    assert [line for line in said if line.startswith("error")] == [
+        "error ['Event[R]', 'Action[r]']: left out: a trigger of npc written out as "
+        "2045 conditions, which would bring the document's triggers to 2053, more "
+        "than 2047",
+        "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the "
+        "state of action 'r', which the document has no action for",
+        "error ['Maneuver[g1]', 'Event[E]']: the event cannot start in the document; "
+        "left out",
+    ]

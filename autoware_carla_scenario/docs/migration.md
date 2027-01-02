@@ -17,14 +17,20 @@ triggers, together, past 500 000 conditions: nine triggers of 196 000 each
 ran out of memory all the same. The storyboard's stop trigger and its
 `exitSuccess` and `exitFailure` are counted first, then its actions in the
 storyboard's order, so a document too large keeps its ends and leaves out
-its later actions (`left out: a trigger written out as 195311 conditions,
-which would bring the document's triggers to 585936, more than 500000`); one
-that still fits after them is written. What is left out stays out, and what
-waits on it is left out with it (`the state of action 'cc', which the
-document has no action for`), though the room that frees might now fit it:
-the translation settles, and says what it left out. No storyboard of the
-tests comes near either: the largest writes 9 conditions, and the longest
-chains the depth guard carries 76 455.
+its later actions (`left out: a trigger of npc written out as 195311
+conditions, which would bring the document's triggers to 585936, more than
+500000`); one that still fits after them is written. What is left out stays
+out, and what waits on it, link by link, is left out with it (`the state of
+action 'cc', which the document has no action for`), though the room that
+frees might now fit it: the translation settles, and says what it left out.
+An end is counted before the action it waits on, so an `exitSuccess` that
+takes the room of that action leaves it out, and is then left out itself,
+waiting on an action the document does not write. Whatever the translation
+settles on, the document names only actions it writes: anything else that
+names one it does not is left out too (`left out: npc_k1 waits on action
+'npc_k2', which the document does not write`). No storyboard of the tests
+comes near either: the largest writes 9 conditions, and the longest chains
+the depth guard carries 76 455.
 
 An action left out once a long chain of flags is learned -- too large, or
 one the document has none of -- now says so. Its storyboard used to settle
