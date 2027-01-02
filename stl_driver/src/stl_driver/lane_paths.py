@@ -20,12 +20,13 @@ from __future__ import annotations
 import math
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
 
 from stl_driver.lanelet2_osm import Osm
-from stl_driver.stop_lines import _Graph, _is_junction, _Map, _strictly_inside, _View
+from stl_driver.stop_lines import _BoxGrid, _Graph, _is_junction, _Map, _Ring, _View
 
 __all__ = ["LanePaths", "RouteLanes"]
 
@@ -64,28 +65,72 @@ class RouteLanes(NamedTuple):
     beside: list[tuple[str | None, str | None]]
 
 
+class _Segments(NamedTuple):
+    """A polyline's segments (``(K - 1, 2)`` each): where each starts, the
+    vector to where it ends and that vector's squared length, worked out once
+    rather than for each point measured against it."""
+
+    starts: np.ndarray
+    steps: np.ndarray
+    length2: np.ndarray
+
+    @classmethod
+    def of(cls, line: np.ndarray) -> _Segments:
+        starts = line[:-1]
+        steps = line[1:] - starts
+        return cls(starts, steps, np.einsum("ij,ij->i", steps, steps))
+
+
 class _Lane:
     """A lanelet's outline, read up front, and its centreline, computed the
     first time a road user is found on it or goes along it (Lanelet2's
     computed centreline is the costly part, and a map has thousands)."""
 
-    __slots__ = ("_bounds", "_points", "box", "junction", "outline", "view")
+    __slots__ = (
+        "_bounds",
+        "_points",
+        "_projected",
+        "_ring",
+        "_segments",
+        "box",
+        "junction",
+        "outline",
+        "view",
+    )
 
     def __init__(self, view: _View, junction: bool) -> None:
         self.view = view
         self._points: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
-        self._bounds: tuple[np.ndarray, np.ndarray] | None = None
+        self._segments: _Segments | None = None
+        self._bounds: tuple[tuple[np.ndarray, _Segments], tuple[np.ndarray, _Segments]] | None = (
+            None
+        )
+        self._ring: _Ring | None = None
+        self._projected: tuple[bytes, tuple[int, float]] | None = None
         self.outline = np.asarray(view.outline(), dtype=np.float64).reshape(-1, 2)
         self.box = np.array([*self.outline.min(axis=0), *self.outline.max(axis=0)])
         self.junction = junction
 
+    @property
+    def ring(self) -> _Ring:
+        """Its outline, to ask whether a point is strictly inside it."""
+        if self._ring is None:
+            self._ring = _Ring(self.outline)
+        return self._ring
+
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         """Its left and right bounds, ``(K, 2)`` each, the way it runs."""
+        left, right = self.bound_segments()
+        return left[0], right[0]
+
+    def bound_segments(
+        self,
+    ) -> tuple[tuple[np.ndarray, _Segments], tuple[np.ndarray, _Segments]]:
+        """Its left and right bounds (:meth:`bounds`), each with its segments."""
         if self._bounds is None:
-            self._bounds = (
-                np.asarray(self.view.left.points, dtype=np.float64).reshape(-1, 2),
-                np.asarray(self.view.right.points, dtype=np.float64).reshape(-1, 2),
-            )
+            left = np.asarray(self.view.left.points, dtype=np.float64).reshape(-1, 2)
+            right = np.asarray(self.view.right.points, dtype=np.float64).reshape(-1, 2)
+            self._bounds = ((left, _Segments.of(left)), (right, _Segments.of(right)))
         return self._bounds
 
     def _centreline(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -93,6 +138,7 @@ class _Lane:
             points = np.asarray(self.view.centreline(), dtype=np.float64).reshape(-1, 2)
             steps = np.diff(points, axis=0)
             stations = np.concatenate(([0.0], np.cumsum(np.hypot(steps[:, 0], steps[:, 1]))))
+            self._segments = _Segments.of(points)
             self._points = (points, stations, np.arctan2(steps[:, 1], steps[:, 0]))
         return self._points
 
@@ -109,25 +155,34 @@ class _Lane:
         return self._centreline()[2]
 
     def project(self, point: np.ndarray) -> tuple[int, float]:
-        """The segment nearest ``point`` and the station of its foot."""
-        a, b = self.points[:-1], self.points[1:]
-        d = b - a
-        length2 = np.einsum("ij,ij->i", d, d)
+        """The segment nearest ``point`` and the station of its foot.
+
+        The last point's is kept: a route's point found on the lane is
+        projected onto it again to read where it is across it."""
+        key = np.asarray(point, dtype=np.float64).tobytes()
+        last = self._projected
+        if last is not None and last[0] == key:
+            return last[1]
+        self._centreline()
+        assert self._segments is not None
+        a, d, length2 = self._segments
         with np.errstate(divide="ignore", invalid="ignore"):
             t = np.clip(np.einsum("ij,ij->i", point - a, d) / length2, 0.0, 1.0)
         t = np.where(length2 > 0.0, t, 0.0)
         feet = a + t[:, None] * d
         i = int(np.argmin(np.hypot(*(feet - point).T)))
-        return i, float(self.stations[i] + t[i] * math.sqrt(length2[i]))
+        found = (i, float(self.stations[i] + t[i] * math.sqrt(length2[i])))
+        self._projected = (key, found)
+        return found
 
 
-def _signed_distance(line: np.ndarray, p: np.ndarray) -> float:
+def _signed_distance(line: np.ndarray, p: np.ndarray, segments: _Segments | None = None) -> float:
     """How far ``p`` is from the polyline ``line`` (``(K, 2)``), positive to
-    its left: by the segment nearest it, past its ends along the end ones."""
+    its left: by the segment nearest it, past its ends along the end ones.
+    ``segments`` are ``line``'s, when they are held already."""
     if len(line) < 2:
         return 0.0
-    a, d = line[:-1], np.diff(line, axis=0)
-    length2 = np.einsum("ij,ij->i", d, d)
+    a, d, length2 = _Segments.of(line) if segments is None else segments
     with np.errstate(divide="ignore", invalid="ignore"):
         t = np.where(length2 > 0.0, np.einsum("ij,ij->i", p - a, d) / length2, 0.0)
     feet = a + np.clip(t, 0.0, 1.0)[:, None] * d
@@ -196,6 +251,7 @@ class LanePaths:
             for i in keep
         ]
         self._boxes = np.array([lane.box for lane in self._lanes], dtype=np.float64).reshape(-1, 4)
+        self._grid = _BoxGrid(self._boxes)
         self._route_lanes: OrderedDict[bytes, tuple[RouteLanes | None]] = OrderedDict()
         self._route_lanes_lock = threading.Lock()
 
@@ -203,15 +259,12 @@ class LanePaths:
         """The lanes ``p`` is in that run its way (within
         :data:`ALONG_LANELET_DEG` of ``heading_rad``), each with the station
         of its foot on the lane's centreline."""
-        b = self._boxes
-        near = np.flatnonzero(
-            (b[:, 0] <= p[0]) & (p[0] <= b[:, 2]) & (b[:, 1] <= p[1]) & (p[1] <= b[:, 3])
-        )
+        x, y = float(p[0]), float(p[1])
         tolerance = math.radians(ALONG_LANELET_DEG)
         found: list[tuple[int, float]] = []
-        for k in near:
+        for k in self._grid.holding(x, y):
             lane = self._lanes[k]
-            if not _strictly_inside(p[None, :], lane.outline)[0] or len(lane.points) < 2:
+            if not lane.ring.strictly_contains(x, y) or len(lane.points) < 2:
                 continue
             i, station = lane.project(p)
             off = abs((lane.heading[i] - heading_rad + math.pi) % (2.0 * math.pi) - math.pi)
@@ -288,6 +341,17 @@ class LanePaths:
         for j in np.flatnonzero(still):
             headings[j] = headings[j - 1] if j > 0 else headings[np.flatnonzero(~still)[0]]
         headings = np.append(headings, headings[-1])
+        # Each point's reading on a lane, the same each time it is asked for
+        # (the lanes near it are weighed, then the one taken read again).
+        readings: dict[tuple[int, bytes], tuple[float, float]] = {}
+
+        def lateral(k: int, p: np.ndarray) -> tuple[float, float]:
+            key = (k, p.tobytes())
+            reading = readings.get(key)
+            if reading is None:
+                reading = readings[key] = self._lateral(k, p)
+            return reading
+
         offsets: list[float | None] = []
         centres: list[float | None] = []
         ways_beside: list[tuple[str | None, str | None]] = []
@@ -310,9 +374,9 @@ class LanePaths:
                 ways_beside.append((None, None))
                 continue
             if lane is None:
-                lane = self._nearest(here, p)
+                lane = self._nearest(here, p, lateral)
                 shift = 0.0
-                offsets.append(self._lateral(lane, p)[1])
+                offsets.append(lateral(lane, p)[1])
                 centres.append(shift)
                 ways_beside.append(self._beside_ways[lane])
                 last_i = i
@@ -323,9 +387,9 @@ class LanePaths:
                 # ways out of it), the one the route keeps to the centre of:
                 # they start on the same centre, so the offset carries on.
                 siblings = [] if came_from is None else self._next[came_from]
-                k = self._nearest([lane, *(j for j in here if j in siblings)], p)
+                k = self._nearest([lane, *(j for j in here if j in siblings)], p, lateral)
             elif following:
-                k = self._nearest(following, p)
+                k = self._nearest(following, p, lateral)
                 came_from = lane
             else:
                 beside = [k for k in here if self._is_beside(lane, k)]
@@ -334,14 +398,14 @@ class LanePaths:
                 assert last is not None
                 if beside:
                     changes.append(i)
-                    moved = self._moved_across(lane, k, route[last_i], p)
+                    moved = self._moved_across(lane, k, route[last_i], p, lateral)
                 else:
                     moved = 0.0
                 # The offset carries on from the last point's, moved across.
-                shift = last + moved - self._lateral(k, p)[1]
+                shift = last + moved - lateral(k, p)[1]
                 came_from = None
             lane = k
-            offsets.append(shift + self._lateral(k, p)[1])
+            offsets.append(shift + lateral(k, p)[1])
             centres.append(shift)
             ways_beside.append(self._beside_ways[k])
             last_i = i
@@ -363,11 +427,18 @@ class LanePaths:
             ways_beside,
         )
 
-    def _nearest(self, lanes: list[int], p: np.ndarray) -> int:
+    def _nearest(
+        self,
+        lanes: list[int],
+        p: np.ndarray,
+        lateral: Callable[[int, np.ndarray], tuple[float, float]] | None = None,
+    ) -> int:
         """Of ``lanes``, the one ``p`` is nearest the centreline of: the
         first, unless another is :data:`_NEARER_M` nearer (or it is in a
-        tie, as where they fork, the one of lowest id)."""
-        away = [abs(self._lateral(k, p)[1]) for k in lanes]
+        tie, as where they fork, the one of lowest id). ``lateral`` reads
+        ``p`` on a lane (:meth:`_lateral`, the default)."""
+        lateral = self._lateral if lateral is None else lateral
+        away = [abs(lateral(k, p)[1]) for k in lanes]
         best = min(range(len(lanes)), key=lambda i: (away[i], lanes[i]))
         return lanes[0] if away[0] <= away[best] + _NEARER_M else lanes[best]
 
@@ -390,17 +461,28 @@ class LanePaths:
         the middle of the lane would read as moving across it."""
         lane = self._lanes[k]
         _, station = lane.project(p)
-        left, right = lane.bounds()
-        return station, 0.5 * (_signed_distance(left, p) + _signed_distance(right, p))
+        (left, left_segments), (right, right_segments) = lane.bound_segments()
+        return station, 0.5 * (
+            _signed_distance(left, p, left_segments) + _signed_distance(right, p, right_segments)
+        )
 
-    def _moved_across(self, was: int, now: int, before: np.ndarray, after: np.ndarray) -> float:
+    def _moved_across(
+        self,
+        was: int,
+        now: int,
+        before: np.ndarray,
+        after: np.ndarray,
+        lateral: Callable[[int, np.ndarray], tuple[float, float]] | None = None,
+    ) -> float:
         """How far a route moves across, positive left, from ``before`` on
         lane ``was`` to ``after`` on the lane beside, ``now``: measured on
-        a lane both lie alongside, else across the route's own heading."""
+        a lane both lie alongside, else across the route's own heading.
+        ``lateral`` reads a point on a lane (:meth:`_lateral`, the default)."""
+        lateral = self._lateral if lateral is None else lateral
         for k in (now, was):
             lane = self._lanes[k]
-            s0, d0 = self._lateral(k, before)
-            s1, d1 = self._lateral(k, after)
+            s0, d0 = lateral(k, before)
+            s1, d1 = lateral(k, after)
             end = float(lane.stations[-1])
             if 0.0 < s0 < end and 0.0 < s1 < end:
                 return d1 - d0

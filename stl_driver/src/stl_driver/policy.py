@@ -59,7 +59,13 @@ from stl_driver.lane_paths import LanePaths, RouteLanes
 from stl_driver.lanelet2_osm import Osm, read_osm
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
-from stl_driver.stop_lines import UNSIGNALISED_KINDS, _Graph, _Map, unsignalled_stop_lines
+from stl_driver.stop_lines import (
+    UNSIGNALISED_KINDS,
+    _BoxGrid,
+    _Graph,
+    _Map,
+    unsignalled_stop_lines,
+)
 
 __all__ = ["EgoPolicy", "warmed_up_policy"]
 
@@ -276,14 +282,14 @@ class _Junctions:
         self.boxes = np.array(
             [[*o.min(axis=0), *o.max(axis=0)] for o in outlines], dtype=np.float64
         ).reshape(-1, 4)
+        self._grid = _BoxGrid(self.boxes)
+        self._even_odd = [_EvenOdd(o) for o in outlines]
 
     def inside(self, points: np.ndarray) -> np.ndarray:
         """Whether each ``(N, 2)`` point lies in a junction."""
         inside = np.zeros(len(points), dtype=bool)
-        b = self.boxes
         for i, (x, y) in enumerate(points):
-            near = np.flatnonzero((b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3]))
-            inside[i] = any(_in_polygon(x, y, self.outlines[k]) for k in near)
+            inside[i] = any(self._even_odd[k](x, y) for k in self._grid.holding(x, y))
         return inside
 
     def span_ahead(self, route_local: np.ndarray) -> _JunctionSpan | None:
@@ -380,6 +386,31 @@ def _in_polygon(
     with np.errstate(divide="ignore", invalid="ignore"):
         at = (xj - xs) * (y - ys) / (yj - ys) + xs
     return bool(np.count_nonzero(crosses & (x < at)) % 2)
+
+
+class _EvenOdd:
+    """:func:`_in_polygon` of one outline (``(N, 2)``), with what it asks of
+    the outline worked out once, for the many points a route asks it of: the
+    same arithmetic on the same numbers, so the same answer."""
+
+    __slots__ = ("_dx", "_dy", "_xs", "_yj", "_ys")
+
+    def __init__(self, outline: np.ndarray, previous: np.ndarray | None = None) -> None:
+        if previous is None:
+            previous = np.roll(outline, 1, axis=0)
+        self._xs, self._ys = outline[:, 0].copy(), outline[:, 1].copy()
+        self._yj = previous[:, 1].copy()
+        self._dx = previous[:, 0] - outline[:, 0]
+        self._dy = previous[:, 1] - outline[:, 1]
+
+    def __call__(self, x: float, y: float) -> bool:
+        ys = self._ys
+        crosses = (ys > y) != (self._yj > y)
+        if not crosses.any():
+            return False
+        with np.errstate(divide="ignore", invalid="ignore"):
+            at = self._dx * (y - ys) / self._dy + self._xs
+        return bool(np.count_nonzero(crosses & (x < at)) % 2)
 
 
 def _in_polygon_each(points: np.ndarray, outline: np.ndarray) -> np.ndarray:
@@ -932,19 +963,19 @@ class _SpeedLimits:
         self.boxes = np.array(
             [[*o.points.min(axis=0), *o.points.max(axis=0)] for o in outlines], dtype=np.float64
         ).reshape(-1, 4)
+        self._grid = _BoxGrid(self.boxes)
+        self._even_odd = [_EvenOdd(o.points, o.previous) for o in outlines]
+        self._nearest = [_NearestOn(c) for c in centres]
 
     def limit_at(self, point: np.ndarray, heading: float) -> float | None:
         """The posted speed (m/s) at ``point`` driving at ``heading`` (rad):
         the lanelet's it lies in and runs along; ``None`` where none says."""
         x, y = float(point[0]), float(point[1])
-        b = self.boxes
-        near = np.flatnonzero((b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3]))
         best: tuple[float, float] | None = None
-        for k in near:
-            outline = self.outlines[k]
-            if not _in_polygon(x, y, outline.points, outline.previous):
+        for k in self._grid.holding(x, y):
+            if not self._even_odd[k](x, y):
                 continue
-            distance, along = _nearest_on(self.centres[k], point)
+            distance, along = self._nearest[k](point)
             if (
                 math.degrees(abs(math.remainder(heading - along, math.tau)))
                 > _SPEED_LIMIT_ALONG_DEG
@@ -1017,6 +1048,28 @@ def _nearest_on(line: np.ndarray, point: np.ndarray) -> tuple[float, float]:
     distances = np.linalg.norm(p + s[:, None] * e - point, axis=1)
     k = int(np.argmin(distances))
     return float(distances[k]), math.atan2(float(e[k, 1]), float(e[k, 0]))
+
+
+class _NearestOn:
+    """:func:`_nearest_on` of one polyline (``(K, 2)``, ``K >= 2``), its
+    segments and the way each runs worked out once: the same arithmetic on
+    the same numbers, so the same answer."""
+
+    __slots__ = ("_e", "_length2", "_p", "_ways")
+
+    def __init__(self, line: np.ndarray) -> None:
+        self._p, self._e = line[:-1], np.diff(line, axis=0)
+        self._length2 = np.einsum("ij,ij->i", self._e, self._e)
+        self._ways = [math.atan2(float(e[1]), float(e[0])) for e in self._e]
+
+    def __call__(self, point: np.ndarray) -> tuple[float, float]:
+        p, e, length2 = self._p, self._e, self._length2
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = np.clip(np.einsum("ij,ij->i", point - p, e) / length2, 0.0, 1.0)
+        s = np.where(length2 > 0.0, s, 0.0)
+        distances = np.linalg.norm(p + s[:, None] * e - point, axis=1)
+        k = int(np.argmin(distances))
+        return float(distances[k]), self._ways[k]
 
 
 @lru_cache(maxsize=4)
