@@ -6,7 +6,7 @@ import { conditionSpec, schema } from "../src/model/schema";
 import { app } from "../src/state/app";
 import { ConditionEditor } from "../src/ui/ConditionTree";
 import { Fields } from "../src/ui/fields";
-import { Inspector } from "../src/ui/Inspector";
+import { Inspector, mapNameHelp } from "../src/ui/Inspector";
 import { Timeline } from "../src/ui/Timeline";
 
 describe("schema-driven forms", () => {
@@ -66,6 +66,19 @@ describe("schema-driven forms", () => {
       expect(typeof html).toBe("string");
     });
   }
+
+  it("says a map.name that is its directory's folder name is not the CARLA world", () => {
+    expect(mapNameHelp({ name: "autoware", directory: "/maps/SampleTwin/autoware/" })).toContain(
+      "CARLA world",
+    );
+    expect(mapNameHelp({ name: "autoware", directory: "C:\\maps\\autoware" })).toBeDefined();
+    expect(mapNameHelp({ name: "SampleTwin", directory: "/maps/autoware" })).toBeUndefined();
+    expect(mapNameHelp({ name: "autoware" })).toBeUndefined();
+    const d = structuredClone(doc);
+    d.map = { ...(d.map ?? {}), name: "autoware", directory: "/maps/autoware" };
+    app.set({ doc: d, selection: { kind: "scenario" } });
+    expect(renderToString(<Inspector />)).toContain("should be the CARLA world");
+  });
 
   it("renders the scenario, entity and advanced inspectors", () => {
     expect(renderToString(<Inspector />)).toContain("Scenario");

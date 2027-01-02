@@ -169,7 +169,9 @@ function ScenarioInspector({ doc }: { doc: ScenarioDocument }) {
                 help={
                   k === "group" && (doc.map?.source || doc.map?.directory)
                     ? "Not used: a map named by its source or directory runs through a group of its own."
-                    : undefined
+                    : k === "name"
+                      ? mapNameHelp(doc.map)
+                      : undefined
                 }
               >
                 <TextInput
@@ -224,6 +226,21 @@ function ScenarioInspector({ doc }: { doc: ScenarioDocument }) {
       </Section>
     </>
   );
+}
+
+/** The Map section's name hint: a map.name that is only its directory's
+ *  folder name (an Autoware map folder's ``autoware``, say) is likely not the
+ *  CARLA world the map is loaded as. */
+export function mapNameHelp(
+  map: { name?: string | null; directory?: string | null } | null | undefined,
+): string | undefined {
+  const folder = map?.directory
+    ?.replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop();
+  return folder && map?.name === folder
+    ? "The directory's folder name: map.name should be the CARLA world the map is loaded as."
+    : undefined;
 }
 
 export function AddEntityMenu({ doc }: { doc: ScenarioDocument }) {

@@ -7,6 +7,7 @@ runs is :mod:`test_ssv2_parity`'s.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -314,6 +315,87 @@ def test_a_map_of_no_group_names_no_group() -> None:
     (c,) = convert(_first_parity(), map_files=files)
     assert c.document.map.group == ""
     assert c.document.map.directory == str(Path(lanelet2).parent)
+
+
+def _autoware_folder(folder: Path) -> str:
+    """An Autoware map folder at *folder* holding the Nishishinjuku map."""
+    folder.mkdir(parents=True)
+    (folder / "lanelet2_map.osm").symlink_to(_DATA / "nishishinjuku.osm")
+    return str(folder / "lanelet2_map.osm")
+
+
+def _name_warnings(c: Conversion) -> list[str]:
+    return [
+        d.message
+        for d in c.diagnostics
+        if d.severity == "warning" and "map.name" in d.message
+    ]
+
+
+def test_a_map_in_a_content_pack_is_named_by_the_pack(tmp_path: Path) -> None:
+    """A content pack's Autoware map folder is named ``autoware``: the
+    document's map.name is the CARLA world the pack's ``carla-pack.json``
+    says the folder is of, not the folder's name."""
+    pack = tmp_path / "SamplePack"
+    lanelet2 = _autoware_folder(pack / "Content" / "HDMaps" / "SampleTwin" / "autoware")
+    (pack / "carla-pack.json").write_text(
+        json.dumps(
+            {
+                "name": "SamplePack",
+                "maps": [
+                    {"name": "OtherTwin", "package": "/SamplePack/Maps/OtherTwin"},
+                    {"name": "SampleTwin", "package": "/SamplePack/Maps/SampleTwin"},
+                ],
+                "files": [
+                    "Content/HDMaps/OtherTwin/autoware/lanelet2_map.osm",
+                    "Content/HDMaps/SampleTwin/autoware/lanelet2_map.osm",
+                ],
+            }
+        )
+    )
+    files = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr)
+    (c,) = convert(_first_parity(), map_files=files)
+    assert c.document.map.name == "SampleTwin"
+    assert c.document.map.directory == str(Path(lanelet2).parent)
+    assert _name_warnings(c) == []
+    # map.directory given without a name is named by its pack too.
+    given = MapFiles(
+        lanelet2=lanelet2,
+        xodr=NISHISHINJUKU.xodr,
+        directory=str(Path(lanelet2).parent),
+    )
+    (c,) = convert(_first_parity(), map_files=given)
+    assert c.document.map.name == "SampleTwin"
+
+
+def test_a_pack_of_one_map_names_it(tmp_path: Path) -> None:
+    pack = tmp_path / "SamplePack"
+    lanelet2 = _autoware_folder(pack / "Content" / "HDMaps" / "Renamed" / "autoware")
+    (pack / "carla-pack.json").write_text(
+        json.dumps({"maps": [{"name": "SampleTwin"}]})
+    )
+    files = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr)
+    (c,) = convert(_first_parity(), map_files=files)
+    assert c.document.map.name == "SampleTwin"
+
+
+def test_a_map_folder_in_no_pack_is_named_by_it_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    """Outside a content pack the folder's name is all there is: it is
+    map.name, with a warning to set it to the CARLA world."""
+    lanelet2 = _autoware_folder(tmp_path / "autoware")
+    files = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr)
+    (c,) = convert(_first_parity(), map_files=files)
+    assert c.document.map.name == "autoware"
+    (warning,) = _name_warnings(c)
+    assert "'autoware'" in warning
+    assert "CARLA world" in warning
+    # A name given is kept, and nothing is said.
+    named = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr, name="SampleTwin")
+    (c,) = convert(_first_parity(), map_files=named)
+    assert c.document.map.name == "SampleTwin"
+    assert _name_warnings(c) == []
 
 
 def test_a_map_of_a_group_keeps_it() -> None:
