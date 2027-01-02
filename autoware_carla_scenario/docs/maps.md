@@ -261,14 +261,20 @@ Expanding a `--multirun` over many documents reads each map once and shares
 it, with its routing graph, between the documents that name it: the log's
 `Loaded Lanelet2 map from ...` line is written when a file is really read.
 `scenario-expand`, `scenario-odd route` and the ssv2 converter share maps the
-same way. An edited map, descriptor or OpenDRIVE file, another
-`map.projector_type` and another version of a content pack are each read anew.
+same way, and so do the runs: a Hydra multirun starts a queue a case, and
+each queue's `MapManager` reads the shared Lanelet2 map -- with its routing
+graph and route features, the stop lines and lanes a route search reads --
+and the OpenDRIVE road network, its roads sampled once, rather than reading
+and building them again for each case. An edited map, descriptor or OpenDRIVE
+file, another `map.projector_type` and another version of a content pack are
+each read anew.
 
 At most two maps are kept, and the least recently used is let go first.
 `AUTOWARE_CARLA_SCENARIO_LOADED_MAPS` changes that number: raise it when a
 batch goes back and forth between more maps and there is memory for them (a
 city map with its routing graph takes about a gigabyte), lower it to `1` to
-hold one map at a time, or set `0` to keep none.
+hold one map at a time, or set `0` to keep none. It bounds the OpenDRIVE road
+networks kept the same way.
 
 In Python, `load_lanelet2_map` reads a map of the caller's own unless it is
 given `cached=True`; a shared map must not be changed.

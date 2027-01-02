@@ -36,11 +36,15 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 import lanelet2.core
 import lanelet2.io
+
+from ..file_identity import FileIdentity, file_identity
 
 if TYPE_CHECKING:
     import lanelet2.projection
@@ -53,7 +57,7 @@ if TYPE_CHECKING:
 # ``_parse_geo_reference`` moved to `projection`, beside `map_origin`, which is
 # the only thing that consults it now.  Re-exported because it is the
 # geoReference parser this package has always offered under this name.
-from .map_cache import loaded_maps
+from .map_cache import loaded_maps, map_cache_size, map_key
 from .projection import (
     LOCAL_XY,
     PROJECTOR_INFO_FILENAME,
@@ -61,6 +65,7 @@ from .projection import (
     load_lanelet2,
     map_origin,
     missing_map_file,
+    resolve_projector,
 )
 
 __all__ = ["MapManager", "_parse_geo_reference"]
@@ -256,9 +261,19 @@ class MapManager:
         # LocalCartesianProjector measures z from the origin's altitude (the
         # other projections ignore it), so dropping it shifts every z.
         origin = lanelet2.io.Origin(lat, lon, alt)
-        self._lanelet_map, projector, projector_type = load_lanelet2(
+        # The map this process shares (:mod:`.map_cache`), read once a process
+        # as the sweeper reads it -- with its routing graph and route features,
+        # which a queue's runs would otherwise build again for each queue: a
+        # multirun starts one a case.  Keyed as the sweeper keys it, so a run
+        # and the expansion before it read one map.
+        projector, resolved_type = resolve_projector(
             lanelet2_path, origin, projector_type
         )
+        self._lanelet_map = loaded_maps.get(
+            map_key(lanelet2_path, xodr_path, projector_type),
+            lambda: load_lanelet2(lanelet2_path, origin, projector_type)[0],
+        )
+        projector_type = resolved_type
         # The features of a map read before (:attr:`features`) are not this one's.
         self._features = None
         logger.info(
@@ -281,9 +296,7 @@ class MapManager:
 
         # Parse the OpenDRIVE road network; its roads are sampled on first use
         # (maps.road_network).
-        from ..maps.road_network import open_road_network  # noqa: PLC0415
-
-        self._road_network = open_road_network(xodr_path)
+        self._road_network = shared_road_network(xodr_path)
         self._xodr_path = xodr_path
         self._lanelet2_path = lanelet2_path
 
@@ -742,6 +755,47 @@ def _xodr_offset(
             offset[1],
         )
     return offset, anchored
+
+
+#: The OpenDRIVE road networks this process has read
+#: (:func:`shared_road_network`), by their file's identity, the most recently
+#: used last.
+_ROAD_NETWORKS: OrderedDict[FileIdentity, OpenDriveNetwork] = OrderedDict()
+_ROAD_NETWORKS_LOCK = threading.Lock()
+
+
+def shared_road_network(xodr_path: Path) -> OpenDriveNetwork:
+    """The OpenDRIVE road network of *xodr_path*
+    (:func:`~..maps.road_network.open_road_network`), read once a process
+    while the file is the same one (:func:`~..file_identity.file_identity`),
+    as the Lanelet2 maps are (:mod:`.map_cache`): parsing a city map's
+    OpenDRIVE and sampling its roads takes seconds, and a multirun starts a
+    queue -- and a :class:`MapManager` -- a case.
+
+    Shared, so read-only; its roads sampled once, on first use.  At most
+    :func:`~.map_cache.map_cache_size` are kept (``0`` keeps none), the
+    least recently used let go first.  A read that fails is not kept.
+
+    Raises:
+        ValueError: As :func:`~..maps.road_network.open_road_network`.
+        OSError: If there is no such file.
+    """
+    from ..maps.road_network import open_road_network  # noqa: PLC0415
+
+    size = map_cache_size()
+    key = file_identity(xodr_path)
+    with _ROAD_NETWORKS_LOCK:
+        held = _ROAD_NETWORKS.get(key)
+        if held is not None:
+            _ROAD_NETWORKS.move_to_end(key)
+            logger.debug("Reusing the OpenDRIVE road network already read: %s", key)
+            return held
+        while _ROAD_NETWORKS and len(_ROAD_NETWORKS) >= size:
+            _ROAD_NETWORKS.popitem(last=False)
+        network = open_road_network(xodr_path)
+        if size:
+            _ROAD_NETWORKS[key] = network
+        return network
 
 
 def build_routing_graph(
