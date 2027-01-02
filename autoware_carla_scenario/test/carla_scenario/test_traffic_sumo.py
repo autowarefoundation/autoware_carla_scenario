@@ -1180,6 +1180,13 @@ class _FakeActor:
         self.constant_velocity: Any = None
         self.autopilot = False
         self.destroyed = False
+        self.lights = 0
+
+    def get_light_state(self) -> int:
+        return self.lights
+
+    def set_light_state(self, state: int) -> None:
+        self.lights = int(state)
 
     def set_autopilot(self, enabled: bool, port: int) -> None:
         self.autopilot = enabled

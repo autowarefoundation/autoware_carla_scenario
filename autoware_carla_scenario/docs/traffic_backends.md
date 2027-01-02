@@ -1307,8 +1307,15 @@ action that calls `set_vehicle_lights` without claiming it has what it sets
 on a TrafficManager vehicle put back. Nor does one aimed at a background
 vehicle, which no entity stands for. Under `sumo`, the scenario's vehicles
 the TrafficManager drives (`scenario_vehicles: traffic_manager`, the
-default) are lit, and taken, as here; SUMO's own vehicles, and those SUMO
-drives, are not lit.
+default) are lit, and taken, as here.
+
+SUMO's own vehicles, and those SUMO drives (`scenario_vehicles: sumo`, the
+ego on autopilot too), show SUMO's turn signals on their indicators: as they
+turn, change lanes or, for a hazard, both (#4356). No other light of theirs is
+switched, and a bicycle has none to show. A `TurnIndicatorAction` or a
+`VehicleLightsAction` takes them for the rest of the run, as above; a vehicle
+released to CARLA puts out the signal it was showing, and shows SUMO's again
+once resumed.
 
 ## Vehicles the TrafficManager must not destroy
 
