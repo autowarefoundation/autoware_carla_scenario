@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Optional
 
 from .cache import DERIVED_SUBDIR, _write_atomically, map_root
 from .resolver import _short_map_name
+from .trace import EXPORT_TRACE_SUFFIX
 
 if TYPE_CHECKING:
     import lanelet2
@@ -47,8 +48,9 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["derived_opendrive_dir", "opendrive_from_lanelet2"]
 
-#: Counted up when this module writes another OpenDRIVE for the same map.
-_FORMAT = 1
+#: Counted up when this module writes another OpenDRIVE for the same map
+#: (2: with roadgen's export trace beside it, :mod:`.trace`).
+_FORMAT = 2
 
 #: The projections roadgen's own frame is a translation of.
 _UTM_GRID_PROJECTORS = ("mgrs", "utm")
@@ -122,15 +124,21 @@ def opendrive_from_lanelet2(
         return destination
 
     if on_utm_grid:
-        text = _convert(lanelet2_path, lanelet2_path)
+        text, trace = _convert(lanelet2_path, lanelet2_path)
     else:
-        text = _convert_in_own_frame(
+        text, trace = _convert_in_own_frame(
             source,
             lanelet2_path,
             None if projection == LOCAL_XY else projector,
             origin,
         )
     destination.parent.mkdir(parents=True, exist_ok=True)
+    # The trace first: the OpenDRIVE is what says the directory is complete.
+    # Which element of the Lanelet2 map each road, lane and signal came from
+    # (:func:`~.trace.map_trace`); the roads an own frame moves keep their ids.
+    _write_atomically(
+        destination.with_name(destination.name + EXPORT_TRACE_SUFFIX), trace
+    )
     _write_atomically(destination, text)
     logger.info(
         "OpenDRIVE converted from %s by roadgen: %s", lanelet2_path, destination
@@ -146,8 +154,9 @@ def _roadgen_version() -> str:
         return ""
 
 
-def _convert(path: Path, named: Path) -> str:
-    """The OpenDRIVE text roadgen converts the Lanelet2 file *path* to.
+def _convert(path: Path, named: Path) -> tuple[str, str]:
+    """The OpenDRIVE text roadgen converts the Lanelet2 file *path* to, and
+    the text of its export trace.
 
     *named* is the map the messages name, of which *path* may be a copy.
     """
@@ -161,7 +170,13 @@ def _convert(path: Path, named: Path) -> str:
         ) from error
     try:
         converted = roadgen.read_lanelet2(str(path))
-        text = str(converted.to_opendrive_xml())
+        with tempfile.TemporaryDirectory() as scratch:
+            written = Path(scratch) / "map.xodr"
+            converted.export_opendrive(str(written))
+            text = written.read_text(encoding="utf-8")
+            trace = written.with_name(written.name + EXPORT_TRACE_SUFFIX).read_text(
+                encoding="utf-8"
+            )
     except ValueError as error:
         raise ValueError(
             f"roadgen cannot convert {named} to OpenDRIVE: {error}"
@@ -173,7 +188,7 @@ def _convert(path: Path, named: Path) -> str:
             named,
             "\n".join(f"  - {note}" for note in notes),
         )
-    return text
+    return text, trace
 
 
 def _convert_in_own_frame(
@@ -181,8 +196,9 @@ def _convert_in_own_frame(
     named: Path,
     projector: Optional["lanelet2.projection.Projector"],
     origin: tuple[float, float, float],
-) -> str:
-    """The OpenDRIVE of a map whose frame is not a UTM grid's, in that frame.
+) -> tuple[str, str]:
+    """The OpenDRIVE of a map whose frame is not a UTM grid's, in that frame,
+    and the text of its export trace.
 
     *projector* places the nodes; without one their local tags do.  *origin* is
     where the frame starts, which the ``geoReference`` then states.
@@ -207,11 +223,11 @@ def _convert_in_own_frame(
     with tempfile.TemporaryDirectory() as scratch:
         moved = Path(scratch) / "lanelet2_map.osm"
         ET.ElementTree(osm).write(moved, encoding="utf-8", xml_declaration=True)
-        text = _convert(moved, named)
+        text, trace = _convert(moved, named)
 
     lat, lon, _ = _parse_geo_reference(text)
     start = grid.forward(lanelet2.core.GPSPoint(lat, lon, 0.0))
-    return _moved(text, float(start.x), float(start.y), origin)
+    return _moved(text, float(start.x), float(start.y), origin), trace
 
 
 def _frame_xy(

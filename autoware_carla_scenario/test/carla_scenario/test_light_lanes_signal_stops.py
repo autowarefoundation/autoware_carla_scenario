@@ -20,6 +20,7 @@ from autoware_carla_scenario.maps.road_network import (
     OpenDriveNetwork,
     open_road_network,
 )
+from autoware_carla_scenario.utils.light_binding import LightBinding
 from autoware_carla_scenario.utils import light_lanes
 from autoware_carla_scenario.utils.light_lanes import (
     STOP_BOX_BEFORE_M,
@@ -455,9 +456,8 @@ def test_a_t4_scene_on_a_map_without_controllers_is_unchanged(
         loaded = convert._Map(
             cast(Any, None),
             "",
-            {},
-            lanes,
-            signal_stops(network),
-            owners=signal_elements(network),
+            LightBinding(
+                lanes, stops=signal_stops(network), owners=signal_elements(network)
+            ),
         )
         assert convert._element_lights(cast(Any, log), loaded, frame) == expected
