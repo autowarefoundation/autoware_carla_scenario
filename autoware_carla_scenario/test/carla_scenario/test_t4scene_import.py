@@ -464,6 +464,12 @@ def test_a_reproducer_case_goes_by_the_ego_s_place(tmp_path: Path) -> None:
     assert document.timeout_seconds == 3.0
     source = json.loads((tmp_path / "out" / "source.json").read_text())
     assert source["perception_mode"] == "reproducer"
+    # What the action would refuse, the validator does.
+    params["end_time_s"] = 0.4
+    params["path"] = str(tmp_path)
+    messages = [i.message for i in validate_document(document).errors]
+    assert any("is not after start_time_s (0.4)" in m for m in messages)
+    assert any("needs a T4Scene file" in m for m in messages)
     # The controller has to be one the document declares.
     params["signal_controller"] = "other"
     assert any(
