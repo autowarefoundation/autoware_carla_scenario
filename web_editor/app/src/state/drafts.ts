@@ -12,6 +12,9 @@ export interface DraftMeta {
   mapSource: MapSource | null;
   /** The repository file it was opened from, when it was. */
   github?: GitHubSource;
+  /** The starter as it was made, not edited yet: nothing of the user's, so
+   *  the newest starter takes its place. */
+  sample?: true;
 }
 
 export interface DraftData {

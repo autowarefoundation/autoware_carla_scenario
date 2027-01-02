@@ -258,7 +258,9 @@ not name a release. `?package=<GitHub URL>` opens a package
 packages link to it (`authoring/scenario_table.py`). In
 `/tree/<ref>/<folder>` only GitHub knows where the ref ends, so `listRepo`
 tries the shortest first. The parameter is removed from the address once
-read: a reload reopens the draft.
+read: a reload reopens the draft. Without it, or a shared document, a new
+visit opens the release's starter (`boot` in `app/src/state/app.ts`): the open
+draft's id is in sessionStorage, so only a reload of the tab finds it.
 
 A document whose map is named by `map.source` in a Hugging Face repository
 is drawn from there (`app/src/map/remote.ts`), which lets any site read its
