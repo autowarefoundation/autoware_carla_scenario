@@ -91,6 +91,16 @@ def _lane_key(waypoint: "carla.Waypoint") -> Tuple[int, Optional[int], int]:
     )
 
 
+def _mouth_frame(mouth: "carla.Waypoint") -> Tuple[Pose, float]:
+    """The frame a light's stop points are matched to *mouth* in
+    (:meth:`StopLines.lights_at_mouth`): the local frame into *mouth*'s, and
+    its heading, rad."""
+    return (
+        to_local_pose(mouth.transform).inverse(),
+        math.radians(mouth.transform.rotation.yaw),
+    )
+
+
 def junction_mouth(stop: "carla.Waypoint") -> "carla.Waypoint":
     """The first waypoint of the junction *stop* governs.
 
@@ -341,18 +351,25 @@ class StopLines:
             for bucket in self.stop_lines_by_lane().values()
             for light in bucket
         }
-        return [light for light in lights.values() if self._at_mouth(light, mouth)]
+        # The mouth's frame, the same for every light: worked out once.
+        frame = _mouth_frame(mouth)
+        return [
+            light for light in lights.values() if self._at_mouth(light, mouth, frame)
+        ]
 
     def _at_mouth(
-        self, light: "carla.TrafficLight", mouth: "carla.Waypoint"
+        self,
+        light: "carla.TrafficLight",
+        mouth: "carla.Waypoint",
+        frame: Optional[Tuple[Pose, float]] = None,
     ) -> List[npt.NDArray[np.float64]]:
         """Those of *light*'s stop points that meet the junction at *mouth*
-        (:meth:`lights_at_mouth`'s match)."""
+        (:meth:`lights_at_mouth`'s match).  *frame* is :func:`_mouth_frame`
+        of *mouth*, when it is worked out already."""
         points = self.stop_line_points(light)
         if not points:
             return []
-        at_mouth = to_local_pose(mouth.transform).inverse()
-        yaw = math.radians(mouth.transform.rotation.yaw)
+        at_mouth, yaw = _mouth_frame(mouth) if frame is None else frame
         # Along and across the mouth's heading, in its own frame.
         offsets = at_mouth.transform_points(np.stack(points))[:, :2]
         matched: List[npt.NDArray[np.float64]] = []

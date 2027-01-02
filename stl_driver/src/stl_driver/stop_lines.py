@@ -743,6 +743,98 @@ def _strictly_inside(points: np.ndarray, ring: np.ndarray) -> np.ndarray:
     return inside & ~on_edge
 
 
+class _Ring:
+    """A ring (``(N, 2)``) with what :func:`_strictly_inside` asks of it
+    worked out once, to ask of one point at a time, as a policy step asks of
+    each of its route's points: the same arithmetic on the same numbers, so
+    the same answer, without the arrays rebuilt for every point."""
+
+    __slots__ = ("_ax", "_ay", "_bx", "_by", "_c2", "_e1y", "_ex", "_ey", "_vx", "_vy")
+
+    def __init__(self, ring: np.ndarray) -> None:
+        ring = np.asarray(ring, dtype=np.float64).reshape(-1, 2)
+        a = ring
+        b = np.roll(ring, -1, axis=0)
+        v = b - a
+        e1 = np.roll(ring, 1, axis=0)
+        self._ax, self._ay = a[:, 0].copy(), a[:, 1].copy()
+        self._bx, self._by = b[:, 0].copy(), b[:, 1].copy()
+        self._vx, self._vy = v[:, 0].copy(), v[:, 1].copy()
+        self._c2 = self._vx * self._vx + self._vy * self._vy
+        self._e1y = e1[:, 1].copy()
+        self._ex = e1[:, 0] - a[:, 0]
+        self._ey = e1[:, 1] - a[:, 1]
+
+    def strictly_contains(self, x: float, y: float) -> bool:
+        """``_strictly_inside([[x, y]], ring)[0]``."""
+        ax, ay = self._ax, self._ay
+        # Even-odd first: a point outside needs no boundary test.
+        crosses = (ay > y) != (self._e1y > y)
+        if not crosses.any():
+            return False
+        with np.errstate(divide="ignore", invalid="ignore"):
+            at = self._ex * (y - ay) / self._ey + ax
+        if np.count_nonzero(crosses & (x < at)) % 2 != 1:
+            return False
+        vx, vy, c2 = self._vx, self._vy, self._c2
+        c1 = (x - ax) * vx + (y - ay) * vy
+        before = c1 <= 0.0
+        past = c2 <= c1
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = np.where(before | past, 0.0, c1 / c2)
+        px = np.where(before, ax, np.where(past, self._bx, ax + t * vx))
+        py = np.where(before, ay, np.where(past, self._by, ay + t * vy))
+        return not bool(np.any(np.hypot(x - px, y - py) < 1e-12))
+
+
+#: The side of a :class:`_BoxGrid` cell, m: about a lanelet's length.
+_GRID_CELL_M = 32.0
+#: A box over more cells than this is tested for every point instead.
+_GRID_MAX_CELLS = 4096
+
+
+class _BoxGrid:
+    """Which of a set of boxes (``(N, 4)``: ``x0, y0, x1, y1``) hold a point,
+    closed as ``x0 <= x <= x1 and y0 <= y <= y1``: the indices, ascending,
+    that testing every box finds, found by testing only the boxes over the
+    point's cell of a grid. A box lies over every cell between its corners'
+    (division and ``floor`` keep the order of the numbers they are given), so
+    no box holding a point is left out of its cell."""
+
+    def __init__(self, boxes: np.ndarray) -> None:
+        self._boxes = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
+        self._cells: dict[tuple[int, int], list[tuple[int, float, float, float, float]]] = {}
+        #: The boxes tested for every point: one with a corner not finite
+        #: (that holds nothing, unless it is infinite) or over too many cells.
+        self._always: list[tuple[int, float, float, float, float]] = []
+        for k, (x0, y0, x1, y1) in enumerate(self._boxes.tolist()):
+            entry = (k, x0, y0, x1, y1)
+            if not all(math.isfinite(c) for c in (x0, y0, x1, y1)):
+                self._always.append(entry)
+                continue
+            i0, i1 = math.floor(x0 / _GRID_CELL_M), math.floor(x1 / _GRID_CELL_M)
+            j0, j1 = math.floor(y0 / _GRID_CELL_M), math.floor(y1 / _GRID_CELL_M)
+            if (i1 - i0 + 1) * (j1 - j0 + 1) > _GRID_MAX_CELLS:
+                self._always.append(entry)
+                continue
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    self._cells.setdefault((i, j), []).append(entry)
+
+    def holding(self, x: float, y: float) -> list[int]:
+        """The boxes holding ``(x, y)``, ascending."""
+        if not (math.isfinite(x) and math.isfinite(y)):
+            b = self._boxes
+            near = (b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3])
+            return [int(k) for k in np.flatnonzero(near)]
+        cell = self._cells.get((math.floor(x / _GRID_CELL_M), math.floor(y / _GRID_CELL_M)), [])
+        found = [k for k, x0, y0, x1, y1 in cell if x0 <= x <= x1 and y0 <= y <= y1]
+        if self._always:
+            found.extend(k for k, x0, y0, x1, y1 in self._always if x0 <= x <= x1 and y0 <= y <= y1)
+            found.sort()
+        return found
+
+
 def _interiors_intersect(a: Sequence[Point2], b: Sequence[Point2]) -> bool:
     """Whether two rings share interior area (Boost's ``T********``): two
     edges cross at a point inside both, or a vertex of one lies strictly in
