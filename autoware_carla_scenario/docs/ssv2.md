@@ -25,6 +25,15 @@ uv run scenario-document import-ssv2 scenario.yaml -o document.yaml \
   `--map-group` names a built-in map group. Without one, the files given are
   written into the document's map block. Without any of them, the scenario's
   `RoadNetwork/LogicFile` is used when its directory can be found.
+* A map given by its files alone is written as `map.directory`, the folder its
+  Lanelet2 map is in. Its `map.name` is `--map-name`. Without one, a folder
+  inside a CARLA content pack (`<pack>/Content/HDMaps/<World>/autoware`) is
+  named by the pack's `carla-pack.json`: the map of its `maps` that is
+  `<World>` (a `<World>` it does not list is named by nothing), or, for a
+  folder elsewhere in the pack, the pack's only map. That is the name `map.pack` loads it by.
+  Otherwise `map.name` is the folder's name, with a warning. Set it to the
+  CARLA world the map is loaded as. The editor's Map section says the same of a
+  `map.name` that is its directory's folder name.
 * `$(find-pkg-share NAME)` and `$(ros2 pkg prefix --share NAME)`: give each
   package as `--package NAME=DIR` (its share directory). Others are looked up
   on `AMENT_PREFIX_PATH`. `--catalog FILE` adds a catalog file.

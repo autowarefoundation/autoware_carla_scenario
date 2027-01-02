@@ -1252,6 +1252,10 @@ class _Translation:
             out["name"] = files.name
         if files.directory:
             out["directory"] = files.directory
+            if not files.name and not files.group:
+                world = _pack_map_name(files.directory)
+                if world:
+                    out["name"] = world
         if files.source:
             out["source"] = files.source
         if not files.group and (out.get("directory") or out.get("source")):
@@ -1262,8 +1266,17 @@ class _Translation:
             # reads one (its .osm, map_projector_info.yaml and .xodr): the
             # paths alone would be taken for the default group's.
             if not (files.directory or files.source) and files.lanelet2:
-                out["directory"] = str(Path(files.lanelet2).parent)
-                out["name"] = files.name or Path(files.lanelet2).parent.name
+                directory = Path(files.lanelet2).parent
+                out["directory"] = str(directory)
+                out["name"] = files.name or _pack_map_name(directory)
+                if not out["name"]:
+                    out["name"] = directory.name
+                    self.warn(
+                        "RoadNetwork",
+                        f"map.name was taken from the map's folder name "
+                        f"({directory.name!r}): set it to the CARLA world the map "
+                        "is loaded as (map.name)",
+                    )
                 out["group"] = ""
             elif not (files.directory or files.source):
                 if files.xodr:
@@ -4724,6 +4737,14 @@ def _catalogs(
                 continue
             catalogs.add_directory(resolved)
     return catalogs
+
+
+def _pack_map_name(directory: Union[str, Path]) -> Optional[str]:
+    """The CARLA world a map folder in a content pack is of
+    (:func:`~..maps.pack_reference.pack_map_name`), or ``None``."""
+    from ..maps.pack_reference import pack_map_name  # noqa: PLC0415
+
+    return pack_map_name(directory)
 
 
 def map_from_logic_file(

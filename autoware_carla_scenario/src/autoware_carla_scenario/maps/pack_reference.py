@@ -6,13 +6,15 @@ carla-pack-registry nor the CARLA client: the check of a ``map.pack`` reference 
 the server (:func:`packs_dir`), the map files a pack carries
 (:class:`PackFiles`), the errors (:class:`MapPackError`,
 :class:`PackAccessError`) and what an access refusal says to do
-(:func:`access_refusal`).  :mod:`~autoware_carla_scenario.maps.pack`
+(:func:`access_refusal`), and the CARLA map a pack's Autoware map folder is
+of (:func:`pack_map_name`).  :mod:`~autoware_carla_scenario.maps.pack`
 re-exports every name, where they have always been imported from, and hands
 carla-pack's errors to :func:`access_refusal`.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -31,6 +33,7 @@ __all__ = [
     "access_refusal",
     "check_reference",
     "denies_access",
+    "pack_map_name",
     "packs_dir",
 ]
 
@@ -177,6 +180,50 @@ def check_reference(reference: str, sha256: Optional[str]) -> None:
 
 def _short(name: str) -> str:
     return name.rsplit("/", 1)[-1]
+
+
+#: The file at a content pack's root that says it is one and lists its maps.
+PACK_MANIFEST = "carla-pack.json"
+
+
+def pack_map_name(directory: str | os.PathLike[str]) -> Optional[str]:
+    """The CARLA map (world) a map folder inside a content pack is of, by the
+    pack's ``carla-pack.json``; ``None`` when *directory* is in no pack or
+    the pack does not say.
+
+    The manifest is looked for in *directory* and each folder above it.  A
+    pack's Autoware map is ``Content/HDMaps/<map>/autoware``: the map of its
+    ``maps`` whose name is that ``<map>``.  A folder elsewhere in the pack
+    is of the pack's only map; a ``<map>`` the pack does not list is of none.
+    """
+    start = Path(directory).absolute()
+    for pack in (start, *start.parents):
+        manifest = pack / PACK_MANIFEST
+        if manifest.is_file():
+            break
+    else:
+        return None
+    try:
+        read = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    maps = read.get("maps") if isinstance(read, dict) else None
+    if not isinstance(maps, list):
+        maps = []
+    names = [
+        _short(n)
+        for m in maps
+        if isinstance(m, dict)
+        for n in [m.get("name") or m.get("package")]
+        if isinstance(n, str)
+    ]
+    names = [n for n in names if n]
+    parts = start.relative_to(pack).parts
+    for index in range(len(parts) - 2):
+        if parts[index : index + 2] == ("Content", "HDMaps"):
+            folder = parts[index + 2]
+            return folder if folder in names else None
+    return names[0] if len(names) == 1 else None
 
 
 def _repository(reference: str) -> str:
