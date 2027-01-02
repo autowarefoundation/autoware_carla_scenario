@@ -37,6 +37,7 @@ import numpy.typing as npt
 
 from ..atomic_file import write_text_atomically
 from .t4scene_import import (
+    REPRODUCER,
     SOURCE_FILE,
     _inside,
     _json_object,
@@ -86,16 +87,24 @@ class ExecutedScene:
         rows: How many of the recorded Scene's rows it covers, from the first.
         recorded_rows: How many the recorded Scene has.
         start_row: The row the run started on.
+        rows_left_out: How many rows the run went on for past the recorded
+            Scene's last, which a Scene on its rows cannot hold.
     """
 
     scene: "T4Scene"
     rows: int
     recorded_rows: int
     start_row: int
+    rows_left_out: int = 0
 
 
 def executed_scene(
-    recorded: "T4Scene", log: Path, start_row: int, verdict: Optional[str] = None
+    recorded: "T4Scene",
+    log: Path,
+    start_row: int,
+    verdict: Optional[str] = None,
+    *,
+    by_place: bool = False,
 ) -> ExecutedScene:
     """The run of trajectory *log*, which started on *start_row* of *recorded*.
 
@@ -104,6 +113,9 @@ def executed_scene(
         log: The run's ``{stem}.trajectory.jsonl``.
         start_row: The row the scenario starts on (its ``source.json``).
         verdict: The run's own verdict, for its ``simulator_result`` tag.
+        by_place: The run replayed the recording by where its ego was (the
+            ``reproducer`` mode), so its road users are not where they were
+            recorded at the same time, and are not checked to be.
 
     Raises:
         T4SceneRunError: If the run is not of these rows of this Scene.
@@ -127,7 +139,7 @@ def executed_scene(
         ).scene
     )
     to_recorded = np.linalg.inv(_origin(recorded)) @ _origin(run)
-    ego, count = _ego(recorded, run, to_recorded, times, start_row)
+    ego, count, left_out = _ego(recorded, run, to_recorded, times, start_row)
     last = start_row + count - 1
     metadata = recorded.scene_metadata
     tags = tuple(
@@ -143,12 +155,15 @@ def executed_scene(
             timestamps_ns=times[: last + 1],
             current_index=min(int(recorded.current_index), last),
             ego=ego,
-            annotations=_objects(recorded, run, to_recorded, log, start_row, count),
+            annotations=_objects(
+                recorded, run, to_recorded, log, start_row, count, by_place
+            ),
             global_origin_3d=recorded.global_origin_3d,
         ),
         rows=last + 1,
         recorded_rows=len(times),
         start_row=start_row,
+        rows_left_out=left_out,
     )
 
 
@@ -196,9 +211,9 @@ def _ego(
     to_recorded: _Floats,
     times: npt.NDArray[np.int64],
     start_row: int,
-) -> "tuple[EgoSequence, int]":
-    """The ego on the recorded rows, and how many of them from *start_row* on
-    the run covers.
+) -> "tuple[EgoSequence, int, int]":
+    """The ego on the recorded rows, how many of them from *start_row* on the
+    run covers, and how many more rows it ran for.
 
     The run's vehicle may be another size than the recorded one, whose shape the
     Scene has to keep: their middles are put together, as at the spawn.
@@ -220,7 +235,8 @@ def _ego(
         seen &= np.ma.filled(np.ma.asarray(ran.available, dtype=bool), False)
     gone = np.flatnonzero(~seen)
     # A run that lost its ego ends there: every row needs a pose.
-    count = min(int(gone[0]) if len(gone) else len(seen), len(times) - start_row)
+    ran_for = int(gone[0]) if len(gone) else len(seen)
+    count = min(ran_for, len(times) - start_row)
     if count < 2:
         raise T4SceneRunError(f"{name}: the run has no two rows of its ego")
     off = float(np.hypot(*(poses[0, :2, 3] - before[start_row, :2, 3])))
@@ -266,6 +282,7 @@ def _ego(
             ),
         ),
         count,
+        ran_for - count,
     )
 
 
@@ -346,6 +363,7 @@ def _objects(
     log: Path,
     start_row: int,
     count: int,
+    by_place: bool,
 ) -> "ObjectSequence":
     """The road users on the recorded rows: the recording's up to *start_row*,
     the run's from there on."""
@@ -405,7 +423,7 @@ def _objects(
                 was = seen[min(seen, key=lambda at: abs(at - row))]
                 if here.position[2] < was.position[2] - _HIDDEN_M:
                     continue
-                if row in seen:
+                if row in seen and not by_place:
                     misses.append(float(np.hypot(*(place - was.position)[:2])))
                 here = replace(
                     here,
@@ -580,7 +598,13 @@ def _export_run(
         str(_json_object(_only(Path(run), "*_result.json")).get("verdict")), "error"
     )
     try:
-        executed = executed_scene(recorded, log, int(source["start_row"]), verdict)
+        executed = executed_scene(
+            recorded,
+            log,
+            int(source["start_row"]),
+            verdict,
+            by_place=source.get("perception_mode") == REPRODUCER,
+        )
     except KeyError as error:
         raise T4SceneRunError(f"{scenario}/{SOURCE_FILE} has no {error}") from error
     wire = executed.scene.to_proto()
@@ -623,6 +647,11 @@ def _export_run(
             "recorded_rows": executed.recorded_rows,
             "start_row": executed.start_row,
             SIMULATOR_RESULT: verdict,
+            **(
+                {"rows_left_out": executed.rows_left_out}
+                if executed.rows_left_out
+                else {}
+            ),
         },
     )
 

@@ -249,6 +249,8 @@ class SignalController:
     #: the next :meth:`tick` in the same tick (a pre-tick action), so that tick
     #: counts it as passed if it leaves it at once -- a 0 s phase (#4258).
     _jumped: bool = field(default=False, init=False, repr=False)
+    #: How far the controller's clock is ahead of the world's (:meth:`slip`).
+    _slipped_s: float = field(default=0.0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # A cycle of no phases has nothing to show, and its first tick would
@@ -369,7 +371,7 @@ class SignalController:
         tick leaves it at once -- a 0 s phase -- since no condition has read
         it yet (#4258).
         """
-        now = world_seconds(world)
+        now = self._now(world)
         self._passed = []
         self._ticked = True
         jumped = self._jumped
@@ -453,7 +455,7 @@ class SignalController:
                     return True
                 # Anchored at now, not at the schedule: a jump is an explicit
                 # decision taken on this tick, and the cycle runs on from it.
-                self._enter(index, world_seconds(world))
+                self._enter(index, self._now(world))
                 self._primed = False
                 self._jumped = pre_tick
                 _apply(phase, world, self.name)
@@ -466,9 +468,24 @@ class SignalController:
         )
         return False
 
+    def slip(self, seconds: float) -> None:
+        """Put the controller's clock *seconds* ahead, or, negative, behind.
+
+        For a cycle that goes with something other than the clock: recorded
+        lights with the recording, where a replay follows the ego
+        (:class:`~autoware_carla_scenario.ReplayTrafficAction`), which calls
+        this every tick with how much further the recording went than the
+        clock.  A controller offset from this one keeps the world's clock.
+        """
+        self._slipped_s += seconds
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+
+    def _now(self, world: "carla.World") -> float:
+        """The controller's time: the world's, and what it slipped by."""
+        return world_seconds(world) + self._slipped_s
 
     def _index(self) -> int:
         """Index of the phase now showing; only called once the cycle runs."""

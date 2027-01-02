@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 import keyword
 import math
 import re
+from pathlib import Path
 from dataclasses import dataclass, field, replace
 from typing import (
     TYPE_CHECKING,
@@ -1235,6 +1236,32 @@ def _check_equals_value(out: _Collector, path: str, node: ConstraintNode) -> Non
         )
 
 
+def _check_replay(out: _Collector, path: str, node: ActionNode) -> None:
+    """A replay ends after it starts, and goes by the ego's place only on a
+    recording that has the ego's drive, as the action asks (#4643)."""
+    start = _node_number(node, "start_time_s")
+    end = _node_number(node, "end_time_s")
+    if start is not None and end is not None and end <= start:
+        out.error(
+            f"{path}.end_time_s",
+            f"end_time_s ({end:g}) is not after start_time_s ({start:g}).",
+            node.id,
+        )
+    recording = _value(node, "path")
+    if (
+        _value(node, "follow") == "ego"
+        and isinstance(recording, str)
+        and recording.strip()
+        and Path(recording).expanduser().is_dir()
+    ):
+        out.error(
+            f"{path}.follow",
+            "The ego's place needs a T4Scene file, which has the recorded ego's "
+            f"drive; {recording} is a T4 dataset.",
+            node.id,
+        )
+
+
 def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> None:
     """Validate one action and its trigger."""
     spec = get_action_spec(node.type)
@@ -1321,6 +1348,9 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
             "fire again (once: false).",
             node.id,
         )
+
+    if node.type == "replay_traffic":
+        _check_replay(out, path, node)
 
     loose = (
         _U_TURN_ONLY_FIELDS
@@ -5617,6 +5647,17 @@ def _check_signal_uses(
                     or "no phases at all"
                 ),
                 node.id,
+            )
+    for index, action in enumerate(document.actions):
+        if action.type != "replay_traffic":
+            continue
+        name = str(action.params.get("signal_controller") or "").strip()
+        if name and name not in by_name:
+            out.error(
+                f"actions[{index}].signal_controller",
+                f"No signal controller named {name!r} is declared "
+                "under map.traffic_signal_controllers.",
+                action.id,
             )
 
 

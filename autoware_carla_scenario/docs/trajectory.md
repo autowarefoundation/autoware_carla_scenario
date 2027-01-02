@@ -1875,7 +1875,7 @@ built, naming the file and the row or object (#4157).
   taken out of the world after its last sample. *N* counts from 1 in every run,
   across all the replays of the run, so a case names its road users (and their
   WOSAC object ids) the same whatever ran before it in a batch. When the
-  recording ends, or `until` fires, every one left is taken out, and the
+  recording ends (or `end_time_s` into it is reached), or `until` fires, every one left is taken out, and the
   action completes: an *Action state* condition on it reaching *Complete*
   waits for the end of the recording.
 - **Place.** Positions are Autoware's `map` frame, so the run has to be on
@@ -1890,3 +1890,43 @@ built, naming the file and the row or object (#4157).
   their `base_type`. A vehicle keeps its physics and is given the velocity
   between the samples it is placed between, so what reads its speed sees the
   recording's; a pedestrian is walked at it.
+
+### By the ego's place
+
+By the clock, an ego slower or faster than the recorded one meets another scene
+than it did. `follow="ego"` (the card's *Goes with*) plays the recording by place
+instead: what is shown is what the recorded ego had around it where the ego now
+is, as Autoware's perception reproducer does. The road users still do not react
+to the ego.
+
+```python
+self.register_init(
+    ReplayTrafficAction(
+        "recordings/Run.t4scene.pb",
+        follow="ego",
+        signal_controller="recorded_signals",  # the recorded lights, if any
+    )
+)
+```
+
+- **The ego's place** is its nearest point on the recorded ego's path, from where
+  it last was on, while it heads within 45 degrees of it. It needs a T4Scene with
+  the ego's poses, its `length` and its `base_link_to_front`; any other recording
+  is refused.
+- **Within 1.5 m** of the recorded place the recording plays at the clock's pace.
+  So an ego driving as recorded sees it as by the clock, and what the recorded ego
+  waited through, such as a red light, takes as long again.
+- **Behind**, the recording waits for the ego, and its road users slow down and
+  stand with it: they are given the speed they are moved at. It never runs back.
+- **Ahead**, it skips to the ego's place. An ego that runs the light the recorded
+  one waited at skips the wait: road users jump, and may land in its way. They are
+  given at most twice their recorded speed.
+- **Standing.** An ego that waits for a road user which itself waits for the ego
+  would wait for ever. Once it has stood for `standstill_s` (default 5 s) the
+  recording runs on by the clock until it moves.
+- **Lights.** `signal_controller` names the controller playing the recorded
+  lights, which then keeps step with the replay. Let each phase state every light:
+  one that is skipped sets none.
+
+How long the replay takes is up to the ego, so end the run on an *Action state*
+condition on the replay, with a timeout, not after the recorded time.

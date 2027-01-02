@@ -19,12 +19,15 @@ from .recording import (
     RecordedTrack,
     Recording,
 )
+from .place import EgoPath, PlaceClock
 from .t4_dataset import load_t4_dataset
 from .t4_scene import load_t4_scene
 
 __all__ = [
     "KINDS",
     "PEDESTRIAN",
+    "EgoPath",
+    "PlaceClock",
     "VEHICLE_KINDS",
     "RecordedPose",
     "RecordedTrack",

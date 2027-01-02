@@ -797,6 +797,8 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[str, str], A
     return {
         ("play_motion", "motion_path"): str(motion),
         ("replay_traffic", "path"): str(recording),
+        # After the sampled start, 1 s, or the validator refuses them all.
+        ("replay_traffic", "end_time_s"): 2.0,
         ("smart_pedestrian", "poses"): str(keyframes),
     }
 

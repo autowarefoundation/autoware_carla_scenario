@@ -404,7 +404,7 @@ def test_a_list_s_span_is_the_rows_driven(tmp_path: Path) -> None:
 def test_every_case_of_a_list_gets_a_scenario(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """One whose road users are to react is refused, and the others written."""
+    """One of an unknown mode is refused, and the others written."""
     _write(tmp_path)
     path = _range_list(
         tmp_path,
@@ -414,7 +414,7 @@ def test_every_case_of_a_list_gets_a_scenario(
                 "scene_id": "drive/0-1",
                 "start_row": 5,
                 "num_rows": 5,
-                "perception_mode": "reproducer",
+                "perception_mode": "reactive",
             },
             {
                 "scene_id": "drive/0-1",
@@ -438,7 +438,44 @@ def test_every_case_of_a_list_gets_a_scenario(
     written = load_document(out / "drive_0_1_rows_10_5" / "document.yaml")
     assert written.id == "drive_0_1_rows_10_5"
     errors = capsys.readouterr().err
-    assert "'reproducer'" in errors and "rows 10 to 108" in errors
+    assert "'reactive'" in errors and "rows 10 to 108" in errors
+
+
+def test_a_reproducer_case_goes_by_the_ego_s_place(tmp_path: Path) -> None:
+    """Its lights too: each phase states them all, as one skipped sets none."""
+    lights: list[Optional[dict[int, int]]] = [
+        {900: RED, 901: RED} if i < 8 else {900: GREEN, 901: RED} for i in range(ROWS)
+    ]
+    scene = _write(tmp_path, lights=lights)
+    case = SceneCase(scene, (4, 11), "reproducer")
+    document = load_document(import_t4_scene(case, tmp_path / "out").document)
+    assert not validate_document(document).errors
+    params = document.actions[0].params
+    assert params["follow"] == "ego"
+    assert (params["start_time_s"], params["end_time_s"]) == (0.4, 1.4)
+    assert params["signal_controller"] == "recorded_signals"
+    assert [states for _, states in _phases(document)] == [
+        {900: "red", 901: "red"},
+        {900: "green", 901: "red"},
+    ]
+    (over,) = document.assertions.pass_conditions
+    assert over.type == "action_state"
+    assert over.params == {"action": "recorded_traffic", "state": "completeState"}
+    assert document.timeout_seconds == 3.0
+    source = json.loads((tmp_path / "out" / "source.json").read_text())
+    assert source["perception_mode"] == "reproducer"
+    # What the action would refuse, the validator does.
+    params["end_time_s"] = 0.4
+    params["path"] = str(tmp_path)
+    messages = [i.message for i in validate_document(document).errors]
+    assert any("is not after start_time_s (0.4)" in m for m in messages)
+    assert any("needs a T4Scene file" in m for m in messages)
+    # The controller has to be one the document declares.
+    params["signal_controller"] = "other"
+    assert any(
+        "No signal controller named 'other'" in i.message
+        for i in validate_document(document).errors
+    )
 
 
 def test_a_list_of_another_index_or_kind_is_refused(tmp_path: Path) -> None:

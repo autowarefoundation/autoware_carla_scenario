@@ -29,6 +29,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ..kinematics.angle import normalize_angle_rad
+from .place import EgoPath
 
 __all__ = [
     "KINDS",
@@ -211,12 +212,14 @@ class Recording:
         step_s: Its frames' interval (s): the median of the intervals of its
             frames, or 0 for a recording of one frame.
         source: What it was read from, for the log.
+        ego: The recorded ego's drive, where the recording's reader has it.
     """
 
     tracks: tuple[RecordedTrack, ...]
     duration_s: float
     step_s: float
     source: str
+    ego: Optional[EgoPath] = None
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
