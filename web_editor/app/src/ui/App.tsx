@@ -159,7 +159,9 @@ function Header() {
   return (
     <header class="topbar">
       <div class="brand" title="autoware_carla_scenario Scenario Editor">
-        <span class="logo">◆</span> Scenario Editor
+        <img class="logo logo-light" src="./icon-light.svg" alt="" />
+        <img class="logo logo-dark" src="./icon-dark.svg" alt="" />
+        Scenario Editor
       </div>
       <button
         type="button"

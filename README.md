@@ -1,5 +1,12 @@
 # Autoware CARLA Scenario
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="autoware_carla_scenario/docs/assets/logo/logo-dark.svg">
+    <img src="autoware_carla_scenario/docs/assets/logo/logo-light.svg" alt="Autoware CARLA Scenario" width="480">
+  </picture>
+</p>
+
 A scenario-testing framework for validating [Autoware](https://www.autoware.org/)
 on the [CARLA](https://carla.org/) simulator. A Hydra-driven scenario runner
 loads an OpenDRIVE map into CARLA, drives an Autoware ego vehicle, evaluates

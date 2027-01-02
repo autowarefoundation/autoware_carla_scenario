@@ -1,5 +1,8 @@
 # Autoware CARLA Scenario
 
+![Autoware CARLA Scenario](assets/logo/logo-light.svg#only-light){ width="480" }
+![Autoware CARLA Scenario](assets/logo/logo-dark.svg#only-dark){ width="480" }
+
 Welcome to the documentation for `autoware-carla-scenario`, a CARLA scenario testing framework for Autoware autonomous driving software.
 
 ## Overview

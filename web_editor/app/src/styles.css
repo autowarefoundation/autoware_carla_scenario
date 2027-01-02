@@ -223,12 +223,23 @@ code {
   border-bottom: 1px solid var(--border);
 }
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 700;
   letter-spacing: 0.2px;
   margin-right: 6px;
 }
 .logo {
-  color: var(--accent);
+  width: 24px;
+  height: 24px;
+}
+.logo-dark,
+:root[data-theme="dark"] .logo-light {
+  display: none;
+}
+:root[data-theme="dark"] .logo-dark {
+  display: block;
 }
 .draft-name {
   font-weight: 600;

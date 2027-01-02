@@ -8,6 +8,8 @@ theme:
   name: material
   language: en
   custom_dir: overrides
+  logo: assets/logo/icon-mono.svg
+  favicon: assets/logo/favicon.svg
   palette:
     # Light mode
     - scheme: default
@@ -48,6 +50,7 @@ plugins:
 
 markdown_extensions:
   - admonition
+  - attr_list
   - md_in_html
   - pymdownx.details
   - pymdownx.superfences:
