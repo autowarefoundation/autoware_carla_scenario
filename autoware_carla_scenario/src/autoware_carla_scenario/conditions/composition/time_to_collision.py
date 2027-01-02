@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Optional, Union
 
+from ...coordinate.assigned_route import AlongRoute, along_assigned_route
 from ...coordinate.lane_distance import lane_closing_speed, lane_separation
 from ...coordinate.poses import CarlaWorldPose, Lanelet2Pose, OpenDrivePose
 from ...coordinate.transform import to_carla_location
@@ -14,7 +15,7 @@ from ...kinematics.walker_motion import WalkerVelocities
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
-from .base import CompositionCondition, DistanceCoordinateSystem
+from .base import CompositionCondition, DistanceCoordinateSystem, actor_id
 from .distance_measure import _box_centre, _gap_and_normal, free_along_road
 from ...failure import FailureCategory
 
@@ -291,6 +292,14 @@ class TimeToCollisionCondition(CompositionCondition):
                 return None  # a walker not measured yet
             pair: tuple[Vector3, Vector3] = moving
             src_vel, tgt_vel = pair
+            along = along_assigned_route(
+                str(self._entity_name),
+                actor_id(source),
+                (src_loc.x, src_loc.y),
+                (tgt.x, tgt.y),
+            )
+            if along is not None:
+                return self._route_ttc(along, src_vel, tgt_vel, source, target)
             return self._lane_ttc(src_loc, tgt, src_vel, tgt_vel, source, target)
 
         # Edge to edge runs between the box centres, not the origins: a box
@@ -341,6 +350,36 @@ class TimeToCollisionCondition(CompositionCondition):
             return None
 
         return distance / closing_speed
+
+    def _route_ttc(
+        self,
+        along: AlongRoute,
+        src_vel: Vector3,
+        tgt_vel: Vector3,
+        source: "carla.Actor",
+        target: Optional["carla.Actor"],
+    ) -> Optional[float]:
+        """Return the TTC measured along the route assigned to the source
+        (:mod:`~...coordinate.assigned_route`), or ``None``.
+
+        :meth:`_lane_ttc` on the source's route rather than on the chain of
+        roads: the distance along it between the two feet over the rate it
+        shrinks at (each foot's rate along it,
+        :meth:`~...coordinate.assigned_route.AlongRoute.rate`), and with
+        *edge_to_edge* each box's reach off the distance, as there.
+        """
+        separation = abs(along.gap)
+        if separation < _CLOSING_SPEED_EPSILON:
+            return None
+        if self._edge_to_edge:
+            yaw = float(source.get_transform().rotation.yaw)
+            separation = free_along_road(source, target, separation, yaw)
+        closing_speed = along.closing_speed(
+            (src_vel.x, src_vel.y), (tgt_vel.x, tgt_vel.y)
+        )
+        if closing_speed is None or closing_speed <= _CLOSING_SPEED_EPSILON:
+            return None
+        return separation / closing_speed
 
     def _lane_ttc(
         self,

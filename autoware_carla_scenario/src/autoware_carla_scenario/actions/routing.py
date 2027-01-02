@@ -66,6 +66,7 @@ from ._road_threat import DEFAULT_TURN_BACK_WITHIN_M
 from ._trajectory_run import (
     ARRIVAL_TOLERANCE_M,
     TrajectoryRun,
+    _assign,
     _entity_actor,
 )
 from ..control_domain import ControlDomain, movement_of
@@ -1767,6 +1768,8 @@ class RoutingAction(TrajectoryRun):
             marks.append(PaceMark(index, near, self._due(vertex), vertex.gate))
         velocity = actor.get_velocity()
         self._path = path
+        # The path its driver drives: its route (coordinate.assigned_route).
+        _assign(self, actor, path)
         self._pacer = RoutePacer(
             str(self._entity_name),
             self._mode.value,

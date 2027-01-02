@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
+from ...coordinate.assigned_route import AlongRoute, along_assigned_route
 from ...coordinate.lane_distance import lane_lateral, lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
 from ...coordinate.transform import in_one_lane, to_lanelet2
@@ -14,7 +15,7 @@ from ...kinematics import Vector3
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
-from .base import CompositionCondition, DistanceCoordinateSystem
+from .base import CompositionCondition, DistanceCoordinateSystem, actor_id
 from .distance_measure import (
     RelativeDistanceType,
     free_along_road,
@@ -312,6 +313,12 @@ class EntityDistanceCondition(CompositionCondition):
             tgt_loc = target.get_location()
             yaw = float(source.get_transform().rotation.yaw)
             along: Optional[float]
+            route = self._on_route(source, target)
+            if route is not None:
+                along = route.gap if self._signed else abs(route.gap)
+                if not self._edge_to_edge:
+                    return along
+                return free_along_road(source, target, along, yaw)
             if self._signed:
                 along = lane_offset(
                     CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
@@ -358,26 +365,51 @@ class EntityDistanceCondition(CompositionCondition):
         (:func:`~...coordinate.lane_distance.lane_lateral`), between the
         boxes with *edge_to_edge*: less each box's reach across the lane
         where it is, clamped at zero while they overlap, keeping its sign."""
-        src_loc = source.get_location()
-        tgt_loc = target.get_location()
-        yaw = float(source.get_transform().rotation.yaw)
-        target_yaw = float(target.get_transform().rotation.yaw)
-        across = lane_lateral(
-            CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
-            CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=target_yaw),
-            in_its_lane=self._in_its_lane,
-        )
-        if across is None:
-            return None
-        offset = across.offset if self._signed else abs(across.offset)
+        route = self._on_route(source, target)
+        if route is not None:
+            across_offset = route.offset
+            source_left = route.source.left
+            target_left = route.target.left
+        else:
+            src_loc = source.get_location()
+            tgt_loc = target.get_location()
+            yaw = float(source.get_transform().rotation.yaw)
+            target_yaw = float(target.get_transform().rotation.yaw)
+            across = lane_lateral(
+                CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
+                CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=target_yaw),
+                in_its_lane=self._in_its_lane,
+            )
+            if across is None:
+                return None
+            across_offset = across.offset
+            source_left = across.source_left
+            target_left = across.target_left
+        offset = across_offset if self._signed else abs(across_offset)
         if not self._edge_to_edge:
             return offset
         reach = half_extent_along(
-            source, Vector3(across.source_left[0], across.source_left[1], 0.0)
-        ) + half_extent_along(
-            target, Vector3(across.target_left[0], across.target_left[1], 0.0)
-        )
+            source, Vector3(source_left[0], source_left[1], 0.0)
+        ) + half_extent_along(target, Vector3(target_left[0], target_left[1], 0.0))
         return math.copysign(max(0.0, abs(offset) - reach), offset)
+
+    def _on_route(
+        self, source: "carla.Actor", target: "carla.Actor"
+    ) -> Optional[AlongRoute]:
+        """The two on the route assigned to the source, which the lane frame
+        measures along where it has one and the target is abreast of it
+        (:mod:`~...coordinate.assigned_route`); ``None`` otherwise, and with
+        *in_its_lane*, which asks about the source's lane itself."""
+        if self._in_its_lane:
+            return None
+        src_loc = source.get_location()
+        tgt_loc = target.get_location()
+        return along_assigned_route(
+            str(self._entity_name),
+            actor_id(source),
+            (src_loc.x, src_loc.y),
+            (tgt_loc.x, tgt_loc.y),
+        )
 
     def _in_one_lane(self, source: "carla.Actor", target: "carla.Actor") -> bool:
         """Whether *target* is in *source*'s lane, ahead or behind

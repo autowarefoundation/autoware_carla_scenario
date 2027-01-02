@@ -2140,3 +2140,39 @@ class TestFollowTimedStops:
         assert all(brake < 1.0 for *_, brake in before_end)
         assert min(speed for _, _, speed, _ in before_end[10:]) > 3.0
         assert action.finished
+
+
+class TestTheRunAssignsItsRoute:
+    """A run moving its entity along a path assigns it that path as its
+    route (``coordinate.assigned_route``), which a lane-frame condition
+    measured from the entity measures along, until the run is closed."""
+
+    def test_a_follow_run_assigns_its_path_from_its_start_to_its_close(
+        self, moving: _Resumed
+    ) -> None:
+        from autoware_carla_scenario.coordinate.assigned_route import (
+            assigned_route,
+        )
+
+        action = _route(
+            "npc1", _line(length=40.0, duration=None), mode=RoutingMode.FOLLOW
+        )
+        actor = moving.actor
+        assert assigned_route("npc1", actor.id) is None
+        action.tick(_World(), 0.0)
+        path = assigned_route("npc1", actor.id)
+        assert path is not None
+        assert path.length == pytest.approx(40.0)
+        action.close()
+        assert assigned_route("npc1", actor.id) is None
+
+    def test_a_reset_forgets_it(self, entity: _Entity) -> None:
+        from autoware_carla_scenario.coordinate.assigned_route import (
+            assigned_route,
+        )
+
+        action = _route("npc1", _line(), TrajectoryTiming())
+        action.tick(_World(), 0.0)
+        assert assigned_route("npc1", entity.actor.id) is not None
+        action.reset()
+        assert assigned_route("npc1", entity.actor.id) is None

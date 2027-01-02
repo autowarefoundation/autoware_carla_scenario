@@ -8,12 +8,18 @@ from ...entity_role import EntityRole
 from ...enum_settings import enum_setting
 from ...kinematics import Vector3
 from ...kinematics.walker_motion import WalkerVelocities
+from ...coordinate.assigned_route import along_assigned_route
 from ...coordinate.lane_distance import _along_s, _gap_on_road
 from ...coordinate.poses import CarlaWorldPose
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
-from .base import CompositionCondition, DistanceCoordinateSystem, entity_axes
+from .base import (
+    CompositionCondition,
+    DistanceCoordinateSystem,
+    actor_id,
+    entity_axes,
+)
 from .speed import STANDSTILL_SPEED_MPS
 from ...failure import FailureCategory
 
@@ -30,6 +36,10 @@ Just above a standstill the velocity's direction is mostly CARLA's noise at
 rest, and projecting onto it can turn a leader in front into one beside or
 behind the follower.
 """
+
+_NEAR_ZERO_RATE = 1e-9
+"""A follower whose foot runs along its route slower than this (m/s) makes
+no progress along it -- it moves square across it -- and has no headway."""
 
 
 class TimeHeadwayCondition(CompositionCondition):
@@ -221,7 +231,25 @@ class TimeHeadwayCondition(CompositionCondition):
 
         # How fast the gap ahead is covered, in the measure it is in.
         covering = speed
+        route = None
         if self._coordinate_system is DistanceCoordinateSystem.LANE:
+            route = along_assigned_route(
+                str(self._entity_name),
+                actor_id(source),
+                (src_loc.x, src_loc.y),
+                (tgt_loc.x, tgt_loc.y),
+            )
+        if route is not None:
+            # Along the route assigned to the follower (coordinate.
+            # assigned_route), covered at the rate its foot runs along it.
+            ahead = route.gap
+            rate_on_route = route.rate(route.source, travel.x, travel.y)
+            if rate_on_route is None:
+                return None
+            covering = abs(rate_on_route)
+            if covering < _NEAR_ZERO_RATE:
+                return None  # square across its route: no progress along it
+        elif self._coordinate_system is DistanceCoordinateSystem.LANE:
             src_pose = CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0)
             gap = _gap_on_road(
                 src_pose,
