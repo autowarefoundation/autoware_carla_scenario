@@ -10,9 +10,9 @@
   "version": "0.6.1"
  },
  "carla-driver-interface": {
-  "file": "carla_driver_interface-2.14.1-py3-none-any.whl",
-  "sha256": "3bc60ba4bc92627dfb7480c584453d7c7d6b43987678988823fa78f03414d559",
-  "version": "2.14.1"
+  "file": "carla_driver_interface-2.14.2-py3-none-any.whl",
+  "sha256": "9547059c7aa37b21ed61f5045dfa98f171379a3bd00befe795f182e0b30b3b15",
+  "version": "2.14.2"
  },
  "hydra-core": {
   "file": "hydra_core-1.3.8-py3-none-any.whl",
