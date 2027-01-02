@@ -2513,6 +2513,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-entity-whose-every-add-is-left-out-is-left-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 entity whose every add is left out is left out
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-ssv2-trigger-too-large-to-write-is-left-out" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3175,6 +3186,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#an-ssv2-entity-whose-every-add-is-left-out-is-left-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An ssv2 entity whose every add is left out is left out
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-ssv2-trigger-too-large-to-write-is-left-out" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3823,6 +3845,27 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="an-ssv2-entity-whose-every-add-is-left-out-is-left-out">An ssv2 entity whose every add is left out is left out<a class="headerlink" href="#an-ssv2-entity-whose-every-add-is-left-out-is-left-out" title="Permanent link">&para;</a></h2>
+<p>An entity that an ssv2 storyboard brings in during the run with an
+<code>AddEntityAction</code>, and that its init does not place, stayed in the document
+on no lanelet when every such add was left out -- its trigger too large or
+over the document's budget, waiting on a condition the document cannot
+write, or the add itself not translated. The document then failed
+validation (<code>A fixed spawn needs a positive lanelet ID.</code>), with the entity's
+own actions, a teleport or delete of it, and what was placed against it
+still written. The entity is now left out with an error (<code>left out: the
+storyboard adds it during the run, but the document writes no action that
+adds it</code>), and so is each action, <code>exitSuccess</code>, <code>exitFailure</code> and stop
+trigger that names it, and what waits on that (<code>left out: npc_tp names
+entity 'late', which the document leaves out</code>): ssv2 never has it in the
+scene either (#4702). The importer's own behaviour for it -- its default
+speed, its following -- goes with it unsaid. A document whose every add is
+written converts as before.</p>
+<p>What to do:</p>
+<ul>
+<li><strong>Write the add</strong> the error says is left out: shorten its trigger, or
+  wait on what the document can write.</li>
+</ul>
 <h2 id="an-ssv2-trigger-too-large-to-write-is-left-out">An ssv2 trigger too large to write is left out<a class="headerlink" href="#an-ssv2-trigger-too-large-to-write-is-left-out" title="Permanent link">&para;</a></h2>
 <p>A condition an ssv2 trigger repeats -- on both its edges, or waited on twice
 in one condition group -- is written out in the document wherever it is, so
@@ -4958,7 +5001,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 07:17:42 UTC"><span class="timeago" datetime="2027-01-02T07:17:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 07:17:42 UTC">2027-01-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 07:50:29 UTC"><span class="timeago" datetime="2027-01-02T07:50:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 07:50:29 UTC">2027-01-02</span>
   </span>
 
     
