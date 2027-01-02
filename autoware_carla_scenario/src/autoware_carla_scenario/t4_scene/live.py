@@ -633,7 +633,16 @@ def _manager_map() -> Optional[_Map]:
         network = manager.road_network
     except RuntimeError:
         network = None
-    loaded = map_of(lanelet_map, "", network)
+    from ..coordinate.traffic_light import light_binding_of  # noqa: PLC0415
+
+    try:
+        paths: Optional[tuple[Path, Path]] = (manager.lanelet2_path, manager.xodr_path)
+    except RuntimeError:
+        paths = None
+    # The run's own binding: the lights a scene shows are the lights it set.
+    loaded = map_of(
+        lanelet_map, "", network, binding=light_binding_of(lanelet_map, network, paths)
+    )
     # Its points left where they are: the manager's map is everyone's.
     return loaded._replace(
         digest=loaded.resource.sha256, route=RouteGraph.of(lanelet_map, owned=False)

@@ -36,13 +36,13 @@ import numpy as np
 import numpy.typing as npt
 
 from ..traffic_side import TrafficSide
-from .traffic_light import owned_by_another_element, signal_elements
 
 if TYPE_CHECKING:
     import lanelet2
     import typesafe_carla.carla as carla
 
     from ..maps.road_network import OpenDriveLane, OpenDriveNetwork, OpenDriveRoad
+    from .light_binding import LightBinding
 
 __all__ = [
     "JOIN_M",
@@ -399,69 +399,37 @@ def signal_stop_lanes_of(
     return lanes
 
 
-#: :func:`signal_stops` of the run's road network, with the network it was
-#: read from (compared with ``is``, as :data:`_LANES`).
-_STOPS: "Optional[tuple[OpenDriveNetwork, dict[str, tuple[tuple[float, float, float], ...]]]]" = None
-
-
-def _stops_of(
-    network: OpenDriveNetwork,
-) -> dict[str, tuple[tuple[float, float, float], ...]]:
-    """:func:`signal_stops` of *network*, read once."""
-    global _STOPS
-
-    kept = _STOPS
-    if kept is not None and kept[0] is network:
-        return kept[1]
-    stops = signal_stops(network)
-    _STOPS = (network, stops)
-    return stops
-
-
-#: :func:`~.traffic_light.signal_elements` of the run's road network, with
-#: the network it was read from (compared with ``is``, as :data:`_LANES`).
-_ELEMENTS: "Optional[tuple[OpenDriveNetwork, dict[str, frozenset[str]]]]" = None
-
-
-def _elements_of(network: OpenDriveNetwork) -> dict[str, frozenset[str]]:
-    """:func:`~.traffic_light.signal_elements` of *network*, read once."""
-    global _ELEMENTS
-
-    kept = _ELEMENTS
-    if kept is not None and kept[0] is network:
-        return kept[1]
-    elements = signal_elements(network)
-    _ELEMENTS = (network, elements)
-    return elements
-
-
 def lights_of_element(
     world: carla.World,
     lanelet_map: lanelet2.core.LaneletMap,
     offset: tuple[float, float],
     lanelet2_tl_id: int,
     network: Optional[OpenDriveNetwork] = None,
+    binding: Optional[LightBinding] = None,
 ) -> list[carla.Actor]:
     """The CARLA lights of *world* that show the traffic light regulatory
-    element *lanelet2_tl_id* of *lanelet_map*: those that stop a lanelet it
-    governs, or one before it (:func:`elements_ahead`).  A light stops the
-    lanes its signal names in the OpenDRIVE *network*
+    element *lanelet2_tl_id* of *lanelet_map* by the lanes: those that stop a
+    lanelet it governs, or one before it (:func:`elements_ahead`).  A light
+    stops the lanes its signal names in the OpenDRIVE *network*
     (:func:`signal_stops`); one *network* names none for, those of its stop
-    waypoints.  A light whose signal another element's controller controls
-    (``Controller_TL_{id}``, not *lanelet2_tl_id*'s) is left out
-    (:func:`~.traffic_light.owned_by_another_element`, #4346): it is that
-    element's, even where its lanes lead to this one.  *offset* is the map's
-    from CARLA's frame (the projector's)."""
-    lanes = _lanes_of(lanelet_map)
-    by_signal = _stops_of(network) if network is not None else {}
-    owners = _elements_of(network) if network is not None else {}
+    waypoints.  A light the roadgen trace gives to other elements, or whose
+    signal another element's controller controls (``Controller_TL_{id}``, not
+    *lanelet2_tl_id*'s), is left out
+    (:meth:`~.light_binding.LightBinding.eligible`, #4346): it is those
+    elements', even where its lanes lead to this one.  *binding* is the map's
+    (:func:`~.light_binding.light_binding`), read here from *network* when
+    not given.  *offset* is the map's from CARLA's frame (the projector's)."""
+    if binding is None:
+        from .light_binding import light_binding  # noqa: PLC0415
+
+        binding = light_binding(lanelet_map, network)
     offset_x, offset_y = offset
     found: list[carla.Actor] = []
     for actor in world.get_actors().filter("traffic.traffic_light*"):
         signal_id = actor.get_opendrive_id()
-        if owned_by_another_element(owners, signal_id, lanelet2_tl_id):
+        if not binding.eligible(signal_id, lanelet2_tl_id):
             continue
-        stops = by_signal.get(str(signal_id))
+        stops = binding.stops.get(str(signal_id))
         if stops is None:
             stops = tuple(
                 (w.transform.location.x, w.transform.location.y, w.transform.location.z)
@@ -470,7 +438,7 @@ def lights_of_element(
         for x, y, _z in stops:
             # CARLA's frame into the map's: the inverse of map_pose_to_carla.
             point = np.array([x + offset_x, offset_y - y])
-            if lanelet2_tl_id in elements_ahead(lanes, point):
+            if lanelet2_tl_id in binding.lane_elements(signal_id, point):
                 found.append(actor)
                 break
     return found

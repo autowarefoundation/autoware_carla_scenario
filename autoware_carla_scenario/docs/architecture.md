@@ -955,10 +955,19 @@ controller drives puts the whole junction into a known state at once, and
 waiting for one is a statement about the junction rather than about a colour.
 
 The one-light pair and the controllers find a Lanelet2 light's CARLA lights alike,
-`coordinate.find_traffic_lights_for_lanelet2_id`: through the OpenDRIVE
-controller named after it (`Controller_TL_{id}`), or, for an element no
-controller is named after (every element of a roadgen map, a few of a map
-that has such controllers), by the lanes (`utils.light_lanes.lights_of_element`).
+`coordinate.find_traffic_lights_for_lanelet2_id`, by one table a map
+(`utils.light_binding.LightBinding`, read once a run). Where roadgen wrote one
+of the run's two maps from the other, its trace says which light each
+OpenDRIVE signal became (`maps.trace.map_trace`): the map set of a Lanelet2
+map converted from the OpenDRIVE holds it, and an OpenDRIVE converted from the
+Lanelet2 map (`map.generate_xodr`, or roadgen by hand) has its export trace
+beside it, `<file>.xodr.trace.json`, the Lanelet2 map's half read off the map
+by roadgen once (`.derived/lanelet2_read_trace`). A signal then shows the
+traffic light elements that refer to the light's linestring. Without a trace,
+the light is found through the OpenDRIVE controller named after the element
+(`Controller_TL_{id}`), or, for an element no controller is named after (every
+element of a map drawn for CARLA's own OpenDRIVE, a few of a map that has such
+controllers), by the lanes (`utils.light_lanes.lights_of_element`).
 Each CARLA light is placed where its OpenDRIVE signal stops its lanes: the
 lanes its `<signal>` and `<signalReference>`s name in their `<validity>`, a
 point on each just before the signal's `s`, as CARLA builds the trigger boxes
@@ -971,8 +980,8 @@ the light shows the elements found there. Not the element whose stop line is
 nearest the point: CARLA puts its stop waypoints where its own junction starts,
 often metres before the map's stop line. The walk can run on through a
 junction whose lanelets carry no light. It never gives an element a light
-whose signal another element's controller controls: that light is the other
-element's (#4346). A light an action sets is therefore the light a condition
+the trace gives to other elements, or whose signal another element's
+controller controls: that light is the other element's (#4346). A light an action sets is therefore the light a condition
 reads and a controller's phases drive.
 
 A junction is declared in two halves, split along what changes between

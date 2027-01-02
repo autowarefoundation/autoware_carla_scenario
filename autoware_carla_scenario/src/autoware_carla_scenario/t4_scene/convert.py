@@ -59,8 +59,8 @@ from ..run_outputs import (
     T4SCENE_CONTROL_SUFFIX,
 )
 from ..utils.clearance import HIDDEN_BELOW_M
-from ..utils.light_lanes import LightLanes, elements_ahead, light_lanes, signal_stops
-from ..utils.traffic_light import owned_by_another_element
+from ..utils.light_binding import LightBinding, light_binding
+from ..utils.light_lanes import light_lanes
 from .arrays import numeric_array as _array
 
 # The contract's codes and the reading of a nullable number are
@@ -483,21 +483,12 @@ class _Map(NamedTuple):
 
     resource: pb.MapResource
     digest: str
-    #: The OpenDRIVE signals each traffic light regulatory element switches,
-    #: by the controller named after it (``Controller_TL_{id}``, the
-    #: Lanelet2-to-OpenDRIVE convention ``TrafficSignalAction`` follows);
-    #: empty without an OpenDRIVE file or such controllers.
-    signals: Mapping[int, tuple[str, ...]]
-    lanes: LightLanes
-    #: Where each OpenDRIVE signal stops its lanes, CARLA's frame
-    #: (:func:`~..utils.light_lanes.signal_stops`); empty without an
-    #: OpenDRIVE file.  A light is matched by these before its stop waypoints.
-    stops: Mapping[str, tuple[tuple[float, float, float], ...]] = {}
-    #: The elements whose controllers control each OpenDRIVE signal
-    #: (:func:`~..utils.traffic_light.signal_elements`); empty without an
-    #: OpenDRIVE file or such controllers.  The lanes match a light whose
-    #: signal is listed here to these elements alone (#4346).
-    owners: Mapping[str, frozenset[str]] = {}
+    #: Which lights each traffic light regulatory element shows: by roadgen's
+    #: trace, the controllers named after the elements (``Controller_TL_{id}``,
+    #: the Lanelet2-to-OpenDRIVE convention ``TrafficSignalAction`` follows)
+    #: and the lanes (:class:`~..utils.light_binding.LightBinding`); the lanes
+    #: alone without an OpenDRIVE file.
+    binding: LightBinding
     #: The drivable lanelets' graph a live scene's route is walked on
     #: (:meth:`RouteGraph.match`); ``None`` where the map was not read for one.
     route: Optional[RouteGraph] = None
@@ -521,40 +512,33 @@ def _read_map(
         from ..maps.road_network import open_road_network  # noqa: PLC0415
 
         network = open_road_network(xodr_path)
-    loaded = map_of(lanelet_map, digest, network)
+    trace = None
+    if xodr_path is not None:
+        from ..maps.trace import map_trace  # noqa: PLC0415
+
+        trace = map_trace(lanelet2_path, xodr_path)
+    loaded = map_of(lanelet_map, digest, network, trace)
     # Last: the graph moves the map's points, which this map is read for alone.
     return loaded._replace(route=RouteGraph.of(lanelet_map))
 
 
-def map_of(lanelet_map: Any, digest: str, network: Any = None) -> _Map:
-    """A loaded Lanelet2 map, ready for scenes: its resource, its lanelets as
-    a light's stop waypoint is looked up on, and -- with the OpenDRIVE
-    *network* -- the signals each traffic light regulatory element's
-    controller switches and where each signal stops its lanes.  *digest*
-    names its source."""
-    lanes = light_lanes(lanelet_map)
-    signals: dict[int, tuple[str, ...]] = {}
-    owners: dict[str, frozenset[str]] = {}
-    if network is not None:
-        from ..utils.traffic_light import (  # noqa: PLC0415
-            get_signal_ids_for_controller,
-            lanelet2_traffic_light_id_to_opendrive_controller_id,
-            signal_elements,
-        )
-
-        owners = signal_elements(network)
-
-        # Every element a lanelet carries, once: those are the lights' ids.
-        for element_id in {i for ids in lanes.elements.values() for i in ids}:
-            controller = lanelet2_traffic_light_id_to_opendrive_controller_id(
-                network, element_id
-            )
-            if controller is not None:
-                signals[element_id] = tuple(
-                    get_signal_ids_for_controller(network, controller)
-                )
-    stops = signal_stops(network) if network is not None else {}
-    return _Map(map_resource(lanelet_map), digest, signals, lanes, stops, owners=owners)
+def map_of(
+    lanelet_map: Any,
+    digest: str,
+    network: Any = None,
+    trace: Any = None,
+    binding: Optional[LightBinding] = None,
+) -> _Map:
+    """A loaded Lanelet2 map, ready for scenes: its resource, and which lights
+    each of its traffic light regulatory elements shows -- by roadgen's
+    *trace* (:func:`~..maps.trace.map_trace`) and the OpenDRIVE *network*'s
+    controllers and signals, where given, else by the lanes a light's stop
+    waypoint is on (:func:`~..utils.light_binding.light_binding`).  *digest*
+    names its source.  *binding* is the map's, when already read (the run's,
+    :func:`~..coordinate.traffic_light.light_binding_of`)."""
+    if binding is None:
+        binding = light_binding(lanelet_map, network, trace, light_lanes(lanelet_map))
+    return _Map(map_resource(lanelet_map), digest, binding)
 
 
 def _local_map(log: _Log, lanelet2_path: Path) -> Optional[_Map]:
@@ -649,35 +633,39 @@ def _load_map(
 def _element_lights(log: _Log, loaded: _Map, frame: _MapFrame) -> dict[int, int]:
     """The CARLA light (its id) each traffic light regulatory element shows.
 
-    One switching an OpenDRIVE signal the element's controller names, as
-    ``TrafficSignalAction`` maps them; else the first light, in the log's
-    order, that stops a lanelet the element governs or one before it
-    (:func:`~..utils.light_lanes.elements_ahead`): on the lanes its OpenDRIVE
-    signal names (:func:`~..utils.light_lanes.signal_stops`), else at its stop
-    waypoints -- where CARLA puts those, at its own junction's start, is not
-    where a Lanelet2 map draws the stop line.  The lanes never give an element
-    a light whose signal another element's controller controls
+    One switching an OpenDRIVE signal the element shows by roadgen's trace or
+    by its controller's name, as ``TrafficSignalAction`` maps them
+    (:meth:`~..utils.light_binding.LightBinding.signals_of`); else the first
+    light, in the log's order, that stops a lanelet the element governs or
+    one before it (:meth:`~..utils.light_binding.LightBinding.lane_elements`):
+    on the lanes its OpenDRIVE signal names
+    (:func:`~..utils.light_lanes.signal_stops`), else at its stop waypoints --
+    where CARLA puts those, at its own junction's start, is not where a
+    Lanelet2 map draws the stop line.  The lanes never give an element a light
+    the trace gives to others, or whose signal another element's controller
+    controls
     (:func:`~..utils.traffic_light.owned_by_another_element`, #4346).
     """
+    binding = loaded.binding
+    on_lanes = {i for ids in binding.lanes.elements.values() for i in ids}
     by_signal: dict[str, int] = {}
     for light in log.lights:
         if light.get("opendrive_id") is not None:
             by_signal.setdefault(str(light["opendrive_id"]), int(light["id"]))
     lights: dict[int, int] = {}
-    for element, signals in loaded.signals.items():
-        switched = [by_signal[signal] for signal in signals if signal in by_signal]
+    # By the trace, else the element's controller: the elements a lanelet
+    # carries, whose lights a scene shows.
+    for element in sorted(on_lanes):
+        signals = binding.signals_of(element)
+        switched = [by_signal[s] for s in signals or () if s in by_signal]
         if switched:
             lights[element] = switched[0]
     for light in log.lights:
         signal_id = light.get("opendrive_id")
-        stops = loaded.stops.get(str(signal_id))
+        stops = binding.stops.get(str(signal_id))
         for stop in stops if stops is not None else light.get("stops") or ():
             point = frame.positions(np.array(stop[:3], dtype=np.float64))[:2]
-            for element in elements_ahead(loaded.lanes, point):
-                if signal_id is not None and owned_by_another_element(
-                    loaded.owners, signal_id, element
-                ):
-                    continue
+            for element in binding.lane_elements(signal_id, point):
                 lights.setdefault(element, int(light["id"]))
     return lights
 

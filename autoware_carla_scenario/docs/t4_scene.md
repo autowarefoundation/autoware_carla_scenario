@@ -469,10 +469,11 @@ scene never writes one as available, and a null does not fail the log:
   the origin). A log written before ticks carried `angular_velocity` keeps
   the origin's velocity.
 - A light shows a traffic-light regulatory element when it switches an
-  OpenDRIVE signal (its `opendrive_id`) of the controller named after the
-  element (`Controller_TL_{id}`, the Lanelet2-to-OpenDRIVE convention, as
-  `TrafficSignalAction` maps them); else, for an element without such a
-  controller (every element of roadgen's and carla-ue5-maps' maps), when a
+  OpenDRIVE signal (its `opendrive_id`) the element shows by roadgen's trace,
+  where roadgen wrote one map from the other, or of the controller named after
+  the element (`Controller_TL_{id}`, the Lanelet2-to-OpenDRIVE convention), as
+  `TrafficSignalAction` maps them (`utils.light_binding`); else, for an
+  element neither binds (every element of carla-ue5-maps' maps), when a
   point where the light stops its lanes is on a lanelet the element governs
   or within 50 m of lanelets before one -- the first such light, in the log's
   order. Those points are where its OpenDRIVE signal's `<validity>` lanes are
@@ -481,9 +482,9 @@ scene never writes one as available, and a null does not fail the log:
   lane, or a run without an OpenDRIVE file, its stop-line waypoints. That is
   how `carla_driver_interface.hdmap` finds a light on a Lanelet2 map: CARLA
   puts its stop waypoints where its own junction starts, often metres before
-  the map's stop line. This lane match leaves out the lights whose signals
-  another element's controller controls: those show that element, not this
-  one (#4346).
+  the map's stop line. This lane match leaves out the lights the trace gives
+  to other elements, or whose signals another element's controller controls:
+  those show that element, not this one (#4346).
 
 `scenario-t4scene` reads a map once however many of its logs ran on it.
 

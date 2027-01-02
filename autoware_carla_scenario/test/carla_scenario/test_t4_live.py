@@ -928,7 +928,7 @@ def test_a_map_set_s_lanelet2_is_read_in_its_local_frame() -> None:
         ]
     )
     assert inside(resource_xy)
-    assert inside(np.concatenate(loaded.lanes.outlines))
+    assert inside(np.concatenate(loaded.binding.lanes.outlines))
     assert inside(loaded.route._centres.reshape(-1, 2))  # noqa: SLF001
     # The resource keeps each node where its tags put it.
     assert np.allclose(np.sort(resource_xy, axis=0), np.sort(tags, axis=0))
