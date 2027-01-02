@@ -8,6 +8,14 @@ sight, to read its box, then destroyed after one tick; the boxes are kept
 for the world (:func:`vehicle_sizes`).  The choice is made against whatever the server
 has -- its version, its assets -- rather than a table written for one.
 
+A queue tells which server its worlds are on (:func:`use_server`): what
+decides the boxes there, its version and the content packs mounted on it.
+The boxes are then kept for every world of that server with the same
+blueprints, not one world: a queue loads the map again before each case,
+and a multirun starts a server per case, but the packs are not mounted or
+unmounted while its scenarios run, so a blueprint's box is read once a
+process.
+
 Candidates are the blueprints whose ``base_type`` is a car, a van, a truck
 or a bus (no bicycles or motorcycles), less the emergency vehicles
 (:func:`~autoware_carla_scenario.utils.vehicles.is_emergency_vehicle_type`:
@@ -21,7 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Hashable, Optional
 
 from ..utils.vehicles import is_emergency_vehicle_type
 
@@ -37,6 +45,8 @@ __all__ = [
     "bounded_vehicle",
     "bounded_vehicles",
     "fitted_vehicle",
+    "server_key",
+    "use_server",
     "vehicle_heights",
     "vehicle_sizes",
 ]
@@ -54,23 +64,104 @@ FIT_EXCLUDED = ("*firetruck*", "*ambulance*", "*cop*", "*police*")
 #: Where a candidate is spawned to read its box: far below any map.
 _OUT_OF_SIGHT = (0.0, 0.0, -2000.0)
 
-#: The candidates' boxes, by the world's id: ``{blueprint: (length, width)}``.
-_SIZES: dict[int, dict[str, tuple[float, float]]] = {}
+#: The candidates' boxes, by where they were read (:func:`_scope`):
+#: ``{blueprint: (length, width)}``.
+_SIZES: dict[Hashable, dict[str, tuple[float, float]]] = {}
 #: The boxes of the blueprints of one ``base_type`` (:func:`base_type_sizes`),
-#: by the world's id and the base type.
-_BASE_TYPE_SIZES: dict[tuple[int, str], dict[str, tuple[float, float]]] = {}
-#: Every box read (:func:`vehicle_sizes`, :func:`blueprint_sizes`), by the
-#: world's id, any blueprint.
-_BOXES: dict[int, dict[str, tuple[float, float]]] = {}
+#: by where they were read and the base type.
+_BASE_TYPE_SIZES: dict[tuple[Hashable, str], dict[str, tuple[float, float]]] = {}
+#: Every box read (:func:`vehicle_sizes`, :func:`blueprint_sizes`), by where
+#: it was read, any blueprint.
+_BOXES: dict[Hashable, dict[str, tuple[float, float]]] = {}
 #: Where the centre of every box read is off its actor's origin, ``(x, y)``
 #: (m, the actor's own frame: ``bounding_box.location``), as :data:`_BOXES`.
-_CENTRES: dict[int, dict[str, tuple[float, float]]] = {}
+_CENTRES: dict[Hashable, dict[str, tuple[float, float]]] = {}
 #: The height (m) of every box read, as :data:`_BOXES`.
-_HEIGHTS: dict[int, dict[str, float]] = {}
+_HEIGHTS: dict[Hashable, dict[str, float]] = {}
+#: What decides the boxes on the server the worlds are on (:func:`use_server`),
+#: or ``None``: then each world's are its own.
+_SERVER: Optional[Hashable] = None
+#: Where each world's boxes are kept (:func:`_scope`), by the world's id.
+_SCOPES: dict[int, Hashable] = {}
 
 #: ``(target, low, high)`` of one dimension, as
 #: :class:`~..authoring.models.SizeBounds` holds it.
 Dimension = tuple[Optional[float], Optional[float], Optional[float]]
+
+
+def server_key(client: Any) -> Hashable:
+    """What decides the boxes of the vehicles on *client*'s server: its
+    version, and each content pack mounted on it -- its name, version, base
+    release and path, and the digest of its ``carla-pack.json`` (the
+    pack's files' digests) when that is a file on this host.  ``None`` for
+    the packs of a server that cannot list them (one that predates them),
+    whose blueprints are its build's.
+
+    Raises:
+        RuntimeError: If the server cannot be asked its version.
+    """
+    import hashlib  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    version = str(client.get_server_version())
+    try:
+        listed = list(client.get_content_packs())
+    except Exception:  # noqa: BLE001 -- a server without content packs
+        return (version, None)
+    packs: list[tuple[str, str, str, str, Optional[str]]] = []
+    for info in listed:
+        if not getattr(info, "mounted", False):
+            continue
+        path = str(getattr(info, "path", ""))
+        digest: Optional[str] = None
+        try:
+            manifest = (Path(path) / "carla-pack.json").read_bytes()
+        except (OSError, ValueError):  # not on this host, or none
+            pass
+        else:
+            digest = hashlib.sha256(manifest).hexdigest()
+        packs.append(
+            (
+                str(getattr(info, "name", "")),
+                str(getattr(info, "version", "")),
+                str(getattr(info, "base_release", "")),
+                path,
+                digest,
+            )
+        )
+    return (version, tuple(sorted(packs, key=repr)))
+
+
+def use_server(key: Optional[Hashable]) -> None:
+    """Keep the boxes read from now on for every world of a server whose
+    :func:`server_key` is *key* and whose blueprints are the same, rather
+    than for one world; ``None`` goes back to one world's.
+
+    A queue calls it each time it starts its server (with the key), and
+    when it stops (``None``).  The boxes read under a key are kept for the
+    process: a server started again with the same version and packs has the
+    same blueprints, and their boxes are not read again.
+    """
+    global _SERVER
+    _SERVER = key
+    _SCOPES.clear()
+
+
+def _scope(world: carla.World) -> Hashable:
+    """Where *world*'s boxes are kept: its id, or with a server in use
+    (:func:`use_server`) that server's key and the ids of *world*'s
+    blueprints, asked once a world."""
+    world_id = int(world.id)
+    if _SERVER is None:
+        return world_id
+    known = _SCOPES.get(world_id)
+    if known is None:
+        blueprints = tuple(
+            sorted(str(blueprint.id) for blueprint in world.get_blueprint_library())
+        )
+        known = ("server", _SERVER, blueprints)
+        _SCOPES[world_id] = known
+    return known
 
 
 def _candidate(blueprint: carla.ActorBlueprint) -> bool:
@@ -86,7 +177,8 @@ def _candidate(blueprint: carla.ActorBlueprint) -> bool:
 
 def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
     """``{blueprint: (length, width)}`` (m) of every candidate vehicle of
-    *world*, read once per world by spawning each out of sight.
+    *world*, read once per world by spawning each out of sight -- once per
+    server, with the server in use (:func:`use_server`).
 
     Every candidate is spawned and its box read, then the world is ticked
     once and every probe destroyed: CARLA's client does not know an actor
@@ -102,7 +194,7 @@ def vehicle_sizes(world: carla.World) -> dict[str, tuple[float, float]]:
     Raises:
         RuntimeError: When a probe cannot be destroyed even after the tick.
     """
-    key = int(world.id)
+    key = _scope(world)
     known = _SIZES.get(key)
     if known is not None:
         return known
@@ -131,7 +223,7 @@ def base_type_sizes(
     Raises:
         RuntimeError: When a probe cannot be destroyed even after the tick.
     """
-    key = (int(world.id), base_type.lower())
+    key = (_scope(world), base_type.lower())
     known = _BASE_TYPE_SIZES.get(key)
     if known is not None:
         return known
@@ -159,7 +251,7 @@ def _sizes_and_heights(
     if base_type is None:
         return vehicle_sizes(world), vehicle_heights(world)
     sizes = base_type_sizes(world, base_type)
-    known = _HEIGHTS.get(int(world.id), {})
+    known = _HEIGHTS.get(_scope(world), {})
     return sizes, {name: known[name] for name in sizes if name in known}
 
 
@@ -169,8 +261,8 @@ def blueprint_sizes(
     """``{blueprint: (length, width)}`` (m) of each of *blueprint_ids* (a
     vehicle's or a walker's), read as :func:`vehicle_sizes` reads them: each
     spawned out of sight, the world ticked once and each destroyed.  Kept
-    for the world, so a blueprint is read once; one *world* does not have,
-    or that cannot be spawned, is left out (said).
+    as :func:`vehicle_sizes` keeps them, so a blueprint is read once; one
+    *world* does not have, or that cannot be spawned, is left out (said).
 
     For an entity declared but not spawned yet (``spawn.hidden``), whose
     place is cleared for its box when a spawn brings it in mid-run, where
@@ -181,7 +273,7 @@ def blueprint_sizes(
     Raises:
         RuntimeError: When a probe cannot be destroyed even after the tick.
     """
-    known = _BOXES.get(int(world.id), {})
+    known = _BOXES.get(_scope(world), {})
     wanted = sorted({name for name in blueprint_ids if name not in known})
     if len(wanted) > 0:
         library = world.get_blueprint_library()
@@ -193,7 +285,7 @@ def blueprint_sizes(
                 logger.warning("blueprint sizes: this server has no %s", name)
         # A row clear of vehicle_sizes()'s.
         _probe_boxes(world, blueprints, 50.0, "blueprint_sizes()", lambda _: None)
-        known = _BOXES.get(int(world.id), {})
+        known = _BOXES.get(_scope(world), {})
     return {name: known[name] for name in blueprint_ids if name in known}
 
 
@@ -203,7 +295,7 @@ def blueprint_centres(
     """``{blueprint: (x, y)}`` (m) of each of *blueprint_ids* whose box has
     been read (:func:`blueprint_sizes`, :func:`vehicle_sizes`): where its
     box's centre is off its origin.  Reads nothing itself."""
-    known = _CENTRES.get(int(world.id), {})
+    known = _CENTRES.get(_scope(world), {})
     return {name: known[name] for name in blueprint_ids if name in known}
 
 
@@ -260,9 +352,9 @@ def _probe_boxes(
         raise
     # Kept before the probes go: a probe left behind fails this setup, and
     # the next one does not spawn them all again.
-    _BOXES.setdefault(int(world.id), {}).update(sizes)
-    _CENTRES.setdefault(int(world.id), {}).update(centres)
-    _HEIGHTS.setdefault(int(world.id), {}).update(heights)
+    _BOXES.setdefault(_scope(world), {}).update(sizes)
+    _CENTRES.setdefault(_scope(world), {}).update(centres)
+    _HEIGHTS.setdefault(_scope(world), {}).update(heights)
     keep(sizes)
     _destroy_probes(world, probes, what)
     return sizes
@@ -314,7 +406,7 @@ def vehicle_heights(world: carla.World) -> dict[str, float]:
     """``{blueprint: height}`` (m) of every candidate vehicle of *world*,
     read with their boxes (:func:`vehicle_sizes`)."""
     sizes = vehicle_sizes(world)
-    known = _HEIGHTS.get(int(world.id), {})
+    known = _HEIGHTS.get(_scope(world), {})
     return {name: known[name] for name in sizes if name in known}
 
 

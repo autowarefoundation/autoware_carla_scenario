@@ -1860,6 +1860,10 @@ straight ahead of it).
   each candidate (a car, van, truck or bus; no emergency vehicle) is spawned
   once out of sight to read its box, so the choice follows the server's
   version and assets rather than a table written for one (`entity.fit`).
+  A box is read once a process for a server of the same version and content
+  packs (each pack's `carla-pack.json`) and the same blueprints, not once a
+  world: a queue loads the map again before each case, and a multirun starts
+  a server per case, but no pack is mounted while the scenarios run.
   With none fitting, or a size that is not finite and positive, it is the
   kind's default.  A `height` (`{length, width, height}`) is fitted as well,
   so a 5.3 x 2.0 x 2.3 m van is a van rather than a car of its footprint;

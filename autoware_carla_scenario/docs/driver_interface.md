@@ -12,8 +12,8 @@ The wire contract is alpasim's `egodriver.EgodriverService`. Its policy side is
 [**`carla-driver-interface`**](https://github.com/autowarefoundation/carla_driver_interface)
 (2.x), a light package (grpcio, protobuf, numpy, Pillow; Python 3.10+) a policy
 depends on without pulling in the scenario framework. It is versioned on its own: the
-framework requires `carla-driver-interface>=2.14.0,<3`, so a policy and a scenario
-package can share an environment when the policy accepts 2.14.0 or a later 2.x.
+framework requires `carla-driver-interface>=2.14.1,<3`, so a policy and a scenario
+package can share an environment when the policy accepts 2.14.1 or a later 2.x.
 
 A policy run as a separate process may be on another major. Each side declares the
 **contract revision** it speaks (carla-driver-interface's major) in gRPC metadata, and
@@ -107,9 +107,12 @@ everything. Name the policy in `driver.policy` (a reference policy, or
 uv run scenario ego.entity=carla_driver driver.policy=route_follower
 ```
 
-The policy is built once per run and served on a free local port; `driver.address`
-is not used. Every scenario of a batch opens its own session on it, so a model is
-loaded once. Over the wire nothing changes: by default the scenario still dials it
+The policy is built when a scenario first needs it and served on a free local
+port; `driver.address` is not used. Every scenario of a batch opens its own session
+on it, so scenarios on the same policy and `driver.policy_settings` load a model
+once. A scenario whose session opens on another one (each document of a batch
+names a settings file of its own) stops serving those no open session uses, and
+frees what they held. Over the wire nothing changes: by default the scenario still dials it
 over gRPC, exactly as it dials a policy in another process, and with
 `driver.transport=direct` it exchanges the same messages without a socket (below).
 
@@ -388,7 +391,7 @@ pinhole. The CARLA camera is still made with `image_width`, `image_height` and
 `driver.carla_protocol=true` selects `CarlaVehicleService.drive_carla`, an
 RPC that returns planning and control outputs, turn indicators and the
 termination flag in one reply. Both endpoints require
-[`carla-driver-interface>=2.14.0,<3`](https://pypi.org/project/carla-driver-interface/2.14.0/)
+[`carla-driver-interface>=2.14.1,<3`](https://pypi.org/project/carla-driver-interface/2.14.1/)
 for this RPC. The default trajectory mode uses
 alpasim's legacy trajectory API unless the CARLA protocol is selected.
 
@@ -874,7 +877,16 @@ So the distance is measured to the stop lines on the lanes the walk went down --
 ego's own -- and to all of the light's only when none of them is on those lanes, or
 no walk ran (a zero sight distance) (#2477).
 
-The walk ends at a junction, or at `traffic_light_sight_distance_m`. A road that
+The walk ends at a junction, or at `traffic_light_sight_distance_m` -- but not at a
+junction where no light stops the ego when its route runs through it. Along the
+route's roads the walk goes on through such a junction, the way the route takes, up to
+the sight distance, and finds the next light as CARLA assigns it: to the lanes its
+OpenDRIVE signal stands on, whatever junctions lie before them. A map converted from
+Lanelet2 can have a junction a metre long a few metres before a signalised stop line;
+a walk that stopped there found the light only once past it, too late to stop for a
+red. Inside a junction the walk went through this way the light ahead still governs,
+as no line was crossed to enter it. Without a route the walk stops at the first
+junction, which way the ego takes through it unknown. A road that
 never reaches a junction ends it too: a closed loop when the walk comes back to
 where it has been, and any road after 10 000 steps of `route_resolution_m` (at
 least a metre each). So `traffic_light_sight_distance_m: .inf` -- every lane up

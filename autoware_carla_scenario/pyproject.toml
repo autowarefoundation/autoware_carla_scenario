@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "37.61.4"
+version = "37.61.12"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -63,10 +63,13 @@ dependencies = [
     # where its lane links name lanes that are not there or do not meet, as
     # in CARLA's Town03, Town05 and Town07 (0.48.0), and a stop line for every
     # lane a traffic light stops where the OpenDRIVE's own cross only some of a
-    # junction mouth's lanes (0.69.2); the same version as the `sumo` extra's.
+    # junction mouth's lanes (0.69.2), and an OpenDRIVE file converted from a
+    # Lanelet2 map whose roads' reference lines no lane folds back off, so a
+    # lane's width never runs negative round a tight corner (0.77.0); the same
+    # version as the `sumo` extra's.
     # Its wheels are Linux x86_64 and aarch64 builds, where the CARLA client
     # (above) is too; not on Pyodide (#3570).
-    "roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "roadgen>=0.77.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     # Parses OpenDRIVE (maps/road_network.py, whose roads' reference lines
     # maps/opendrive_reader.py samples with numpy) and the other XML the
     # framework reads and writes.
@@ -153,7 +156,7 @@ dependencies = [
     # major: the contract revision each side declares on the wire
     # (`carla_driver_interface.contract`) covers that.
     # 2.11.0 adds CarlaVehicleService.drive_carla for planning and control.
-    "carla-driver-interface>=2.14.0,<3",
+    "carla-driver-interface>=2.14.1,<3",
     # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
     # it (the egodriver client, the Autoware bridge server, the pedestrian
     # motion client), and each imports it when it is used.
@@ -217,14 +220,14 @@ sumo = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    "roadgen>=0.69.2",
+    "roadgen>=0.77.0",
     "rtree>=1.0",
 ]
 # Kept for `autoware-carla-scenario[map]`, which installations and docs
 # written before roadgen became a core dependency (above) request: it repeats
 # the core requirement, so it adds nothing and still resolves.
 map = [
-    "roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "roadgen>=0.77.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
 ]
 # An ego driven by ROS 2 nodes over DDS (`ego.entity=ros2`, docs/ros2.md):
 # Cyclone DDS's Python binding, which speaks to rmw_cyclonedds_cpp nodes with

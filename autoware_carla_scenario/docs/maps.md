@@ -261,14 +261,20 @@ Expanding a `--multirun` over many documents reads each map once and shares
 it, with its routing graph, between the documents that name it: the log's
 `Loaded Lanelet2 map from ...` line is written when a file is really read.
 `scenario-expand`, `scenario-odd route` and the ssv2 converter share maps the
-same way. An edited map, descriptor or OpenDRIVE file, another
-`map.projector_type` and another version of a content pack are each read anew.
+same way, and so do the runs: a Hydra multirun starts a queue a case, and
+each queue's `MapManager` reads the shared Lanelet2 map -- with its routing
+graph and route features, the stop lines and lanes a route search reads --
+and the OpenDRIVE road network, its roads sampled once, rather than reading
+and building them again for each case. An edited map, descriptor or OpenDRIVE
+file, another `map.projector_type` and another version of a content pack are
+each read anew.
 
 At most two maps are kept, and the least recently used is let go first.
 `AUTOWARE_CARLA_SCENARIO_LOADED_MAPS` changes that number: raise it when a
 batch goes back and forth between more maps and there is memory for them (a
 city map with its routing graph takes about a gigabyte), lower it to `1` to
-hold one map at a time, or set `0` to keep none.
+hold one map at a time, or set `0` to keep none. It bounds the OpenDRIVE road
+networks kept the same way.
 
 In Python, `load_lanelet2_map` reads a map of the caller's own unless it is
 given `cached=True`; a shared map must not be changed.
@@ -521,7 +527,7 @@ from the same cache: `scenario-expand`, a `--multirun` batch, a `sweep.route`
 search and the `LaneletConstraintSweeper` pick their lanelets on the map the
 run then places vehicles on.
 
-The conversion needs roadgen 0.69.2 or later, a dependency of the package on
+The conversion needs roadgen 0.77.0 or later, a dependency of the package on
 Linux x86_64 and aarch64 (before 34.0.0, the `map` extra, which still resolves
 and adds nothing). Earlier versions refuse an OpenDRIVE file whose lane links
 name lanes that are not there or do not meet, as CARLA's Town03, Town05 and
@@ -533,7 +539,9 @@ then finds no vertex of a long straight lanelet near the ego and starts the
 path at the next one, past a stop line at its start. Either way Autoware does
 not stop for the sign. Versions before 0.69.2 likewise leave a traffic light's
 lanes without a `ref_line` where the OpenDRIVE's stop lines cross only the other
-lanes of their junction mouth. Without roadgen the run warns and goes on with no
+lanes of their junction mouth, and versions before 0.77.0 write an OpenDRIVE
+converted from a Lanelet2 map whose lanes can fold back off their road's
+reference line round a tight corner. Without roadgen the run warns and goes on with no
 Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
 that is not still runs. A sweep that needs the map (a lanelet constraint or a
 route search) is refused as an invalid sweep, saying the scenario names no

@@ -1042,6 +1042,7 @@ def test_the_actor_range_is_lent_to_a_policy_this_run_serves(
     served_config = DriverClientConfig(policy="x:Y")
     client = egodriver_client.EgoDriverGrpcClient(served_config)
     client.lend_actor_range("s1", 250.0)
+    client.close_session()
     assert lent == [("s1", 250.0)]
     egodriver_client._lend_actor_range(DriverClientConfig(), "s2", 250.0)
     served["policy"] = object()

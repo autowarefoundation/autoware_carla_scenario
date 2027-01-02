@@ -613,6 +613,14 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             # No session, so nothing feeds a dataset: do not leave the offer
             # standing for the next recording in this process.
             withdraw_driver_sensors()
+            # Nor the policy the lending claimed for it (on_scenario_end closes
+            # only a session that opened): the next case may stop it.
+            try:
+                self._client.close_session()
+            except Exception:  # noqa: BLE001 - the failure that got us here wins
+                logger.warning(
+                    "closing after a failed session start failed", exc_info=True
+                )
             raise
         self._session_open = True
 
@@ -1583,6 +1591,9 @@ class CarlaDriverEntity(ExternallyDrivenEgo):
             from ..t4_scene.decisions import scene_anchor_ns  # noqa: PLC0415
 
             anchor_ns = scene_anchor_ns(scene)
+        # The route's roads, which the light governing the ego is looked for
+        # along through a junction: routed afresh, they change.
+        self._renderer.route_roads = self._route_roads
         payload = self._renderer.build(
             self._sim_time_us,
             observation.pose,
