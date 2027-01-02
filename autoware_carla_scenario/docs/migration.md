@@ -14,12 +14,17 @@ written out as more than 200 000 conditions is now left out with an error
 instead (`left out: a trigger written out as 4882811 conditions, more than
 200000`), in a second (#4702). So is one that would bring the document's
 triggers, together, past 500 000 conditions: nine triggers of 196 000 each
-ran out of memory all the same. They are counted in the storyboard's order,
-so the later ones are left out (`left out: a trigger written out as 195952
-conditions, which would bring the document's triggers to 587856, more than
-500000`), and one that still fits after them is written. No storyboard of
-the tests comes near either: the largest writes 9 conditions, and the
-longest chains the depth guard carries 76 455.
+ran out of memory all the same. The storyboard's stop trigger and its
+`exitSuccess` and `exitFailure` are counted first, then its actions in the
+storyboard's order, so a document too large keeps its ends and leaves out
+its later actions (`left out: a trigger written out as 195311 conditions,
+which would bring the document's triggers to 585936, more than 500000`); one
+that still fits after them is written. What is left out stays out, and what
+waits on it is left out with it (`the state of action 'cc', which the
+document has no action for`), though the room that frees might now fit it:
+the translation settles, and says what it left out. No storyboard of the
+tests comes near either: the largest writes 9 conditions, and the longest
+chains the depth guard carries 76 455.
 
 An action left out once a long chain of flags is learned -- too large, or
 one the document has none of -- now says so. Its storyboard used to settle
@@ -31,7 +36,7 @@ What to do:
 - **Shorten the chain** an action's trigger is left out for: wait on each
   link once, on one edge, or on a time.
 - **Wait on fewer of them**: a document that is too large leaves out its
-  later triggers; have fewer events wait on the longest chain.
+  later actions; have fewer events wait on the longest chain.
 
 ## A junction loop is no `u_turn`; a U-turn prefers the road's own other way
 

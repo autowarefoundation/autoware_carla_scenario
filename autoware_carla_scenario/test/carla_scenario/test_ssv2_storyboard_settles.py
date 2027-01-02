@@ -22,6 +22,7 @@ convert as the storyboard says.
 from __future__ import annotations
 
 import copy
+import re
 import sys
 import time
 import tracemalloc
@@ -1878,10 +1879,10 @@ def test_a_document_too_large_to_write_leaves_out_its_later_triggers(
 ) -> None:
     # Each trigger under the limit, but nine of 196 000 conditions ran out of
     # memory together (#4702).  Forty R triggers of 2045 conditions here, and
-    # a document of five and room for the run's ends: the rest are left out,
-    # in the storyboard's order, without being written (31 MB at most, where
-    # writing them all takes 240 MB), and the ends after them, which fit,
-    # are written.
+    # a document of five and room for the run's ends: the ends are counted
+    # first and written, and the rest of the Rs are left out, in the
+    # storyboard's order, without being written (31 MB at most, where
+    # writing them all takes 240 MB).
     convert = _converter()
     monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 5 * 2045 + 10)
     tree = _r_again(widened(forward_checks(8), 2), 39)
@@ -1899,7 +1900,7 @@ def test_a_document_too_large_to_write_leaves_out_its_later_triggers(
     )
     left_out = [
         f"error ['Event[R{i}]', 'Action[r{i}]']: left out: a trigger written out as "
-        "2045 conditions, which would bring the document's triggers to 12270, "
+        "2045 conditions, which would bring the document's triggers to 12272, "
         "more than 10235"
         for i in range(5, 40)
     ]
@@ -1920,7 +1921,8 @@ def test_a_document_too_large_to_write_leaves_out_its_later_triggers(
 
 def test_a_document_up_to_its_limit_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
     # At the limit the document is written as it was; a condition below it,
-    # the last trigger written, the run's exitFailure, is left out.
+    # the last action, R2, is left out: the run's ends, which come after it,
+    # are counted first.
     tree = _r_again(widened(forward_checks(8), 2), 2)
     before = _convert(tree)
     total = sum(_written(a.trigger) for a in before.document.actions if a.trigger)
@@ -1936,14 +1938,70 @@ def test_a_document_up_to_its_limit_is_written(monkeypatch: pytest.MonkeyPatch) 
     assert _summary(at) == _summary(before)
     monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", total - 1)
     said = _summary(_convert(tree))
-    assert [line for line in said if line.startswith(("error", "fail:"))] == [
-        "error ['Event[failure]', 'Action[]']: left out: a trigger written out as "
-        f"1 conditions, which would bring the document's triggers to {total}, "
+    assert [line for line in said if line.startswith("error")] == [
+        "error ['Event[R2]', 'Action[r2]']: left out: a trigger written out as "
+        f"2045 conditions, which would bring the document's triggers to {total}, "
         f"more than {total - 1}"
     ]
-    assert [line for line in said if line.startswith("npc_r")] == [
-        line for line in _summary(before) if line.startswith("npc_r")
+    assert [line for line in said if line.startswith(("npc_r", "pass:", "fail:"))] == [
+        line
+        for line in _summary(before)
+        if line.startswith(("npc_r", "pass:", "fail:"))
+        and not line.startswith("npc_r2:")
     ]
+
+
+def _waits_on_cc_too(tree: Tree) -> Tree:
+    """*tree* with R waiting on cc running as well, and two events after it,
+    B and Cc, setting speeds b and cc on what R waits on otherwise."""
+    events = _events_of_r(tree)
+    (r,) = [e for e in events if e["name"] == "R"]
+    waits = r["StartTrigger"]["ConditionGroup"][0]["Condition"]
+    again = [copy.deepcopy(c) for c in waits]
+    waits.append(_state("cc", "action", "runningState"))
+    events.append(
+        _event("B", [_speed("b", 9)], {"ConditionGroup": [{"Condition": again}]})
+    )
+    events.append(
+        _event("Cc", [_speed("cc", 10)], {"ConditionGroup": [{"Condition": again}]})
+    )
+    return tree
+
+
+def test_a_document_over_its_budget_settles_on_what_it_leaves_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # R waits on cc, B and Cc do not; each is 2045 conditions, and two fit.
+    # Counted afresh each pass, the passes went back and forth: with cc
+    # written, R and B fit and Cc was left out; with cc left out, R could
+    # not start, and B and Cc fit.  The last pass wrote npc_b and npc_cc,
+    # said cc had no action, left out R, and said nothing of the budget.
+    # What is left out stays out: Cc, and R with it.
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 2 * 2045 + 100)
+    tree = _waits_on_cc_too(widened(forward_checks(8), 2))
+    conversion = _convert(tree)
+    said = _summary(conversion)
+    ids = [a.id for a in conversion.document.actions]
+    assert "npc_b" in ids and "npc_cc" not in ids and "npc_r" not in ids, ids
+    errors = [line for line in said if line.startswith("error")]
+    assert errors == [
+        "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the "
+        "state of action 'cc', which the document has no action for",
+        "error ['Maneuver[g1]', 'Event[R]']: the event cannot start in the "
+        "document; left out",
+        "error ['Event[Cc]', 'Action[cc]']: left out: a trigger written out as 2045 "
+        "conditions, which would bring the document's triggers to 6138, more than "
+        "4190",
+    ], errors
+    # No error says an action is missing that the document has.
+    for line in errors:
+        for name in re.findall(r"action '([^']+)', which the document has no", line):
+            assert f"npc_{name}" not in ids, line
+    assert "pass: time>30" in said and "fail: time>55" in said
+    again = _convert(tree)
+    assert dump_document_yaml(again.document) == dump_document_yaml(conversion.document)
+    assert _summary(again) == said
 
 
 @pytest.mark.parametrize(
