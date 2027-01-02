@@ -383,11 +383,12 @@ class TrajectoryRun(BaseAction):
     # The hardest it is braked at there (end_deceleration), the pedals it is
     # on, (throttle, brake) (full brake, or what holds it to that bound), and
     # the bounded braking's
-    # correction to the powertrain's brake: the speed and brake of its last
-    # tick, and the factor the brake is scaled by.
+    # correction to the powertrain's brake: the speed, the brake applied and
+    # the powertrain's brake of its last tick, and the factor the brake is
+    # scaled by.
     _end_deceleration: Optional[float]
     _end_pedals: tuple[float, float]
-    _end_last: Optional[tuple[float, float]]
+    _end_last: Optional[tuple[float, float, float]]
     _end_gain: float
     _warned_missing: bool
     _warned_no_actor: bool
@@ -1533,10 +1534,16 @@ class TrajectoryRun(BaseAction):
         The powertrain's brake for that deceleration
         (:meth:`~..utils.powertrain.ChaosPowertrain.pedals`, from the
         vehicle's own physics), scaled by how far its brake fell short of or
-        beyond *bound* on the tick before: a brake not saturated that slowed
-        it by ``d`` over the tick scales the next by ``bound / d``, so a
-        vehicle the model reads as weaker or stronger than it is is still
-        braked at *bound*.  The throttle is the powertrain's creep, which
+        beyond *bound* on the tick before: a brake ``b`` that slowed it by
+        ``d`` over the tick makes the next ``b * bound / d``, so a vehicle
+        the model reads as weaker or stronger than it is is still braked at
+        *bound*.  That holds for a full brake too, one that slowed it harder
+        than *bound*: a vehicle whose brakes the model reads as too weak to
+        give *bound* at all -- the powertrain asking for more than full
+        brake -- but which is slowed harder than *bound* on full brake is
+        braked less from the next tick on, not left on full brake to the
+        stop.  A full brake that slowed it by *bound* or less says nothing
+        more it could give, and is kept.  The throttle is the powertrain's creep, which
         pushes nothing but keeps engine braking off, so the brake alone
         slows it.  Full brake where the vehicle has no powertrain to read, as
         without a bound.
@@ -1547,14 +1554,22 @@ class TrajectoryRun(BaseAction):
             return 0.0, 1.0
         last = self._end_last
         if last is not None:
-            was_speed, was_brake = last
+            was_speed, was_brake, was_model = last
             slowed = (was_speed - speed) / tick
-            if 0.0 < was_brake < 1.0 and slowed > 0.0:
-                self._end_gain *= bound / slowed
+            if (
+                was_brake > 0.0
+                and was_model > 0.0
+                and slowed > 0.0
+                and (was_brake < 1.0 or slowed > bound)
+            ):
+                # The brake applied, scaled to what gives the bound, as a
+                # factor on the powertrain's: on an unsaturated brake the
+                # factor scaled by bound / slowed, as it always was.
+                self._end_gain = was_brake * bound / slowed / was_model
         # Slowing down is the brakes' alone, whatever the gear.
-        throttle, brake = powertrain.pedals(-bound, speed, 1)
-        brake = min(max(brake * self._end_gain, 0.0), 1.0)
-        self._end_last = (speed, brake)
+        throttle, model = powertrain.pedals(-bound, speed, 1)
+        brake = min(max(model * self._end_gain, 0.0), 1.0)
+        self._end_last = (speed, brake, model)
         return (0.0 if brake >= 1.0 else throttle), brake
 
     def _steer_past_end(self, actor: "carla.Actor", speed: float) -> float:

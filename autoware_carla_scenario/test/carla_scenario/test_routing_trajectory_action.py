@@ -1737,6 +1737,31 @@ class TestFollowStopsWithinItsBound:
         assert actor.speed == 0.0
         assert max(slowed) <= 3.0 * 1.01
 
+    def test_brakes_the_model_reads_too_weak_for_the_bound_are_held_to_it(
+        self, moving: _Resumed
+    ) -> None:
+        """Brakes half again as strong as the model reads, and a bound past
+        the model's full brake (the MKZ's 7 m/s²) but short of the real one:
+        the model asks for more than full brake, the first tick at the end
+        is on full brake, and from the next on the brake is eased to what
+        gives the bound, not left on full brake to the stop."""
+        actor = moving.actor
+        _stronger_brakes(actor, 1.5)
+        bound = 9.0
+        action = self._bounded(bound)
+        world, elapsed, slowed = _World(), 0.0, []
+        while not action.finished and elapsed < 12.0:
+            before, braking = actor.speed, action._braking_to_end
+            action.tick(world, elapsed)
+            actor.step(_DT, driven=True)
+            if braking and action._braking_to_end:
+                slowed.append((before - actor.speed) / _DT)
+            elapsed += _DT
+        assert action.finished
+        assert actor.speed == 0.0
+        assert slowed
+        assert max(slowed) <= bound * 1.01
+
     def test_a_bound_past_what_its_brakes_give_is_full_brake(
         self, moving: _Resumed
     ) -> None:
