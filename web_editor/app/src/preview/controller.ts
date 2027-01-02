@@ -5,8 +5,9 @@ import type { LoadedMap } from "../map/maps";
 import { sourceKey } from "../map/maps";
 import type { ScenarioDocument } from "../model/doc";
 import { dumpDocumentYaml } from "../model/yaml";
-import { app, onDraftClosed, previewStore } from "../state/app";
+import { app, edit, onDraftClosed, previewStore, toast } from "../state/app";
 import { PreviewClient } from "./client";
+import { completeForPreview } from "./complete";
 import type { PreviewOutcome } from "./types";
 import { shownTime } from "./viewerTime";
 
@@ -43,7 +44,8 @@ class Controller {
 
   /** Run the current document on the current map. */
   async run(): Promise<void> {
-    const { map, doc } = app.get();
+    const { map } = app.get();
+    let { doc } = app.get();
     this.waitingForMap = !map?.xodr;
     if (!map || !doc) {
       previewStore.set({ status: "error", message: "Load a map first: the preview runs on it." });
@@ -55,6 +57,18 @@ class Controller {
         message: `The preview needs the map's OpenDRIVE (.xodr) too: ${map.name} was loaded without it.`,
       });
       return;
+    }
+    // In the document, not only in the run, so an export has them too; one
+    // undo step.
+    const added = completeForPreview(structuredClone(doc));
+    if (added.length) {
+      edit((d) => void completeForPreview(d));
+      doc = app.get().doc ?? doc;
+      toast(
+        `Added to the scenario, as the preview needs it: ${added.join("; ")} (the starter's values)`,
+        "info",
+        9000,
+      );
     }
     const gen = ++this.generation;
     previewStore.set({ status: "running", message: "Starting the preview…", stale: false });

@@ -60,6 +60,7 @@ uv run python core/tests/gen_golden.py policy # or only the ones named
 | `optimizer` | `optimizer.py` | Sampling, lexicographic pick, Adam refinement, fallback decision |
 | `policy` | `policy.py` | `StlDriver`: one step, its memory, its debug scalars |
 | `jsonf` | | serde helpers: non-finite floats as `"inf"`, `"-inf"`, `"nan"` |
+| `lane_geometry` | `lane_paths.py`, `policy.py` (`_SpeedLimits`, `_Junctions`) | The per-point map lookups of the Python side (lanelets holding a point, where it is along and across one, posted speeds), numpy's arithmetic in the same order; not on the decision path |
 
 ## Why `Real` and `Dual<N>` replace torch and STLCG++
 

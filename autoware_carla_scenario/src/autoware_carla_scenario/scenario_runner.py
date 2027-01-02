@@ -76,7 +76,7 @@ from .metrics import (
 from .odd import OddCase, OddDefinition, reset_probes, resolve_odd
 from .coordinate.transform import _clear_clamped_s_warnings, to_opendrive
 from .entity.vehicle_entity import _clear_entry_speeds, _set_warmup_done
-from .entity_role import canonical_role_name
+from .entity_role import canonical_role_name, held_actor_lookups
 from .ego_base_link import clear_ego_base_link
 from .ego_localization import clear_ego_localization
 from .scenario_base import BaseScenario
@@ -2976,120 +2976,124 @@ class ScenarioRunner:
                             world, scenario_name, elapsed, tick_count
                         )
 
-                    # Check invalid conditions: first, so that on a tick one
-                    # holds the run is invalid whatever else holds -- the
-                    # scenario was not set up, so a pass or a failure on it is
-                    # not about the scenario.  The fail conditions that held
-                    # are named in the result (docs/usage.md).
-                    for i, condition in enumerate(_invalid_conditions(scenario)):
-                        check = condition.check(world, elapsed)
-                        trajectory.record_condition(
-                            "invalid", i, condition.label, check is not None
-                        )
-                        if check is not None:
-                            logger.info(
-                                "[%s] Invalid condition [%d](%s) HELD: %s",
-                                scenario_name,
-                                i,
-                                condition.label,
-                                check.message,
+                    # The conditions only read the world: while they are checked, a
+                    # role name no actor has is looked for with one walk of the actors
+                    # (held_actor_lookups), not one a condition.
+                    with held_actor_lookups():
+                        # Check invalid conditions: first, so that on a tick one
+                        # holds the run is invalid whatever else holds -- the
+                        # scenario was not set up, so a pass or a failure on it is
+                        # not about the scenario.  The fail conditions that held
+                        # are named in the result (docs/usage.md).
+                        for i, condition in enumerate(_invalid_conditions(scenario)):
+                            check = condition.check(world, elapsed)
+                            trajectory.record_condition(
+                                "invalid", i, condition.label, check is not None
                             )
-                            result = _invalid_result(
-                                _status_label("invalid", i, condition),
-                                elapsed,
-                                check.message,
-                                _condition_statuses(
-                                    scenario, world, elapsed, scenario_name
-                                ),
-                            )
-                            ended_by_condition = True
-                            break
-
-                    if result is not None:
-                        break
-
-                    # Check pass conditions
-                    for i, condition in enumerate(scenario._pass_conditions):
-                        check = condition.check(world, elapsed)
-                        trajectory.record_condition(
-                            "pass", i, condition.label, check is not None
-                        )
-                        if check is not None:
-                            logger.info(
-                                "[%s] Pass condition [%d](%s) SATISFIED: %s",
-                                scenario_name,
-                                i,
-                                condition.label,
-                                check.message,
-                            )
-                            # The tick the run ends on, not a time the
-                            # condition's result may carry from earlier
-                            # (#2685); its message says what happened when.
-                            result = ScenarioResult(
-                                passed=True,
-                                message=check.message,
-                                elapsed_seconds=elapsed,
-                                condition_statuses=_condition_statuses(
-                                    scenario, world, elapsed, scenario_name
-                                ),
-                            )
-                            ended_by_condition = True
-                            break
-                        if tick_count % _CONDITION_LOG_INTERVAL == 0:
-                            logger.info(
-                                "[%s] Pass condition [%d](%s) pending at t=%.2fs (tick %d)",
-                                scenario_name,
-                                i,
-                                condition.label,
-                                elapsed,
-                                tick_count,
-                            )
-
-                    if result is not None:
-                        break
-
-                    # Check fail conditions
-                    for i, condition in enumerate(scenario._fail_conditions):
-                        if is_post_run(condition):
-                            # A MetricCondition: judged once the run is over.
-                            continue
-                        check = condition.check(world, elapsed)
-                        trajectory.record_condition(
-                            "fail", i, condition.label, check is not None
-                        )
-                        if check is not None:
-                            logger.info(
-                                "[%s] Fail condition [%d](%s) TRIGGERED: %s",
-                                scenario_name,
-                                i,
-                                condition.label,
-                                check.message,
-                            )
-                            statuses = _condition_statuses(
-                                scenario, world, elapsed, scenario_name
-                            )
-                            result = ScenarioResult(
-                                passed=False,
-                                message=check.message,
-                                # The tick the run ends on, as for a
-                                # pass (#2685): Failure.at, coverage's
-                                # failed_at and the MetricConditions'
-                                # judgement all read it.
-                                elapsed_seconds=elapsed,
-                                condition_statuses=statuses,
-                                failure=_failure(
-                                    _status_label("fail", i, condition),
-                                    scenario.fail_category(i),
+                            if check is not None:
+                                logger.info(
+                                    "[%s] Invalid condition [%d](%s) HELD: %s",
+                                    scenario_name,
+                                    i,
+                                    condition.label,
+                                    check.message,
+                                )
+                                result = _invalid_result(
+                                    _status_label("invalid", i, condition),
                                     elapsed,
                                     check.message,
-                                    statuses,
-                                ),
-                            )
-                            ended_by_condition = True
+                                    _condition_statuses(
+                                        scenario, world, elapsed, scenario_name
+                                    ),
+                                )
+                                ended_by_condition = True
+                                break
+
+                        if result is not None:
                             break
 
-                    if result is not None:
-                        break
+                        # Check pass conditions
+                        for i, condition in enumerate(scenario._pass_conditions):
+                            check = condition.check(world, elapsed)
+                            trajectory.record_condition(
+                                "pass", i, condition.label, check is not None
+                            )
+                            if check is not None:
+                                logger.info(
+                                    "[%s] Pass condition [%d](%s) SATISFIED: %s",
+                                    scenario_name,
+                                    i,
+                                    condition.label,
+                                    check.message,
+                                )
+                                # The tick the run ends on, not a time the
+                                # condition's result may carry from earlier
+                                # (#2685); its message says what happened when.
+                                result = ScenarioResult(
+                                    passed=True,
+                                    message=check.message,
+                                    elapsed_seconds=elapsed,
+                                    condition_statuses=_condition_statuses(
+                                        scenario, world, elapsed, scenario_name
+                                    ),
+                                )
+                                ended_by_condition = True
+                                break
+                            if tick_count % _CONDITION_LOG_INTERVAL == 0:
+                                logger.info(
+                                    "[%s] Pass condition [%d](%s) pending at t=%.2fs (tick %d)",
+                                    scenario_name,
+                                    i,
+                                    condition.label,
+                                    elapsed,
+                                    tick_count,
+                                )
+
+                        if result is not None:
+                            break
+
+                        # Check fail conditions
+                        for i, condition in enumerate(scenario._fail_conditions):
+                            if is_post_run(condition):
+                                # A MetricCondition: judged once the run is over.
+                                continue
+                            check = condition.check(world, elapsed)
+                            trajectory.record_condition(
+                                "fail", i, condition.label, check is not None
+                            )
+                            if check is not None:
+                                logger.info(
+                                    "[%s] Fail condition [%d](%s) TRIGGERED: %s",
+                                    scenario_name,
+                                    i,
+                                    condition.label,
+                                    check.message,
+                                )
+                                statuses = _condition_statuses(
+                                    scenario, world, elapsed, scenario_name
+                                )
+                                result = ScenarioResult(
+                                    passed=False,
+                                    message=check.message,
+                                    # The tick the run ends on, as for a
+                                    # pass (#2685): Failure.at, coverage's
+                                    # failed_at and the MetricConditions'
+                                    # judgement all read it.
+                                    elapsed_seconds=elapsed,
+                                    condition_statuses=statuses,
+                                    failure=_failure(
+                                        _status_label("fail", i, condition),
+                                        scenario.fail_category(i),
+                                        elapsed,
+                                        check.message,
+                                        statuses,
+                                    ),
+                                )
+                                ended_by_condition = True
+                                break
+
+                        if result is not None:
+                            break
 
                     # An ego entity can ask to stop early (e.g. the driver policy
                     # signalled termination).  Conditions are checked first so a

@@ -12,8 +12,9 @@ Valid role names:
 
 from __future__ import annotations
 
+import contextlib
 import re
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Iterator, Optional, Union
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
@@ -236,6 +237,12 @@ _ROLE_NAMES = _RoleNames()
 def _role_name_in(world: "carla.World", actor: "carla.Actor") -> Optional[str]:
     """:func:`_role_name` of *actor*, one of *world*'s, read once for the
     world's episode (:class:`_RoleNames`)."""
+    return _role_name_by_id(_role_names_in(world), actor)
+
+
+def _role_names_in(world: "carla.World") -> dict[int, Optional[str]]:
+    """What :class:`_RoleNames` holds for *world*'s episode, started afresh
+    for another world or episode."""
     episode = int(world.id) if hasattr(world, "id") else 0
     held = _ROLE_NAMES.world
     if held is None or held is not world or episode != _ROLE_NAMES.episode:
@@ -243,11 +250,19 @@ def _role_name_in(world: "carla.World", actor: "carla.Actor") -> Optional[str]:
         _ROLE_NAMES.episode = episode
         _ROLE_NAMES.names = {}
         _ROLE_NAMES.raw = {}
+    return _ROLE_NAMES.names
+
+
+def _role_name_by_id(
+    names: dict[int, Optional[str]], actor: "carla.Actor"
+) -> Optional[str]:
+    """:func:`_role_name` of *actor*, read once into *names*
+    (:func:`_role_names_in`)."""
     key = int(actor.id)
-    if key in _ROLE_NAMES.names:
-        return _ROLE_NAMES.names[key]
+    if key in names:
+        return names[key]
     name = _role_name(actor)
-    _ROLE_NAMES.names[key] = name
+    names[key] = name
     return name
 
 
@@ -333,7 +348,91 @@ def find_actor_in_world(
         if cached is not None and cached.is_alive and _role_name(cached) == name:
             return cached
         del _ACTOR_IDS[key]
-    actor = find_actor_in_list(world.get_actors(), name)
+    actors = world.get_actors()
+    if _HELD.depth:
+        actor = _HELD.find(world, actors, name)
+    else:
+        actor = find_actor_in_list(actors, name)
     if actor is not None:
         _ACTOR_IDS[key] = actor.id
     return actor
+
+
+class _HeldActors:
+    """The actors of one ``world.get_actors()`` by role name, kept while
+    :func:`held_actor_lookups` holds them.
+
+    Looking for a role name no actor has -- an entity not spawned yet, or gone
+    again -- walks every actor of the world, and on a city map with its
+    traffic lights and signs that is hundreds of them, each made through the
+    FFI: the conditions that guard on an entity being there ask for it every
+    tick.  While held, the walk is made once and its answer read again, for
+    as long as the world holds as many actors as it did then and while
+    nothing spawns or destroys one in between: what
+    :func:`held_actor_lookups` says of where it is held.
+
+    The first actor with a role name in the list's order is the one kept, as
+    :func:`find_actor_in_list` returns it; the role names are read as
+    :func:`_role_name_in` reads them, once an id for the world's episode.
+    """
+
+    world: Optional["carla.World"]
+    episode: int
+    count: int
+    by_name: dict[Optional[str], "carla.Actor"]
+    depth: int
+
+    def __init__(self) -> None:
+        self.depth = 0
+        self.forget()
+
+    def forget(self) -> None:
+        self.world = None
+        self.episode = -1
+        self.count = -1
+        self.by_name = {}
+
+    def find(
+        self,
+        world: "carla.World",
+        actors: Union["carla.ActorList", list["carla.Actor"]],
+        name: str,
+    ) -> Optional["carla.Actor"]:
+        """``find_actor_in_list(actors, name)``, *actors* being
+        ``world.get_actors()`` as it is now."""
+        episode = int(world.id) if hasattr(world, "id") else 0
+        count = len(actors)
+        if self.world is not world or self.episode != episode or self.count != count:
+            names = _role_names_in(world)
+            by_name: dict[Optional[str], "carla.Actor"] = {}
+            for actor in actors:
+                by_name.setdefault(_role_name_by_id(names, actor), actor)
+            self.world = world
+            self.episode = episode
+            self.count = count
+            self.by_name = by_name
+        return self.by_name.get(name)
+
+
+_HELD = _HeldActors()
+
+
+@contextlib.contextmanager
+def held_actor_lookups() -> Iterator[None]:
+    """Within it, :func:`find_actor_in_world` walks the world's actors once
+    for the role names it does not find by id, and reads the walk again
+    (:class:`_HeldActors`).
+
+    Hold it only where no actor is spawned or destroyed -- the scenario
+    runner holds it while it checks a tick's conditions, which only read the
+    world.  A change in how many actors there are is seen and the actors
+    walked again; a spawn and a destroy that leave the count as it was are
+    not.
+    """
+    _HELD.depth += 1
+    try:
+        yield
+    finally:
+        _HELD.depth -= 1
+        if not _HELD.depth:
+            _HELD.forget()

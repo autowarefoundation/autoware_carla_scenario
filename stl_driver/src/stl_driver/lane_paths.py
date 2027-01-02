@@ -25,6 +25,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from stl_driver import _core
 from stl_driver.lanelet2_osm import Osm
 from stl_driver.stop_lines import _BoxGrid, _Graph, _is_junction, _Map, _Ring, _View
 
@@ -45,6 +46,8 @@ _NEARER_M = 0.05
 _EDGE_STEP_M = 1e-3
 #: How many routes' readings along the lanes are kept (:meth:`LanePaths.route_lanes`).
 _ROUTES_CACHED = 8
+#: :data:`ALONG_LANELET_DEG`, rad.
+_ALONG_LANELET_RAD = math.radians(ALONG_LANELET_DEG)
 
 
 class RouteLanes(NamedTuple):
@@ -252,13 +255,49 @@ class LanePaths:
         ]
         self._boxes = np.array([lane.box for lane in self._lanes], dtype=np.float64).reshape(-1, 4)
         self._grid = _BoxGrid(self._boxes)
+        # The lookups each point of a route asks, in the core: the same
+        # arithmetic as `_along_numpy` and `_lateral_numpy`, without a numpy
+        # call per lane per point. A lane's lines are handed over the first
+        # time a point is found in it (`_give_lines`).
+        self._geometry = _core.LaneGeometry(
+            [lane.outline.tolist() for lane in self._lanes], self._boxes.tolist()
+        )
         self._route_lanes: OrderedDict[bytes, tuple[RouteLanes | None]] = OrderedDict()
         self._route_lanes_lock = threading.Lock()
+
+    def _give_lines(self, lanes: list[int]) -> None:
+        """Hands ``lanes``' centrelines and bounds to the core's lookups,
+        computing them first where they are not yet."""
+        for k in lanes:
+            lane = self._lanes[k]
+            left, right = lane.bounds()
+            self._geometry.set_lines(
+                k,
+                lane.points.tolist(),
+                lane.stations.tolist(),
+                lane.heading.tolist(),
+                left.tolist(),
+                right.tolist(),
+            )
+
+    def _along_each(
+        self, points: list[list[float]], headings: list[float]
+    ) -> list[list[tuple[int, float]]]:
+        """:meth:`_along` of each of ``points`` (``[x, y]``), at once."""
+        while True:
+            found, missing = self._geometry.along_each(points, headings, _ALONG_LANELET_RAD)
+            if not missing:
+                return found
+            self._give_lines(missing)
 
     def _along(self, p: np.ndarray, heading_rad: float) -> list[tuple[int, float]]:
         """The lanes ``p`` is in that run its way (within
         :data:`ALONG_LANELET_DEG` of ``heading_rad``), each with the station
         of its foot on the lane's centreline."""
+        return self._along_each([[float(p[0]), float(p[1])]], [float(heading_rad)])[0]
+
+    def _along_numpy(self, p: np.ndarray, heading_rad: float) -> list[tuple[int, float]]:
+        """:meth:`_along`, in numpy: what the core's lookup is checked against."""
         x, y = float(p[0]), float(p[1])
         tolerance = math.radians(ALONG_LANELET_DEG)
         found: list[tuple[int, float]] = []
@@ -362,8 +401,9 @@ class LanePaths:
         came_from: int | None = None
         shift = 0.0
         last_i = 0
+        along = self._along_each(route.tolist(), headings.tolist())
         for i, (p, heading) in enumerate(zip(route, headings, strict=True)):
-            here = [k for k, _ in self._along(p, float(heading))]
+            here = [k for k, _ in along[i]]
             if not here:
                 # On an edge between lanelets: read a millimetre on.
                 on = p + _EDGE_STEP_M * np.array([math.cos(heading), math.sin(heading)])
@@ -458,7 +498,16 @@ class LanePaths:
         positive to the left of each. Not its distance from the centreline:
         Lanelet2's runs straight on past where a lane tapers, when its bounds
         have points far apart (a lane narrowing to a merge), and a route down
-        the middle of the lane would read as moving across it."""
+        the middle of the lane would read as moving across it.
+
+        Read in the core (:meth:`_lateral_numpy`'s arithmetic), on a lane a
+        point was found in (:meth:`_along`), whose lines it has."""
+        if not self._geometry.has_lines(k):
+            self._give_lines([k])
+        return self._geometry.lateral(k, float(p[0]), float(p[1]))
+
+    def _lateral_numpy(self, k: int, p: np.ndarray) -> tuple[float, float]:
+        """:meth:`_lateral`, in numpy: what the core's reading is checked against."""
         lane = self._lanes[k]
         _, station = lane.project(p)
         (left, left_segments), (right, right_segments) = lane.bound_segments()

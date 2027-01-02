@@ -99,6 +99,15 @@ function Verdict(props: { outcome: PreviewOutcome }) {
   );
 }
 
+/** What went wrong, of a Python traceback: its last exception. The whole of it
+ *  is in the run's log. */
+export function shortError(message: string | null): string {
+  const text = message ?? "";
+  if (!text.startsWith("Traceback (most recent call last)")) return text;
+  const last = [...text.matchAll(/^[A-Za-z_][\w.]*(?:: |$)/gm)].at(-1);
+  return last ? text.slice(last.index + last[0].length).trim() || last[0].trim() : text;
+}
+
 /** What to do about a map loaded without its OpenDRIVE: go back to the
  *  site's map when the document names it, or add the file. The preview runs
  *  once the map has one (Controller.mapChanged). */
@@ -182,7 +191,7 @@ export function PreviewStage() {
         {p.outcome ? <Verdict outcome={p.outcome} /> : null}
         {running || p.status === "error" ? (
           <div class={`preview-message ${running ? "loading" : "error"}`}>
-            {p.message}
+            {running ? p.message : shortError(p.message)}
             {!running && noXodr ? <MissingXodr doc={doc} /> : null}
           </div>
         ) : null}

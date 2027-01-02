@@ -55,6 +55,10 @@ writes it (`web_editor/DESIGN.md` lists the wheels it takes).
 
 ## Drafts
 
+Opening the editor shows the sample scenario of its release. A reload goes on
+with the draft that tab had open; in a new visit, your drafts are in the draft
+menu. The sample becomes a draft of yours once you change it.
+
 A **draft** is one document being edited. Drafts live in the browser's local
 storage; nothing is uploaded unless you [commit it to
 GitHub](#edit-a-scenario-packages-github-repository). The draft menu (the title in the top
@@ -184,7 +188,7 @@ drives on.
   `.xodr` is drawn, but the preview cannot run on it: add the `.xodr` later in
   the same ways, or with the preview's **Add its .xodr…**. When the document
   names the sample map, the preview offers to go back to it, and the draft is
-  back on it the next time the editor opens.
+  back on it the next time it is opened.
 - Lanelet ids belong to one map. When the document names the sample map and
   another is drawn, the inspector says so, as the same ids can be other roads
   there; **Validate** warns of an ego goal with no route from its spawn.
@@ -320,6 +324,14 @@ kinematic simulator that speaks CARLA's client API. So:
   service, for one) cannot run in the preview.
 - The run uses the maps loaded in the editor and the document as stored; a
   sweep is not expanded.
+
+A draft edited from a template stays as it was when the template changes.
+One without the ego's `specified_vehicle`, or without the bounds of a
+vehicle, bicycle or motorcycle it places (`parameters`), gets the starter's
+values when it is previewed, as the driver has no default for them.
+They go into the document, as one undo step, and a message says so. A
+pedestrian's bounds, and the size of an ego of another model than the
+starter's, are left to you.
 
 The preview is a check of the story of a scenario; the CARLA run is the
 result.

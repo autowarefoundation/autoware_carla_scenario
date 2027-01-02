@@ -1650,9 +1650,15 @@ fn the_way_round_is_clear_only_of_traffic_that_stays_out_of_it() {
     // pass goes.
     assert!(way_round_clear_of(-20.0, 3.2, [8.3, 0.0]));
     assert!(way_round_clear_of(-12.0, 0.0, [8.3, 0.0]));
-    // Standing still is `collision_free`'s business; the parked car itself
-    // is what is gone round.
-    assert!(way_round_clear_of(20.0, -3.2, [0.0, 0.0]));
+    // Standing still in the lane the pass moves into, or creeping through
+    // it the other way slower than counts as moving: in the way all the
+    // same -- nothing else looks for it there, and the ego would go round
+    // into it. Standing on the other side, or short of where the ego can
+    // get to, it is not.
+    assert!(!way_round_clear_of(20.0, -3.2, [0.0, 0.0]));
+    assert!(!way_round_clear_of(40.0, -3.2, [-0.2, 0.0]));
+    assert!(way_round_clear_of(20.0, 3.2, [0.0, 0.0]));
+    assert!(way_round_clear_of(-20.0, -3.2, [0.0, 0.0]));
 }
 
 /// A car coming the other way 5 m right of the route leaves a pass round

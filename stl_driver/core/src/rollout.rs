@@ -957,10 +957,35 @@ pub fn bounded_span_m(
     limit: &dyn Fn(f64) -> f64,
 ) -> Option<f64> {
     let station0 = profile.first().map_or(0.0, |r| r.0);
-    let worst = |span: f64| -> f64 {
+    // What does not depend on the span, read once rather than at each span
+    // tried: the route's bend where the plan sets out, and on each piece
+    // the plan moves over its speed, what the ego may turn at it, the
+    // route's bend there and the least share of the lock the wheels have.
+    let bend_now = route_bend(station0, station0);
+    let pieces: Vec<Piece> = profile
+        .windows(2)
+        // (A station that is not a number makes a piece, as it always has.)
+        .filter(|w| w[1].0 > w[0].0 || w[0].0.is_nan() || w[1].0.is_nan())
+        .map(|w| {
+            let speed = w[0].1.max(w[1].1).max(0.0);
+            Piece {
+                from: w[0].0,
+                to: w[1].0,
+                speed,
+                allowed: limit(speed),
+                bend: route_bend(w[0].0, w[1].0),
+                authority: plant.map(|plant| plant.least_authority(w[0].1, w[1].1)),
+            }
+        })
+        .collect();
+    // Whether no piece asks for more than it may at `span`: its worst ratio
+    // of what it asks to what it may no more than 1. A ratio that is not a
+    // number counts for none, as the largest of them leaves it out; the
+    // first piece past 1 settles it.
+    let keeps = |span: f64| -> bool {
         let shape = shape_at(span);
         let steering_now = {
-            let (lo, hi) = route_bend(station0, station0);
+            let (lo, hi) = bend_now;
             let k = if lo.abs() > hi.abs() { lo } else { hi };
             let q = 1.0 - k * shape.d0;
             if q > 0.0 {
@@ -980,14 +1005,12 @@ pub fn bounded_span_m(
         let scale1 = 6.0 / span;
         let slope: [f64; 6] = std::array::from_fn(|i| scale1 * (c[i + 1] - c[i]));
         let largest_of = |xs: &[f64]| xs.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-        profile.windows(2).fold(0.0f64, |worst, w| {
+        // A piece the plan stands still over is no path to turn on: left
+        // out of `pieces`.
+        pieces.iter().all(|part| {
             let at = |s: f64| ((s - station0) / span).clamp(0.0, 1.0);
-            let (lo, hi) = (at(w[0].0), at(w[1].0));
-            let speed = w[0].1.max(w[1].1).max(0.0);
-            // A piece the plan stands still over is no path to turn on.
-            if w[1].0 <= w[0].0 {
-                return worst;
-            }
+            let (lo, hi) = (at(part.from), at(part.to));
+            let speed = part.speed;
             // Past the span the offset is held: still riding the route.
             let (d, d1, d2, d3) = if lo >= 1.0 {
                 ([e; 7], [0.0; 6], [0.0; 5], [0.0; 4])
@@ -1000,8 +1023,8 @@ pub fn bounded_span_m(
                 )
             };
             let mut ratio = 0.0f64;
-            let allowed = limit(speed);
-            let (k_lo, k_hi) = route_bend(w[0].0, w[1].0);
+            let allowed = part.allowed;
+            let (k_lo, k_hi) = part.bend;
             let bend = k_lo.abs().max(k_hi.abs());
             if allowed.is_finite() && bend < allowed {
                 let (d_lo, d_hi) = d
@@ -1038,7 +1061,7 @@ pub fn bounded_span_m(
                     (tightest - CURVATURE_ROUNDING) / allowed.max(steering_now)
                 };
             }
-            if let Some(plant) = plant {
+            if let (Some(plant), Some(authority)) = (plant, part.authority) {
                 let sign = if d2.iter().all(|x| *x > 0.0) {
                     1.0
                 } else if d2.iter().all(|x| *x < 0.0) {
@@ -1047,7 +1070,6 @@ pub fn bounded_span_m(
                     0.0
                 };
                 let shrinking = sign != 0.0 && d3.iter().all(|x| sign * x <= 0.0);
-                let authority = plant.least_authority(w[0].1, w[1].1);
                 let rate = plant.curvature_rate(authority, !shrinking);
                 let asked = largest_of(&d3) * speed;
                 if asked > 0.0 {
@@ -1058,12 +1080,26 @@ pub fn bounded_span_m(
                     });
                 }
             }
-            worst.max(ratio)
+            ratio <= 1.0 || ratio.is_nan()
         })
     };
     // A span 2^40 times the base is past any plan: its pieces are the
     // offset where it sets out.
-    double_then_bisect(base, |span| worst(span) <= 1.0, 40, 1e-12)
+    double_then_bisect(base, keeps, 40, 1e-12)
+}
+
+/// A piece of a plan between two rows, as [`bounded_span_m`] reads it at
+/// every span: the stations it runs between, the faster row's speed (not
+/// negative), what the ego may turn at that speed, the route's least and
+/// largest curvature over it and, with a plant, the least share of the lock
+/// the wheels have between the rows' speeds.
+struct Piece {
+    from: f64,
+    to: f64,
+    speed: f64,
+    allowed: f64,
+    bend: (f64, f64),
+    authority: Option<f64>,
 }
 
 /// The least of `base` and its doublings `base 2^k`, `k` in `1..=doublings`,

@@ -7,6 +7,8 @@ process: ``driver.policy=stl_driver.policy:warmed_up_policy``.)  ``demo`` closes
 loop against carla_driver_interface's fake straight road so the whole thing can
 be exercised without CARLA, and ``explain`` prints the specification, because a
 specification nobody can read is not much better than no specification.
+``profile`` sums up the step timings a run wrote (``STL_DRIVER_PROFILE``,
+:mod:`stl_driver.profile`).
 """
 
 from __future__ import annotations
@@ -118,6 +120,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     explain = subparsers.add_parser("explain", help="print the STL specification")
     explain.set_defaults(handler=_explain)
+
+    profile = subparsers.add_parser(
+        "profile",
+        help="sum up the step timings STL_DRIVER_PROFILE wrote",
+        description=(
+            "Each phase of a policy step over all the steps the files hold: how many "
+            "steps had it, its total, mean, median, 95th percentile and largest time, "
+            "and its share of the steps' total (stl_driver.profile)."
+        ),
+    )
+    profile.add_argument("files", nargs="+", help="JSON-lines files STL_DRIVER_PROFILE named")
+    profile.add_argument(
+        "--json", action="store_true", help="print the summary as JSON instead of a table"
+    )
+    profile.set_defaults(handler=_profile)
 
     return parser
 
@@ -243,6 +260,23 @@ def _explain(args: argparse.Namespace) -> int:
         f"{passing.wait_s:g} s at {passing.sample_s:g} s",
         passing_rules,
     )
+    return 0
+
+
+def _profile(args: argparse.Namespace) -> int:
+    """Print the summary of the steps the profile files hold."""
+    from stl_driver.profile import format_summary, read_steps, summarise
+
+    steps = read_steps(args.files)
+    if not steps:
+        print("no steps in " + ", ".join(args.files), file=sys.stderr)
+        return 1
+    summary = summarise(steps)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(f"{len(steps)} step(s)")
+        print(format_summary(summary))
     return 0
 
 
