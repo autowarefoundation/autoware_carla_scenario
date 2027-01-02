@@ -33,6 +33,7 @@ import pytest
 import yaml
 
 from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.ssv2 import Conversion, MapFiles, convert_source, read_text
 
 _TEST = Path(__file__).resolve().parents[1]
@@ -1259,19 +1260,6 @@ AS_BEFORE: dict[str, tuple[Callable[[], Tree], list[str]]] = {
             "fail: time>55",
         ],
     ),
-    "placed_from_one_never_added": (
-        placed_from_one_never_added,
-        [
-            "npc_tp: time>3",
-            "pass: time>30",
-            "fail: time>55",
-            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of action 'later_one', which the document has no action for",
-            "error ['Maneuver[g0]', 'Event[n0]']: the event cannot start in the document; left out",
-            "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the state of event 'n0', which the document has no action for",
-            "error ['Maneuver[g2]', 'Event[n2]']: the event cannot start in the document; left out",
-            "error ['document', 'entities[2].spawn.lanelet_id']: A fixed spawn needs a positive lanelet ID.",
-        ],
-    ),
     "lane_changes": (
         lane_changes,
         [
@@ -2214,4 +2202,198 @@ def test_an_end_that_pushes_out_what_it_waits_on_is_left_out_with_it(
         "state of action 'r', which the document has no action for",
         "error ['Maneuver[g1]', 'Event[E]']: the event cannot start in the document; "
         "left out",
+    ]
+
+
+# ---------------------------------------------------------------- a spawn left out
+
+
+def _delete(name: str, entity: str) -> Tree:
+    return {
+        "name": name,
+        "GlobalAction": {
+            "EntityAction": {"entityRef": entity, "DeleteEntityAction": {}}
+        },
+    }
+
+
+def _late_added_by_r(tree: Tree) -> Tree:
+    """*tree* with R adding entity late instead of setting a speed, and an
+    act before it of what names late: late's speed once it is in, late
+    teleported at 5 s and deleted at 20 s, npc teleported against late at
+    6 s."""
+    root = tree["OpenSCENARIO"]
+    objects = root["Entities"]["ScenarioObject"]
+    late = copy.deepcopy(objects[1])
+    late["name"] = late["Vehicle"]["name"] = "late"
+    objects.append(late)
+    (r,) = [e for e in _events_of_r(tree) if e["name"] == "R"]
+    r["Action"] = [_add("r", "late")]
+    root["Storyboard"]["Story"][0]["Act"].insert(
+        0,
+        _act(
+            "la",
+            [
+                _group(
+                    "gl",
+                    ["late"],
+                    [
+                        _event(
+                            "ls", [_speed("late_speed", 10)], _trigger([_state("r")])
+                        ),
+                        _event(
+                            "lt", [_teleport_by("late_tp", "npc")], _trigger([_time(5)])
+                        ),
+                        _event(
+                            "ld", [_delete("late_del", "late")], _trigger([_time(20)])
+                        ),
+                    ],
+                ),
+                _group(
+                    "gn",
+                    ["npc"],
+                    [
+                        _event(
+                            "nt", [_teleport_by("npc_tp", "late")], _trigger([_time(6)])
+                        )
+                    ],
+                ),
+            ],
+        ),
+    )
+    return tree
+
+
+def _late_waits_on_the_time_of_day(tree: Tree) -> Tree:
+    (r,) = [e for e in _events_of_r(tree) if e["name"] == "R"]
+    r["StartTrigger"] = _trigger(
+        [
+            {
+                "name": "",
+                "delay": 0,
+                "conditionEdge": "none",
+                "ByValueCondition": {
+                    "TimeOfDayCondition": {
+                        "rule": "greaterThan",
+                        "dateTime": "2020-01-01T00:00:00",
+                    }
+                },
+            }
+        ]
+    )
+    return tree
+
+
+def _late_added_against_nobody(tree: Tree) -> Tree:
+    (r,) = [e for e in _events_of_r(tree) if e["name"] == "R"]
+    r["Action"][0]["GlobalAction"]["EntityAction"]["AddEntityAction"]["Position"] = {
+        "RelativeObjectPosition": {"entityRef": "nobody", "dx": 1, "dy": 0}
+    }
+    return tree
+
+
+#: What each shape of late's spawn left out says of the spawn.
+_LATE_LEFT_OUT = {
+    # R's trigger 4.9 million conditions written out.
+    "too large": (
+        lambda: _late_added_by_r(widened(forward_checks(8), 5)),
+        None,
+        "error ['Event[R]', 'Action[r]']: left out: a trigger written out as "
+        "4882811 conditions, more than 200000",
+    ),
+    # R's trigger of 2045 conditions, in a document of 100.
+    "over the budget": (
+        lambda: _late_added_by_r(widened(forward_checks(8), 2)),
+        100,
+        "error ['Event[R]', 'Action[r]']: left out: a trigger of late written out "
+        "as 2045 conditions, which would bring the document's triggers to 2051, "
+        "more than 100",
+    ),
+    "waiting on an unsupported condition": (
+        lambda: _late_waits_on_the_time_of_day(_late_added_by_r(forward_checks(1))),
+        None,
+        "error ['Maneuver[g1]', 'Event[R]']: the event cannot start in the "
+        "document; left out",
+    ),
+    "placed where it cannot be": (
+        lambda: _late_added_against_nobody(_late_added_by_r(forward_checks(1))),
+        None,
+        "error ['Event[R]', 'Action[r]']: left out: a position relative to nobody, "
+        "whose place is not known",
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_LATE_LEFT_OUT))
+def test_an_entity_whose_spawn_is_left_out_is_left_out_with_what_names_it(
+    monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    # late stayed in the document with no place, lanelet 0, and the
+    # document failed validation ("A fixed spawn needs a positive lanelet
+    # ID"), with its teleport, its delete and npc's teleport against it
+    # written (#4702).  It is left out, and what names it with it.
+    build, budget, said = _LATE_LEFT_OUT[shape]
+    if budget is not None:
+        monkeypatch.setattr(_converter(), "_LARGEST_DOCUMENT", budget)
+    conversion = _convert(build())
+    document = conversion.document
+    assert validate_document(document).errors == ()
+    _names_only_what_it_writes(conversion)
+    assert [e.id for e in document.entities] == ["ego", "npc"]
+    assert not [a.id for a in document.actions if "late" in a.id]
+    assert not [s.id for s in document.selectors if "late" in s.id]
+    lines = _summary(conversion)
+    assert said in lines, lines
+    gone = lines.index(
+        "error ['Entities', 'late']: left out: the storyboard adds it during the "
+        "run, but the document writes no action that adds it"
+    )
+    assert lines[gone + 1 :] == [
+        "error ['Event[lt]', 'Action[late_tp]']: left out: late_late_tp names entity "
+        "'late', which the document leaves out",
+        "error ['Event[ld]', 'Action[late_del]']: left out: late_late_del names "
+        "entity 'late', which the document leaves out",
+        "error ['Event[nt]', 'Action[npc_tp]']: left out: npc_npc_tp names entity "
+        "'late', which the document leaves out",
+    ], lines
+    # late's speed waits on r: the passes leave it out, as before.
+    assert (
+        "error ['Maneuver[gl]', 'Event[ls]']: the event cannot start in the "
+        "document; left out"
+    ) in lines
+    assert not any("spawn.lanelet_id" in line for line in lines), lines
+    assert _summary(_convert(build())) == lines
+
+
+def test_an_entity_whose_spawn_is_written_is_kept() -> None:
+    conversion = _convert(_late_added_by_r(forward_checks(1)))
+    document = conversion.document
+    assert validate_document(document).errors == ()
+    assert [e.id for e in document.entities] == ["ego", "npc", "late"]
+    ids = {a.id for a in document.actions}
+    assert {"late_r", "late_late_tp", "late_late_del", "npc_npc_tp"} <= ids, ids
+    assert not any("leaves out" in d.message for d in conversion.diagnostics)
+
+
+def test_what_is_placed_from_an_entity_never_added_is_left_out() -> None:
+    # late's adding event waits on an action that waits on it: it is never
+    # added.  npc's teleport against it was written, and late left on no
+    # lanelet (#4702).
+    conversion = _convert(placed_from_one_never_added())
+    assert validate_document(conversion.document).errors == ()
+    assert _summary(conversion) == [
+        "pass: time>30",
+        "fail: time>55",
+        "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the "
+        "state of action 'later_one', which the document has no action for",
+        "error ['Maneuver[g0]', 'Event[n0]']: the event cannot start in the "
+        "document; left out",
+        "error ['StartTrigger', 'ConditionGroup[0]']: condition group left out: the "
+        "state of event 'n0', which the document has no action for",
+        "error ['Maneuver[g2]', 'Event[n2]']: the event cannot start in the "
+        "document; left out",
+        "error ['Entities', 'late']: left out: the storyboard adds it during the "
+        "run, but the document writes no action that adds it",
+        "error ['Event[n1]', 'Action[tp]']: left out: npc_tp names entity 'late', "
+        "which the document leaves out",
     ]
