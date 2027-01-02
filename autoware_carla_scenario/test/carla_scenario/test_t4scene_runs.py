@@ -104,11 +104,14 @@ def _run(
 
 
 def _setup(
-    tmp_path: Path, tags: tuple[str, ...] = EPISODE, rows: Optional[Any] = None
+    tmp_path: Path,
+    tags: tuple[str, ...] = EPISODE,
+    rows: Optional[Any] = None,
+    mode: Optional[str] = None,
 ) -> tuple[Path, Path]:
     """The recorded dataset's index, and the scenario imported from it."""
     path = _write(tmp_path / "data", tags=tags)
-    import_t4_scene(SceneCase(path, rows), tmp_path / "scenario")
+    import_t4_scene(SceneCase(path, rows, mode), tmp_path / "scenario")
     return tmp_path / "data" / "index.json", tmp_path / "scenario"
 
 
@@ -136,6 +139,28 @@ def _users(scene: T4Scene, row: int) -> dict[Optional[str], np.ndarray]:
         boxes.track_ids[i]: (ORIGIN @ [*np.asarray(boxes.positions[i]), 1.0])[:3]
         for i in range(offsets[row], offsets[row + 1])
     }
+
+
+def test_a_run_by_the_ego_s_place_may_have_the_others_elsewhere(
+    tmp_path: Path,
+) -> None:
+    """Farther than a run by the clock may: they waited for its ego."""
+    index, scenario = _setup(tmp_path, mode="reproducer")
+    run = _run(tmp_path / "run", car_ahead=-3.0)
+    export_runs(index, [(scenario, run)], tmp_path / "executed")
+    scene, _ = _read(tmp_path / "executed")
+    car = _users(scene, START + 4)["car"]
+    assert car[0] == pytest.approx(60.0 + 0.5 * (START + 4) - 3.0)
+
+
+def test_a_run_longer_than_the_recording_says_what_is_left_out(
+    tmp_path: Path,
+) -> None:
+    index, scenario = _setup(tmp_path, mode="reproducer")
+    run = _run(tmp_path / "run", rows=ROWS - START + 7)
+    report = export_runs(index, [(scenario, run)], tmp_path / "executed")
+    assert report[str(scenario)]["rows"] == ROWS
+    assert report[str(scenario)]["rows_left_out"] == 7
 
 
 def test_a_run_is_the_recorded_scene_with_its_own_drive(tmp_path: Path) -> None:

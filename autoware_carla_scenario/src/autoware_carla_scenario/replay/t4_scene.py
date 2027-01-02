@@ -27,6 +27,7 @@ from t4scene.protobuf import common_pb2, t4_scene_pb2
 from t4scene.protobuf.arrays import array_from_proto
 from t4scene.taxonomy import PerceptionLabelV1
 
+from .place import EgoPath
 from .recording import Recording, TrackSamples, frame_step, log_skipped, tracks_of
 
 __all__ = ["LABEL_KINDS", "load_t4_scene", "recording_of_scene"]
@@ -126,6 +127,43 @@ def recording_of_scene(scene: Any, source: str) -> Recording:
         duration_s=float(grid_s[-1]),
         step_s=frame_step(grid_s),
         source=source,
+        ego=_ego_path(scene, source, grid_s, rotation, translation),
+    )
+
+
+def _ego_path(
+    scene: Any,
+    source: str,
+    grid_s: npt.NDArray[np.float64],
+    rotation: npt.NDArray[np.float64],
+    translation: npt.NDArray[np.float64],
+) -> Optional[EgoPath]:
+    """The ego's drive, its box's centre on each row with a pose; ``None``
+    where the scene has no poses for it or does not say where its box is.  Only
+    a replay by place needs it, so it refuses nothing itself."""
+    if not scene.HasField("ego") or not scene.ego.HasField("shape"):
+        return None
+    shape = scene.ego.shape
+    poses = _numeric(scene.ego.poses_3d, source, "ego.poses_3d")
+    if (
+        poses is None
+        or poses.shape != (len(grid_s), 4, 4)
+        or not shape.HasField("length")
+        or not shape.HasField("base_link_to_front")
+    ):
+        return None
+    # A pose is base_link's, on the rear axle.
+    ahead = float(shape.base_link_to_front) - float(shape.length) / 2.0
+    filled = np.ma.filled(poses.astype(np.float64), np.nan)
+    forward = filled[:, :3, 0] @ rotation.T
+    places = filled[:, :3, 3] @ rotation.T + translation + ahead * forward
+    known = np.isfinite(places).all(axis=1) & np.isfinite(forward).all(axis=1)
+    if not known.any() or not bool(np.all(np.diff(grid_s) > 0.0)):
+        return None
+    return EgoPath(
+        times_s=grid_s[known],
+        places=places[known, :2],
+        yaws=np.arctan2(forward[known, 1], forward[known, 0]),
     )
 
 

@@ -12,7 +12,11 @@ sample; when the recording ends -- or *until* fires -- every one left is.
 
 **Time.**  The recording's clock starts when the action fires: on the tick it
 does, the replay is at *start_time_s* seconds into the recording, and it runs
-at the simulation's pace from there.
+at the simulation's pace from there.  With ``follow="ego"`` it goes instead
+by how far along the recorded ego's drive the ego has come
+(:class:`~autoware_carla_scenario.replay.PlaceClock`): it waits for a slower
+ego, skips ahead with a faster one, and runs by the clock again while the ego
+has been standing for *standstill_s*.  The road users still do not react to it.
 
 **Place.**  A recording is in Autoware's ``map`` frame, so it has to be
 replayed on **the map it was recorded on**, loaded with the same projector:
@@ -42,15 +46,29 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
 
 from ..authoring.entity_kinds import DEFAULT_MODELS
-from ..conditions.base import BaseCondition, ScenarioResult
+from ..conditions.base import (
+    BaseCondition,
+    ScenarioResult,
+    find_actor_by_role_name,
+)
 from ..enum_settings import bool_setting
 from ..conditions.or_condition import OrCondition
-from ..coordinate.transform import map_xy_to_carla
+from ..constants import EGO_ROLE_NAME
+from ..coordinate.transform import carla_xy_to_map, map_xy_to_carla
 from ..entity.pedestrian_entity import walker_blueprints, walker_control_speed
 from ..entity.vehicle_entity import _blueprints_of_base_type
 from ..kinematics.walker_motion import is_walker
-from ..replay import KINDS, PEDESTRIAN, RecordedPose, RecordedTrack, load_recording
+from ..replay import (
+    KINDS,
+    PEDESTRIAN,
+    EgoPath,
+    PlaceClock,
+    RecordedPose,
+    RecordedTrack,
+    load_recording,
+)
 from ..replay.recording import is_gap
+from ..signals.registry import find_signal_controller
 from ..trajectory_recorder import map_frame_offset
 from ._trajectory_run import HIDDEN_DEPTH_M, _as_walker
 from .base import ActionState, BaseAction, TickTiming
@@ -75,6 +93,12 @@ __all__ = ["ReplayTrafficAction", "forget_replay_roles"]
 #: rollout and not another names each road user alike (#3422).
 _ROLE_PREFIX = "replay"
 _next_role_number = 1
+
+#: What a replay may go by.
+_FOLLOWS = ("clock", "ego")
+#: The most of its recorded speed a road user is given as the recording catches
+#: up with the ego: where it skips ahead there is no speed to speak of.
+_MAX_RATE = 2.0
 
 
 def forget_replay_roles() -> None:
@@ -136,6 +160,16 @@ class ReplayTrafficAction(BaseAction):
             to sample.  The median alone does not keep that off a recording
             whose frames jitter: leave a margin, about 1.5 times the frame
             interval.
+        end_time_s: How far into the recording (s) the replay ends, after
+            *start_time_s*; by default at the recording's end.
+        follow: What the recording goes by: ``"clock"``, or ``"ego"`` for the
+            ego's place along the recorded ego's drive, which needs a T4Scene
+            with the ego's poses and shape.
+        standstill_s: With ``follow="ego"``, how long the ego stands still
+            before the recording runs on by the clock, until it moves.
+        signal_controller: The name of the signal controller that plays the
+            recording's lights, kept in step with the replay
+            (:meth:`~autoware_carla_scenario.signals.SignalController.slip`).
         blueprints: The CARLA blueprint a kind (``car``, ``truck``, ``bus``,
             ``motorcycle``, ``bicycle``, ``pedestrian``) is played by; a kind
             it does not name takes the server's own.
@@ -148,14 +182,15 @@ class ReplayTrafficAction(BaseAction):
         ValueError: If the recording cannot be read, a kind of *blueprints*
             is unknown, *start_time_s* or *max_gap_s* is negative or not
             finite, *start_time_s* is past the recording's end (nothing would
-            be replayed), or *max_gap_s* is 0 or below the recording's frame
-            interval (#3764).
+            be replayed), *max_gap_s* is 0 or below the recording's frame
+            interval (#3764), *end_time_s* is not after *start_time_s*,
+            *follow* is neither of its two, or it is ``"ego"`` and the
+            recording does not have the ego's drive.
     """
 
     REISSUES_BY_DEFAULT = True
 
     _tracks: tuple[RecordedTrack, ...]
-    _duration_s: float
     _hold_s: float
     _start_time_s: float
     _max_gap_s: float
@@ -169,6 +204,14 @@ class ReplayTrafficAction(BaseAction):
     _despawns: list[tuple[str, int]]
     _offsets: Optional[tuple[float, float, float]]
     _finished: bool
+    _end_s: float
+    _ego: Optional[EgoPath]
+    _standstill_s: float
+    _signal_controller: Optional[str]
+    _clock: Optional[PlaceClock]
+    _time_s: float
+    _read_at: float
+    _rate: float
 
     def __init__(
         self,
@@ -177,6 +220,10 @@ class ReplayTrafficAction(BaseAction):
         start_time_s: float = 0.0,
         include_pedestrians: bool = False,
         max_gap_s: float = 1.0,
+        end_time_s: Optional[float] = None,
+        follow: str = "clock",
+        standstill_s: float = 5.0,
+        signal_controller: Optional[str] = None,
         blueprints: Optional[Mapping[str, str]] = None,
         label: str = "replay_traffic",
         condition: Optional[BaseCondition] = None,
@@ -186,7 +233,12 @@ class ReplayTrafficAction(BaseAction):
     ) -> None:
         # "false" would read as true (#3468).
         include_pedestrians = bool_setting("include_pedestrians", include_pedestrians)
-        for key, value in (("start_time_s", start_time_s), ("max_gap_s", max_gap_s)):
+        for key, value in (
+            ("start_time_s", start_time_s),
+            ("max_gap_s", max_gap_s),
+            ("standstill_s", standstill_s),
+            ("end_time_s", start_time_s if end_time_s is None else end_time_s),
+        ):
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
@@ -200,6 +252,14 @@ class ReplayTrafficAction(BaseAction):
             raise ValueError(
                 "max_gap_s must be positive, not 0: every interval between "
                 "samples would be a gap"
+            )
+        if end_time_s is not None and end_time_s <= start_time_s:
+            raise ValueError(
+                f"end_time_s {end_time_s!r} is not after start_time_s {start_time_s!r}"
+            )
+        if follow not in _FOLLOWS:
+            raise ValueError(
+                f"follow must be one of {', '.join(_FOLLOWS)}, not {shown(follow)}"
             )
         chosen = dict(blueprints or {})
         for kind in chosen:
@@ -241,13 +301,25 @@ class ReplayTrafficAction(BaseAction):
                 f"from sample to sample; give at least {step_s:.6g}, or "
                 f"about {1.5 * step_s:.6g} to leave a margin for jitter"
             )
+        if follow == "ego" and recording.ego is None:
+            raise ValueError(
+                f"follow 'ego' needs the recorded ego's drive, and "
+                f"{recording.source} has none: it is read from a T4Scene with "
+                "the ego's poses, its length and its base_link_to_front"
+            )
         self._tracks = tuple(
             track
             for track in recording.tracks
             if include_pedestrians or track.kind != PEDESTRIAN
         )
-        self._duration_s = recording.duration_s
         self._hold_s = recording.hold_s
+        self._end_s = recording.duration_s + recording.hold_s
+        if end_time_s is not None:
+            # The time is a sum of ticks: it may reach the end a hair late.
+            self._end_s = min(self._end_s, float(end_time_s) + 1e-6)
+        self._ego = recording.ego if follow == "ego" else None
+        self._standstill_s = float(standstill_s)
+        self._signal_controller = signal_controller or None
         self._start_time_s = float(start_time_s)
         self._max_gap_s = float(max_gap_s)
         self._blueprints = chosen
@@ -268,13 +340,22 @@ class ReplayTrafficAction(BaseAction):
 
     def _start_run(self) -> None:
         self._started_at = self._elapsed
+        self._time_s = self._start_time_s
+        self._read_at = self._elapsed
+        self._rate = 1.0
+        self._clock = (
+            None
+            if self._ego is None
+            else PlaceClock(self._ego, self._start_time_s, self._standstill_s)
+        )
         self._finished = False
         # A playthrough, the first or a repeat, names its road users afresh.
         self._roles = {}
 
     @property
     def finished(self) -> bool:
-        """Whether the replay has run past the recording's end."""
+        """Whether the replay has run past the recording's end, or
+        *end_time_s*."""
         return self._finished
 
     @property
@@ -317,9 +398,9 @@ class ReplayTrafficAction(BaseAction):
             self._start_run()
         if self._finished:
             return
-        t = self._start_time_s + (self._elapsed - self._started_at)
+        t = self._recording_time(world)
         hold = self._hold_s
-        if t > self._duration_s + hold:
+        if t > self._end_s:
             self._remove_all()
             self._finished = True
             logger.info("%s: the recording ended", self.label)
@@ -340,6 +421,48 @@ class ReplayTrafficAction(BaseAction):
                 if replayed is None:
                     continue
             self._place(replayed, pose)
+
+    def _recording_time(self, world: "carla.World") -> float:
+        """How far into the recording the replay is now (s)."""
+        if self._clock is None:
+            return self._start_time_s + (self._elapsed - self._started_at)
+        dt = self._elapsed - self._read_at
+        self._read_at = self._elapsed
+        if dt <= 0.0:
+            return self._time_s
+        ego = find_actor_by_role_name(world, EGO_ROLE_NAME)
+        before = self._time_s
+        if ego is None:
+            # No place to go by.
+            self._rate = 1.0
+            self._time_s = self._clock.run_on(dt)
+            return self._time_s
+        ox, oy, _oz = self._map_offsets()
+        pose = ego.get_transform()
+        moving = ego.get_velocity()
+        x, y = carla_xy_to_map(pose.location.x, pose.location.y, (ox, oy))
+        self._time_s = self._clock.advance(
+            x, y, -math.radians(pose.rotation.yaw), math.hypot(moving.x, moving.y), dt
+        )
+        went = self._time_s - before
+        self._rate = min(went / dt, _MAX_RATE)
+        self._slip_lights(went - dt)
+        return self._time_s
+
+    def _slip_lights(self, seconds: float) -> None:
+        """Keep the recorded lights in step with the recording."""
+        if self._signal_controller is None:
+            return
+        controller = find_signal_controller(self._signal_controller)
+        if controller is not None:
+            controller.slip(seconds)
+        elif self._report_missing():
+            logger.warning(
+                "%s: no signal controller named %r is running; the recorded "
+                "lights do not follow the replay",
+                self.label,
+                self._signal_controller,
+            )
 
     def _stopped(self, world: "carla.World") -> None:
         self._remove_all()
@@ -510,7 +633,9 @@ class ReplayTrafficAction(BaseAction):
             z=z - bz,
         )
         actor.set_transform(carla.Transform(origin, carla.Rotation(yaw=yaw)))
-        vx, vy = pose.vx, -pose.vy
+        # As fast as it is being moved: a recording held back stands.
+        rate = self._rate
+        vx, vy = rate * pose.vx, -rate * pose.vy
         if replayed.walker:
             speed = math.hypot(vx, vy)
             direction = (
@@ -526,7 +651,7 @@ class ReplayTrafficAction(BaseAction):
             return
         actor.set_target_velocity(carla.Vector3D(vx, vy, 0.0))
         actor.set_target_angular_velocity(
-            carla.Vector3D(0.0, 0.0, -math.degrees(pose.yaw_rate))
+            carla.Vector3D(0.0, 0.0, -math.degrees(rate * pose.yaw_rate))
         )
 
 

@@ -7,8 +7,9 @@ drive with the ego's place taken by the stack under test:
 * the ego starts where the recorded one was, as fast, and is sent where the
   recorded one was going;
 * every other road user is replayed from the scene
-  (:class:`~..actions.replay_traffic.ReplayTrafficAction`): on the recording's
-  clock, whatever the ego does;
+  (:class:`~..actions.replay_traffic.ReplayTrafficAction`), whatever the ego
+  does: on the recording's clock, or, for a case of the ``reproducer`` mode, by
+  the ego's place along the recorded one's drive;
 * each traffic light shows what the recording saw it show, as the phases of one
   signal controller;
 * the map is the scene's own Lanelet2 map, and the OpenDRIVE a simulator drives
@@ -80,6 +81,11 @@ MAP_DIRECTORY = "map"
 #: The list of closed-loop cases read: a scene, its first row and its rows each.
 RANGE_LIST_FORMAT = "t4_range_list.v1"
 
+#: How a closed-loop case plays its recording: by the clock, as Autoware's
+#: perception replayer does (the default), or by where the ego is on it.
+REPRODUCER = "reproducer"
+PERCEPTION_MODES = ("replayer", REPRODUCER)
+
 #: The name of the signal controller that plays the recorded lights.
 SIGNALS = "recorded_signals"
 
@@ -89,6 +95,10 @@ DEFAULT_VEHICLE_TYPE = "vehicle.lincoln.mkz"
 #: How far the last phase outlasts the recording: a controller cycles, and the
 #: recorded lights are not to start over (s).
 _LAST_PHASE_S = 3600.0
+
+#: How many times as long as recorded a run by the ego's place may take: the
+#: devkit's closed loop allows as many.
+_BY_PLACE_TIMEOUT = 3.0
 
 #: How far a pose may head from a lane and still be on it (rad).
 _LANE_HEADING_RAD = math.radians(60.0)
@@ -118,7 +128,7 @@ class SceneCase:
         rows: ``(first row, number of rows)``; ``None`` leaves them to the
             scene's episode tags.
         perception_mode: How a closed-loop list wants the other road users run
-            (``replayer`` or ``reproducer``), where it says.
+            (:data:`PERCEPTION_MODES`), where it says; ``replayer`` else.
     """
 
     path: Path
@@ -178,8 +188,8 @@ def import_t4_scene(
 
     Raises:
         T4SceneImportError: If the scene lacks what a scenario needs, its map is
-            not found, or its recorded frames are to be shown by where the ego is
-            (the ``reproducer`` mode) and not by the clock, as a replay's are.
+            not found, or its perception mode is none of
+            :data:`PERCEPTION_MODES`.
         ValueError: If *vehicle_info* lacks a usable ``wheel_base``,
             ``wheel_tread`` or ``max_steer_angle``.
         FileNotFoundError: If the scene, *map_path* or *vehicle_info* does not
@@ -197,11 +207,13 @@ def import_t4_scene(
 
     described = None if vehicle_info is None else read_vehicle_info(vehicle_info)
     scene_path = Path(case.path)
-    if case.perception_mode not in (None, "replayer"):
+    mode = PERCEPTION_MODES[0] if case.perception_mode is None else case.perception_mode
+    if mode not in PERCEPTION_MODES:
         raise T4SceneImportError(
-            f"{scene_path}: its recording is to be shown in the "
-            f"{case.perception_mode!r} mode, and a scenario replays one on the clock"
+            f"{scene_path}: an unknown perception_mode {mode!r} (one of "
+            f"{', '.join(PERCEPTION_MODES)})"
         )
+    by_place = mode == REPRODUCER
     if not scene_path.is_file():
         raise FileNotFoundError(f"no such file: {scene_path}")
     try:
@@ -226,6 +238,7 @@ def import_t4_scene(
         vehicle_type=vehicle_type,
         minimum_turning_radius_m=minimum_turning_radius_m,
         described=described,
+        by_place=by_place,
     )
 
     output = Path(output_dir).expanduser().resolve()
@@ -250,6 +263,7 @@ def import_t4_scene(
                 "scene_id": metadata.scene_id,
                 "recording_id": metadata.recording_id,
                 "tags": list(metadata.tags or ()),
+                "perception_mode": mode,
                 "start_row": window.first,
                 "num_rows": window.last - window.first + 1,
                 "start_time_ns": int(scene.timestamps_ns[window.first]),
@@ -511,6 +525,7 @@ def _document(
     vehicle_type: str,
     minimum_turning_radius_m: Optional[float],
     described: Optional["VehicleInfo"],
+    by_place: bool,
 ) -> "ScenarioDocument":
     from .models import (  # noqa: PLC0415
         ActionNode,
@@ -561,16 +576,47 @@ def _document(
             f"collided with like any other: {', '.join(ignored)}"
         )
 
-    controller = _signals(scene, lanelet_map, window, notes)
+    controller = _signals(scene, lanelet_map, window, notes, whole=by_place)
+    replay: dict[str, Any] = {
+        "path": RECORDING_FILE,
+        "start_time_s": round(window.start_s, 3),
+        "include_pedestrians": True,
+        # A road user unseen for a few frames is still there.
+        "max_gap_s": max(1.0, round(1.5 * recording.step_s, 3)),
+    }
+    over = ConditionNode(
+        id="recorded_time_over",
+        type="elapsed_time",
+        params={"duration_seconds": round(window.duration_s, 2)},
+    )
+    if by_place:
+        # How long the recording takes is the ego's doing: the replay's own end
+        # is what the run waits for.
+        replay["end_time_s"] = round(window.start_s + window.duration_s, 3)
+        replay["follow"] = "ego"
+        if controller is not None:
+            replay["signal_controller"] = SIGNALS
+        over = ConditionNode(
+            id="recording_over",
+            type="action_state",
+            params={"action": "recorded_traffic", "state": "completeState"},
+        )
     document = ScenarioDocument(
         id=document_id or _snake_case(name),
         title=name,
         description=(
             f"Recorded scene {name}, {window.duration_s:.1f} s from "
-            f"{window.start_s:.1f} s into it.  Its road users are replayed on its "
-            "clock: they do not react to the ego."
+            f"{window.start_s:.1f} s into it.  Its road users are replayed "
+            + (
+                "by where the ego is on the recorded drive"
+                if by_place
+                else "on its clock"
+            )
+            + ": they do not react to the ego."
         ),
-        timeout_seconds=round(2.0 * window.duration_s, 2),
+        timeout_seconds=round(
+            (_BY_PLACE_TIMEOUT if by_place else 2.0) * window.duration_s, 2
+        ),
         map=MapRef(
             group="",
             name=_camel_case(name),
@@ -607,25 +653,13 @@ def _document(
                 type="replay_traffic",
                 title="Recorded road users",
                 phase="init",
-                params={
-                    "path": RECORDING_FILE,
-                    "start_time_s": round(window.start_s, 3),
-                    "include_pedestrians": True,
-                    # A road user unseen for a few frames is still there.
-                    "max_gap_s": max(1.0, round(1.5 * recording.step_s, 3)),
-                },
+                params=replay,
             )
         ],
         parameters=_bounds(recording),
         assertions=Assertions(
             **{
-                "pass": [
-                    ConditionNode(
-                        id="recorded_time_over",
-                        type="elapsed_time",
-                        params={"duration_seconds": round(window.duration_s, 2)},
-                    )
-                ],
+                "pass": [over],
                 "fail": [ConditionNode(id="ego_collision", type="collision")],
             }
         ),
@@ -851,6 +885,8 @@ def _signals(
     lanelet_map: "lanelet2.core.LaneletMap",
     window: _Window,
     notes: list[str],
+    *,
+    whole: bool,
 ) -> "Optional[SignalControllerRef]":
     """The recorded lights, as a controller's phases: one from the start, which
     states every light, and one at each time some change, which states those.
@@ -858,6 +894,9 @@ def _signals(
     A light not seen for a while keeps what it last showed, and before it is
     first seen shows what it then does.  One the recording never saw is off:
     left alone, the simulator would cycle it.
+
+    With *whole* every phase states every light: a replay that skips ahead
+    passes phases, and a passed phase sets no light.
     """
     from .models import (  # noqa: PLC0415
         SignalControllerRef,
@@ -890,7 +929,9 @@ def _signals(
     times = np.asarray(scene.timestamps_ns, dtype=np.int64)
     for row in sorted(changes):
         at = float(times[row] - times[window.first]) * 1e-9
-        states.append((at, changes[row]))
+        states.append(
+            (at, {**states[-1][1], **changes[row]} if whole else changes[row])
+        )
     ends = [at for at, _ in states[1:]] + [states[-1][0] + _LAST_PHASE_S]
     return SignalControllerRef(
         name=SIGNALS,

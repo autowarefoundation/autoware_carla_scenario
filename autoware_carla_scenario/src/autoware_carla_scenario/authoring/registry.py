@@ -2138,12 +2138,69 @@ register_action_spec(
                     "interval; about 1.5 times it leaves a margin for jitter."
                 ),
             ),
+            FieldSpec(
+                name="end_time_s",
+                label="End at",
+                kind="number",
+                exclusive_minimum=0.0,
+                default=None,
+                required=False,
+                unit="s",
+                help=(
+                    "How far into the recording the replay ends.  Empty: at "
+                    "the recording's end."
+                ),
+            ),
+            FieldSpec(
+                name="follow",
+                label="Goes with",
+                kind="select",
+                default="clock",
+                options=(
+                    SelectOption("clock", "The clock"),
+                    SelectOption("ego", "The ego's place along the recorded drive"),
+                ),
+                help=(
+                    "The clock plays the recording at the simulation's pace, "
+                    "whatever the ego does.  The ego's place shows what the "
+                    "recorded ego met where the ego now is: it waits for a "
+                    "slower ego and skips ahead with a faster one.  That needs "
+                    "a T4Scene with the recorded ego."
+                ),
+            ),
+            FieldSpec(
+                name="standstill_s",
+                label="Runs on after standing",
+                kind="number",
+                minimum=0.0,
+                default=5.0,
+                unit="s",
+                help=(
+                    "Going with the ego's place: once the ego has stood still "
+                    "this long the recording runs on by the clock until it "
+                    "moves, so the ego and a road user do not wait for each "
+                    "other for ever."
+                ),
+            ),
+            FieldSpec(
+                name="signal_controller",
+                label="Recorded lights",
+                kind="signal_controller",
+                default=None,
+                required=False,
+                help=(
+                    "The signal controller that plays the recording's traffic "
+                    "lights, kept in step with the replay when it goes with "
+                    "the ego's place.  A phase the recording skips sets no "
+                    "light, so each should state every light.  Empty: none."
+                ),
+            ),
         ),
         description=(
             "Replays every road user of a recorded scene but its ego -- a "
             "T4Scene or a T4 dataset -- placing each where the recording has "
             "it, every tick, from when the card fires.  Run on the map the "
-            "scene was recorded on.  Runs until the recording ends."
+            "scene was recorded on.  Runs until the recording ends, or *End at*."
         ),
     )
 )

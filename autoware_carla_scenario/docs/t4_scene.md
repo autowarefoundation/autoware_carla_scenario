@@ -213,20 +213,17 @@ uv run python -m autoware_carla_scenario.authoring.preview scenarios/drive/docum
 | The ego's shape | `specified_vehicle`. The vehicle it *runs* as is `--vehicle-type` |
 | `--vehicle-info` (not the scene) | `specified_vehicle`'s `wheel_tread_m` and `minimum_turning_radius_m`, [below](#how-tight-the-ego-turns) |
 | The goal, else the end of the route, else the last pose | The ego's goal |
-| The other road users | A [replay](trajectory.md) of them, pedestrians included. They keep to the recording's clock and do not react to the ego |
+| The other road users | A [replay](trajectory.md) of them, pedestrians included. They do not react to the ego. They keep to the recording's clock, or, for a `reproducer` case, [to the ego's place](#by-the-clock-or-by-the-egos-place) |
 | The traffic lights | One signal controller, `recorded_signals`, with a phase at each recorded change. A light unseen for a while keeps its state; one never seen is off |
 | The map | The run's map. Its OpenDRIVE is [generated](maps.md#a-map-with-only-a-lanelet2-file) from it |
 
 Some of it is not carried over, and the command says so where it applies:
 
 * **The verdict.** A T4Scene says what happened, not what was right. The
-  document passes when the recorded time is over and fails on a collision. Judge
+  document passes when the recording is over and fails on a collision. Judge
   tags (`label:`, `difficulty:`, `ignored_track_id:`, ...) are kept in
   `source.json`. To have the run judged by them, [take it
   back](#a-run-back-beside-its-recording).
-* **Frames by place.** A case of a list with `"perception_mode": "reproducer"`
-  shows the recorded frame nearest the ego, not the one due by the clock. The
-  replay keeps to the clock, so such a case is refused.
 * **Lamps.** A CARLA light shows one colour. A green arrow is green to the
   lanes that go its way.
 * **How tight the ego turns**, which a T4Scene does not say and the STL driver
@@ -235,6 +232,22 @@ Some of it is not carried over, and the command says so where it applies:
 What the other road users may do, which the STL driver plans against, is the
 published figures the Scenario Editor's starter uses, and for a pedestrian the
 fastest the scene has one walk. Change the document's parameters to change them.
+
+#### By the clock or by the ego's place
+
+A case of a list may name a `perception_mode`, as a T4 devkit's closed loop does:
+
+* `replayer`, or none: the recording plays by the clock. The run is over after
+  the recorded time, and times out after twice it.
+* `reproducer`: the recording plays by [how far along the recorded
+  drive](trajectory.md#by-the-egos-place) the ego has come, lights included. The
+  run is over when the recording is, and times out after three times the
+  recorded time, as the devkit's does.
+
+The `reproducer` differs from the devkit's once the ego stands still where the
+recorded one drove on. The devkit puts the ego back on the recording after 100
+ticks. Here the ego is never moved: after 5 s the recording runs on by the clock
+until the ego moves (the replay's `standstill_s`).
 
 #### How tight the ego turns
 
@@ -294,10 +307,14 @@ The others are the run's:
 
 It has no traffic lights and no route. The run's own verdict is the tag
 `simulator_result:` `passed`, `failure` or, for an invalid run, `error`. A run
-that ended early covers fewer rows. `report.json` says what became of each run.
+that ended early covers fewer rows. One that took longer than the recording, as a
+`reproducer` case may, is cut at the recording's last row: `rows_left_out` in
+`report.json` says by how many, and its `simulator_result:` is still of the whole
+run. `report.json` says what became of each run.
 
 A run is refused when it is not of these rows of this Scene (its ego starts over
-0.5 m off, or its replayed road users are as far from the recorded ones), when it
+0.5 m off, or its replayed road users are as far from the recorded ones, which is
+not asked of a `reproducer` case), when it
 started after the Scene's episode, or when the dataset has a run of the Scene
 already.
 

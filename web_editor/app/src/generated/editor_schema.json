@@ -4382,6 +4382,75 @@
           "minimum": null,
           "exclusive_minimum": 0.0,
           "maximum": null
+        },
+        {
+          "name": "end_time_s",
+          "label": "End at",
+          "kind": "number",
+          "default": null,
+          "options": [],
+          "unit": "s",
+          "help": "How far into the recording the replay ends.  Empty: at the recording's end.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": 0.0,
+          "maximum": null
+        },
+        {
+          "name": "follow",
+          "label": "Goes with",
+          "kind": "select",
+          "default": "clock",
+          "options": [
+            {
+              "value": "clock",
+              "label": "The clock"
+            },
+            {
+              "value": "ego",
+              "label": "The ego's place along the recorded drive"
+            }
+          ],
+          "unit": "",
+          "help": "The clock plays the recording at the simulation's pace, whatever the ego does.  The ego's place shows what the recorded ego met where the ego now is: it waits for a slower ego and skips ahead with a faster one.  That needs a T4Scene with the recorded ego.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "standstill_s",
+          "label": "Runs on after standing",
+          "kind": "number",
+          "default": 5.0,
+          "options": [],
+          "unit": "s",
+          "help": "Going with the ego's place: once the ego has stood still this long the recording runs on by the clock until it moves, so the ego and a road user do not wait for each other for ever.",
+          "required": true,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": 0.0,
+          "exclusive_minimum": null,
+          "maximum": null
+        },
+        {
+          "name": "signal_controller",
+          "label": "Recorded lights",
+          "kind": "signal_controller",
+          "default": null,
+          "options": [],
+          "unit": "",
+          "help": "The signal controller that plays the recording's traffic lights, kept in step with the replay when it goes with the ego's place.  A phase the recording skips sets no light, so each should state every light.  Empty: none.",
+          "required": false,
+          "place": "watched",
+          "item_fields": [],
+          "minimum": null,
+          "exclusive_minimum": null,
+          "maximum": null
         }
       ],
       "scope": "environment",
@@ -4393,7 +4462,7 @@
       "actor_optional": false,
       "default_phase": "pre_tick",
       "vertex_conditions": false,
-      "description": "Replays every road user of a recorded scene but its ego -- a T4Scene or a T4 dataset -- placing each where the recording has it, every tick, from when the card fires.  Run on the map the scene was recorded on.  Runs until the recording ends.",
+      "description": "Replays every road user of a recorded scene but its ego -- a T4Scene or a T4 dataset -- placing each where the recording has it, every tick, from when the card fires.  Run on the map the scene was recorded on.  Runs until the recording ends, or *End at*.",
       "actor_required": false
     },
     {

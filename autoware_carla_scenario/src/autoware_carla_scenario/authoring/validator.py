@@ -5618,6 +5618,17 @@ def _check_signal_uses(
                 ),
                 node.id,
             )
+    for index, action in enumerate(document.actions):
+        if action.type != "replay_traffic":
+            continue
+        name = str(action.params.get("signal_controller") or "").strip()
+        if name and name not in by_name:
+            out.error(
+                f"actions[{index}].signal_controller",
+                f"No signal controller named {name!r} is declared "
+                "under map.traffic_signal_controllers.",
+                action.id,
+            )
 
 
 def signal_controller_nodes(
