@@ -583,6 +583,9 @@ struct OncomingRun {
     nearest: f64,
     /// Whether the ego stopped for the truck (`oncoming_yielding_to`).
     yielded: bool,
+    /// How many steps `safe_headway` had a vehicle to follow (its slack
+    /// short of `limits.saturation_m`): the truck, the only one there.
+    followed: usize,
     fallbacks: usize,
     final_x: f64,
 }
@@ -597,8 +600,12 @@ fn right_turn_route(s: f64) -> ([f64; 2], f64) {
 /// [`turn_with_a_cyclist`] under a 10 km/h cap, from 40 m short of it at
 /// 6 m/s, across a truck [`TRUCK_SIZE`] coming the other way, `start_m`
 /// along its lane from where the junction starts, going straight on in the
-/// oncoming lane 3.5 m right of the ego's at 8 m/s, never giving way.
-fn turn_across_a_truck(start_m: f64) -> OncomingRun {
+/// oncoming lane 3.5 m right of the ego's at 8 m/s, never giving way. With
+/// `bend`, that lane comes in round a bend: beyond 30 m past where the
+/// junction starts it curves away to the right on a `bend` m radius, over
+/// 30 degrees, so that coming round it the truck heads in towards the ego's
+/// route ahead, as an S-curved oncoming lane does.
+fn turn_across_a_truck(start_m: f64, bend: Option<f64>) -> OncomingRun {
     let mut config = common::ego_config();
     config.turning.speed_mps = Some(2.778);
     config.driving_side = Some("left".to_string());
@@ -612,12 +619,26 @@ fn turn_across_a_truck(start_m: f64) -> OncomingRun {
     world.stop_line_x = 1e6;
     let (entry_x, exit_x) = (60.0, 80.0);
     let truck_speed = 8.0;
-    let on_way = |m: f64| [entry_x + m, -3.5];
-    let truck_yaw = std::f64::consts::PI;
+    // Where the truck is `m` along its lane from where the junction
+    // starts, and its heading, driving it towards the junction.
+    let on_way = |m: f64| -> ([f64; 2], f64) {
+        let straight_m = 30.0;
+        let Some(radius) = bend.filter(|_| m > straight_m) else {
+            return ([entry_x + m, -3.5], std::f64::consts::PI);
+        };
+        let top = 30f64.to_radians();
+        let turned = ((m - straight_m) / radius).min(top);
+        let past = (m - straight_m - radius * turned).max(0.0);
+        let (sin, cos) = turned.sin_cos();
+        let x = entry_x + straight_m + radius * sin + past * cos;
+        let y = -3.5 - radius * (1.0 - cos) - past * sin;
+        ([x, y], std::f64::consts::PI - turned)
+    };
     let mut truck_m = start_m;
     let mut run = OncomingRun {
         nearest: f64::INFINITY,
         yielded: false,
+        followed: 0,
         fallbacks: 0,
         final_x: 0.0,
     };
@@ -641,17 +662,21 @@ fn turn_across_a_truck(start_m: f64) -> OncomingRun {
             input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
             input.junction_exit_m = Some(exit_x - world.x);
         }
-        let at = to_local(on_way(truck_m));
+        let (xy, truck_yaw) = on_way(truck_m);
+        let at = to_local(xy);
+        let v = [truck_speed * truck_yaw.cos(), truck_speed * truck_yaw.sin()];
         input.actors = vec![Actor {
             pose: Pose::from_xyz_yaw(at[0], at[1], 0.0, truck_yaw - heading),
-            velocity_mps: [-cos * truck_speed, sin * truck_speed, 0.0],
+            velocity_mps: [cos * v[0] + sin * v[1], -sin * v[0] + cos * v[1], 0.0],
             size_m: TRUCK_SIZE,
             heading_unknown: false,
             pedestrian: false,
             two_wheeler: false,
             static_object: false,
         }];
-        input.actor_lanes = vec![vec![vec![at, to_local(on_way(truck_m - 300.0))]]];
+        input.actor_lanes = vec![vec![(0..=300)
+            .map(|k| to_local(on_way(truck_m - k as f64).0))
+            .collect()]];
         let output = driver.step(&input);
         if output.scalar("stl_fallback") == Some(1.0) {
             run.fallbacks += 1;
@@ -659,6 +684,12 @@ fn turn_across_a_truck(start_m: f64) -> OncomingRun {
         run.yielded |= output
             .scalar("oncoming_yielding_to")
             .is_some_and(|n| n > 0.0);
+        if output
+            .scalar("min_headway_slack_m")
+            .is_some_and(|m| m < limits.saturation_m)
+        {
+            run.followed += 1;
+        }
         let dt = (output.trajectory[0].timestamp_us - world.time_us) as f64 * 1e-6;
         world.advance(&output);
         truck_m -= truck_speed * dt;
@@ -673,9 +704,10 @@ fn turn_across_a_truck(start_m: f64) -> OncomingRun {
             speed: world.speed,
             size: [limits.ego_length_m, limits.ego_width_m],
         };
+        let (xy, yaw) = on_way(truck_m);
         let truck = Vehicle {
-            xy: on_way(truck_m),
-            yaw: truck_yaw,
+            xy,
+            yaw,
             speed: truck_speed,
             size: TRUCK_SIZE,
         };
@@ -695,8 +727,28 @@ const TRUCK_SIZE: [f64; 2] = [8.2, 2.5];
 #[test]
 fn stands_clear_of_a_long_truck_coming_the_other_way_at_a_turn_across_it() {
     for start_m in [130.0, 150.0] {
-        let run = turn_across_a_truck(start_m);
+        let run = turn_across_a_truck(start_m, None);
         let case = format!("truck from {start_m} m: {run:?}");
+        assert!(run.yielded, "never yielded to the truck: {case}");
+        assert!(run.nearest > 0.0, "ran into the truck: {case}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {case}");
+        assert!(run.final_x > 90.0, "stuck: {case}");
+    }
+}
+
+/// The truck of [`turn_across_a_truck`] following a vehicle ahead in the
+/// ego's lane would be a misread: it is coming the other way. Whether its
+/// lane runs straight on past the junction or comes round a bend that heads
+/// it in towards the ego's route -- its front within the lane's capture half
+/// width of the route, ahead -- `safe_headway` never takes it for the
+/// vehicle ahead. (It did: it kept a following distance behind it as
+/// behind one standing there.)
+#[test]
+fn a_truck_coming_the_other_way_round_a_bend_is_not_followed() {
+    for bend in [None, Some(25.0)] {
+        let run = turn_across_a_truck(130.0, bend);
+        let case = format!("bend {bend:?}: {run:?}");
+        assert_eq!(run.followed, 0, "followed the oncoming truck: {case}");
         assert!(run.yielded, "never yielded to the truck: {case}");
         assert!(run.nearest > 0.0, "ran into the truck: {case}");
         assert_eq!(run.fallbacks, 0, "needed the emergency plan: {case}");

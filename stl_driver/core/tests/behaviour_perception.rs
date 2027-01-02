@@ -249,6 +249,42 @@ fn a_vehicle_behind_us_is_not_the_lead() {
         .all(|s| s.is_infinite()));
 }
 
+/// A truck 8.2 m by 2.5 m, centred 2.5 m right of the route 30 m ahead,
+/// headed `yaw` and moving along its heading at `speed`: at 20 degrees off
+/// the route its front reaches within the lane's capture half width of it,
+/// as an oncoming lane that bends in towards the ego's route does.
+fn skewed_truck(yaw: f64, speed: f64) -> Actor {
+    Actor {
+        velocity_mps: [speed * yaw.cos(), speed * yaw.sin(), 0.0],
+        ..actor(30.0, -2.5, yaw, 0.0, 8.2, 2.5)
+    }
+}
+
+#[test]
+fn a_vehicle_coming_the_other_way_into_our_lane_is_not_the_lead() {
+    // Coming down the route (heading 160 degrees) at 5 m/s, its front
+    // within the capture half width: not a vehicle to keep a following
+    // distance behind -- `collision_free` and the oncoming yield keep clear.
+    let towards = 160f64.to_radians();
+    let oncoming = forecast(&[skewed_truck(towards, 5.0)]);
+    assert!(
+        oncoming.lead_station_m.iter().all(|s| s.is_infinite()),
+        "{:?}",
+        oncoming.lead_station_m
+    );
+    // Its discs are still forecast, for `collision_free`.
+    assert!(!oncoming.radii.is_empty());
+    // The same box standing there, or creeping no faster than a pedestrian
+    // walks, is in the way: it is followed.
+    for speed in [0.0, 0.3] {
+        let standing = forecast(&[skewed_truck(towards, speed)]);
+        assert!(standing.lead_station_m[0].is_finite(), "at {speed} m/s");
+    }
+    // And one going our way, its front as far in, is the lead.
+    let along = forecast(&[skewed_truck(-towards + std::f64::consts::PI, 5.0)]);
+    assert!(along.lead_station_m[0].is_finite());
+}
+
 #[test]
 fn the_nearest_of_several_in_lane_vehicles_wins() {
     let f = forecast(&[car(60.0, 0.0), car(25.0, 0.0), car(40.0, 0.0)]);
