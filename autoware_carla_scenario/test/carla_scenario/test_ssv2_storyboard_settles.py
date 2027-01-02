@@ -24,12 +24,14 @@ from __future__ import annotations
 import copy
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pytest
 import yaml
 
+from autoware_carla_scenario.authoring.persistence import dump_document_yaml
 from autoware_carla_scenario.ssv2 import Conversion, MapFiles, convert_source, read_text
 
 _TEST = Path(__file__).resolve().parents[1]
@@ -1683,3 +1685,152 @@ def test_the_reads_of_a_check_are_its_element_s(
     assert last[("maneuver", "s::a1::g1::g1")] == set()
     assert last[("event", "C2")] == {("flag", "flag")}
     assert all(len(key) == 2 for key in last)
+
+
+# ---------------------------------------------------------------- too large
+
+
+def _waits(tree: Tree) -> list[list[Tree]]:
+    """The conditions of each condition group of *tree*'s events, in place."""
+    out = []
+    for story in tree["OpenSCENARIO"]["Storyboard"]["Story"]:
+        for act in story["Act"]:
+            for group in act["ManeuverGroup"]:
+                for maneuver in group["Maneuver"]:
+                    for event in maneuver["Event"]:
+                        for g in event["StartTrigger"]["ConditionGroup"]:
+                            out.append(g["Condition"])
+    return out
+
+
+def _waiting(c: Tree) -> bool:
+    value = c.get("ByValueCondition", {})
+    return "StoryboardElementStateCondition" in value or "ParameterCondition" in value
+
+
+def widened(tree: Tree, width: int) -> Tree:
+    """*tree*, each condition on a check or a flag *width* times over: the
+    trigger that waits on it is *width* times as large written out."""
+    for conditions in _waits(tree):
+        conditions[:] = [
+            copy.deepcopy(c)
+            for c in conditions
+            for _ in range(width if _waiting(c) else 1)
+        ]
+    return tree
+
+
+def on_edge(tree: Tree, edge: str) -> Tree:
+    """*tree*, each condition on a check or a flag on its *edge*."""
+    for conditions in _waits(tree):
+        for c in conditions:
+            if _waiting(c):
+                c["conditionEdge"] = edge
+    return tree
+
+
+def _then_exit(tree: Tree) -> Tree:
+    """*tree* with R ending the run with success instead of setting a speed."""
+    for story in tree["OpenSCENARIO"]["Storyboard"]["Story"]:
+        for act in story["Act"]:
+            for group in act["ManeuverGroup"]:
+                for maneuver in group["Maneuver"]:
+                    for event in maneuver["Event"]:
+                        if event["name"] == "R":
+                            event["Action"] = [_exit("exitSuccess")]
+    return tree
+
+
+def _stopped_by_c0(tree: Tree) -> Tree:
+    """*tree*, whose storyboard stops once check c0 is done."""
+    tree["OpenSCENARIO"]["Storyboard"]["StopTrigger"] = _trigger(
+        [_state("c0", "event")]
+    )
+    return tree
+
+
+@pytest.mark.parametrize(
+    "build, said",
+    [
+        # Five conditions on each next check: five times as large a link,
+        # 4.9 million conditions in R's trigger.
+        (
+            lambda: widened(forward_checks(8), 5),
+            "error ['Event[R]', 'Action[r]']: left out: a trigger written out as "
+            "4882811 conditions, more than 500000",
+        ),
+        # Three conditions on each next check's rising or falling edge:
+        # twelve times as large a link.
+        (
+            lambda: widened(on_edge(forward_checks(5), "risingOrFalling"), 3),
+            "error ['Event[R]', 'Action[r]']: left out: a trigger written out as "
+            "12215386 conditions, more than 500000",
+        ),
+        (
+            lambda: _then_exit(
+                widened(on_edge(forward_checks(5), "risingOrFalling"), 3)
+            ),
+            "error ['Event[R]', 'Action[]']: left out: a trigger written out as "
+            "12215386 conditions, more than 500000",
+        ),
+        (
+            lambda: _stopped_by_c0(widened(forward_checks(8), 5)),
+            "error ['Storyboard', 'StopTrigger']: the storyboard's stop trigger is "
+            "left out: written out as 666178385 conditions, more than 500000",
+        ),
+    ],
+)
+def test_a_trigger_too_large_to_write_is_left_out_in_time(
+    build: Callable[[], Tree], said: str
+) -> None:
+    # The depth guard carries these, but the document writes a shared
+    # condition out wherever it is: writing it ran out of memory (a
+    # MemoryError, or a PanicException in pydantic's dump), or took the
+    # machine's (#4702).
+    tree = build()
+    _convert(later_act())  # the map, read once for the process
+    tracemalloc.start()
+    start = time.perf_counter()
+    try:
+        lines = _summary(_convert(tree))
+        seconds = time.perf_counter() - start
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert seconds < 10, seconds
+    assert peak < 300e6, peak
+    assert said in lines, lines
+    assert not any(line.startswith(("npc_r:", "pass: sticky")) for line in lines)
+
+
+def _written(trigger: Any) -> int:
+    return 1 + sum(_written(c) for c in trigger.children)
+
+
+def test_a_trigger_up_to_the_limit_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two conditions on each next check: R's trigger is 2045 conditions
+    # written out.  At that limit it is written as it was; one below, it is
+    # left out.
+    tree = widened(forward_checks(8), 2)
+    before = _convert(tree)
+    (r,) = [a for a in before.document.actions if a.id == "npc_r"]
+    written = _written(r.trigger)
+    assert written == 2045
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST", written)
+    at = _convert(tree)
+    assert dump_document_yaml(at.document) == dump_document_yaml(before.document)
+    assert _summary(at) == _summary(before)
+    monkeypatch.setattr(convert, "_LARGEST", written - 1)
+    said = _summary(_convert(tree))
+    assert not any(line.startswith("npc_r:") for line in said)
+    assert any(line.endswith(f"conditions, more than {written - 1}") for line in said)
+
+
+def test_a_trigger_s_size_counts_what_it_shares_each_time() -> None:
+    convert = _converter()
+    node = convert._node("elapsed_time", rule="greater_than", duration_seconds=1.0)
+    for _ in range(100):
+        node = convert._node("all", [node, node])
+    # Each node is visited once: 2**101 - 1 of them as a tree.
+    assert convert._size(node) == 2**101 - 1

@@ -1,5 +1,24 @@
 # Migrating
 
+## An ssv2 trigger too large to write is left out
+
+A condition an ssv2 trigger repeats -- on both its edges, or waited on twice
+in one condition group -- is written out in the document wherever it is, so
+a chain of checks or flags that waits on each link so can double its trigger
+or more a link, well within the depth the import carries. Writing such a
+document ran out of memory (a `MemoryError`, or a `PanicException` from
+pydantic), or took minutes and gigabytes. An action, an `exitSuccess` or
+`exitFailure`, or the storyboard's stop trigger whose trigger would be
+written out as more than 500 000 conditions is now left out with an error
+instead (`left out: a trigger written out as 4882811 conditions, more than
+500000`), in a second (#4702). No storyboard of the tests comes near it: the
+largest writes 9 conditions.
+
+What to do:
+
+- **Shorten the chain** an action's trigger is left out for: wait on each
+  link once, on one edge, or on a time.
+
 ## A junction loop is no `u_turn`; a U-turn prefers the road's own other way
 
 A path through a junction is a `u_turn` now only when its heading turns by
