@@ -3152,7 +3152,14 @@ drives on.</p>
 <li><strong>Change…</strong> (Scenario inspector) loads your own <code>.osm</code> and <code>.xodr</code> (or a URL
   to each). Choose the map's <code>map_projector_info.yaml</code> with them, if it has one;
   from a URL it is read from beside the <code>.osm</code>. The files are kept in the browser's IndexedDB, so the draft finds
-  them again; dropping them on the window works too.</li>
+  them again; dropping them on the window works too. A map loaded without its
+  <code>.xodr</code> is drawn, but the preview cannot run on it: add the <code>.xodr</code> later in
+  the same ways, or with the preview's <strong>Add its .xodr…</strong>. When the document
+  names the sample map, the preview offers to go back to it, and the draft is
+  back on it the next time the editor opens.</li>
+<li>Lanelet ids belong to one map. When the document names the sample map and
+  another is drawn, the inspector says so, as the same ids can be other roads
+  there; <strong>Validate</strong> warns of an ego goal with no route from its spawn.</li>
 </ul>
 <p>The map the editor draws is only for picking places. What a run uses is the
 document's <code>map</code> block (<code>group</code>, <code>name</code>, <code>lanelet2_path</code>, <code>xodr_path</code>), edited
@@ -3548,7 +3555,7 @@ ships one of its own, <code>conf/map/&lt;id&gt;_map.yaml</code>, and is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 11:31:18 UTC"><span class="timeago" datetime="2026-12-31T11:31:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 11:31:18 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 11:33:38 UTC"><span class="timeago" datetime="2027-01-02T11:33:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 11:33:38 UTC">2027-01-02</span>
   </span>
 
     
