@@ -104,3 +104,32 @@ describe("opening another draft", () => {
     expect(previewStore.get()).toMatchObject({ status: "ready", outcome, stale: false });
   });
 });
+
+describe("a map loaded without its OpenDRIVE", () => {
+  it("runs the preview once the map has one", async () => {
+    draft("A");
+    const bare = { ...map, xodr: null };
+    app.set({ map: bare });
+    await preview.open();
+    expect(previewStore.get().status).toBe("error");
+    expect(previewStore.get().message).toContain(".xodr");
+
+    preview.mapChanged(bare);
+    expect(runs).toHaveLength(0);
+    app.set({ map });
+    preview.mapChanged(map);
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    runs[0](outcome);
+    await vi.waitFor(() => expect(previewStore.get().status).toBe("ready"));
+  });
+
+  it("does not run once the preview was closed", async () => {
+    draft("A");
+    app.set({ map: { ...map, xodr: null } });
+    await preview.open();
+    preview.close();
+    app.set({ map });
+    preview.mapChanged(map);
+    expect(runs).toHaveLength(0);
+  });
+});

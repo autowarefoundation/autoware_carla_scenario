@@ -3,7 +3,7 @@ import { agentStore, restorePairing } from "../agent/bridge";
 import { changeStore } from "../agent/changes";
 import { githubStore } from "../github/session";
 import { PROJECTOR_FILE } from "../map/coords";
-import { BUILTIN_MAPS, deleteUserMap, listUserMaps, saveUserMap } from "../map/maps";
+import { BUILTIN_MAPS, deleteUserMap, listUserMaps, type UserMap } from "../map/maps";
 import { preview } from "../preview/controller";
 import { firstOfEachName, isOpenScenario } from "../ssv2/files";
 import { importSsv2 } from "../ssv2/import";
@@ -30,6 +30,7 @@ import { Dialog } from "./Dialog";
 import { GitHubButton, GitHubDialog } from "./GitHub";
 import { Inspector } from "./Inspector";
 import { MapPanel } from "./MapPanel";
+import { addXodr, applyMapFiles, pickFiles, waitForMap } from "./mapFiles";
 import { PreviewStage, PreviewStatus } from "./Preview";
 import { Ssv2ReportDialog, Ssv2Status } from "./Ssv2Report";
 import { Timeline } from "./Timeline";
@@ -42,17 +43,6 @@ function download(name: string, text: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = accept;
-    input.multiple = multiple;
-    input.onchange = () => resolve([...(input.files ?? [])]);
-    input.click();
-  });
 }
 
 /** The files of a folder the user chooses, in its subfolders too. */
@@ -110,40 +100,8 @@ async function importFiles(files: File[]) {
     await importSsv2(ssv2);
   }
   if (mapped) return;
-  if (files.length && !texts.length)
+  if (files.length && !texts.length && !(await addXodr(files)))
     toast("Drop a map's .osm together with its other files", "error");
-}
-
-/** Resolve once the map being loaded is loaded (or failed to). */
-async function waitForMap(): Promise<void> {
-  while (app.get().mapStatus) await new Promise((r) => setTimeout(r, 100));
-}
-
-/** Use the map among *files*: its .osm, with the .xodr and the
- *  map_projector_info.yaml when they are there. False without an .osm. */
-async function applyMapFiles(files: File[]): Promise<boolean> {
-  const osm = files.find((f) => /\.osm(\.gz)?$/i.test(f.name));
-  if (!osm) return false;
-  const xodr = files.find((f) => /\.xodr(\.gz)?$/i.test(f.name)) ?? null;
-  const projector = files.find((f) => f.name === PROJECTOR_FILE);
-  let key: string;
-  try {
-    key = await saveUserMap(
-      osm.name.replace(/\.gz$/, ""),
-      osm,
-      xodr,
-      undefined,
-      projector ? await projector.text() : null,
-    );
-  } catch (e) {
-    toast(`${osm.name} could not be stored: ${e instanceof Error ? e.message : e}`, "error");
-    return true;
-  }
-  setDraftMap({ kind: "user", key });
-  toast(
-    `Using ${osm.name}${xodr ? ` + ${xodr.name}` : " (no .xodr: CARLA coordinates without its offset, and no preview)"}`,
-  );
-  return true;
 }
 
 function Header() {
@@ -338,7 +296,7 @@ function DraftsDialog() {
 }
 
 function MapDialog() {
-  const [users, setUsers] = useState<{ key: string; name: string; savedAt: string }[]>([]);
+  const [users, setUsers] = useState<UserMap[]>([]);
   const [osmUrl, setOsmUrl] = useState("");
   const [xodrUrl, setXodrUrl] = useState("");
   const refresh = () => listUserMaps().then(setUsers);
@@ -373,7 +331,7 @@ function MapDialog() {
         class="primary"
         onClick={async () => {
           const files = await pickFiles(".osm,.xodr,.gz,.yaml", true);
-          if (!(await applyMapFiles(files))) {
+          if (!(await applyMapFiles(files)) && !(await addXodr(files))) {
             toast("Choose a .osm (and its .xodr)", "error");
             return;
           }
@@ -393,7 +351,11 @@ function MapDialog() {
                 close();
               }}
             >
-              {u.name} <span class="muted small">· {new Date(u.savedAt).toLocaleString()}</span>
+              {u.name}{" "}
+              <span class="muted small">
+                · {new Date(u.savedAt).toLocaleString()}
+                {u.hasXodr ? "" : " · no .xodr"}
+              </span>
             </button>
             <button type="button" class="danger" onClick={() => deleteUserMap(u.key).then(refresh)}>
               Forget

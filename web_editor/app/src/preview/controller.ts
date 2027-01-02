@@ -15,6 +15,9 @@ class Controller {
   private ranDoc: ScenarioDocument | null = null;
   private ranMap: string | null = null;
   private generation = 0;
+  /** The run asked for could not start without a map, or without its
+   *  OpenDRIVE: it starts once the map has it. */
+  private waitingForMap = false;
 
   /** The worker's client, started if it is not yet: the scenario_simulator_v2
    *  import (ssv2/import.ts) converts in the same Python. */
@@ -41,6 +44,7 @@ class Controller {
   /** Run the current document on the current map. */
   async run(): Promise<void> {
     const { map, doc } = app.get();
+    this.waitingForMap = !map?.xodr;
     if (!map || !doc) {
       previewStore.set({ status: "error", message: "Load a map first: the preview runs on it." });
       return;
@@ -48,7 +52,7 @@ class Controller {
     if (!map.xodr) {
       previewStore.set({
         status: "error",
-        message: "The preview needs the map's OpenDRIVE (.xodr) too: load it with the .osm.",
+        message: `The preview needs the map's OpenDRIVE (.xodr) too: ${map.name} was loaded without it.`,
       });
       return;
     }
@@ -107,6 +111,10 @@ class Controller {
   }
 
   mapChanged(map: LoadedMap | null): void {
+    if (this.waitingForMap && map?.xodr) {
+      void this.run();
+      return;
+    }
     if (this.ranMap && map && sourceKey(map.source) !== this.ranMap)
       previewStore.set({ stale: true });
   }
@@ -116,12 +124,14 @@ class Controller {
    *  would lose the warm Python runtime); its outcome is dropped. */
   forget(): void {
     this.generation++;
+    this.waitingForMap = false;
     this.ranDoc = null;
     this.ranMap = null;
     previewStore.set({ status: "idle", message: null, outcome: null, stale: false });
   }
 
   close(): void {
+    this.waitingForMap = false;
     // A run in progress goes on in the worker; its outcome is dropped.
     this.generation++;
     if (previewStore.get().status === "running")

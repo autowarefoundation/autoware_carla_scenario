@@ -77,6 +77,20 @@ export function builtinFor(docMap: Record<string, any> | undefined): BuiltinMap 
   return null;
 }
 
+/** The site's map whose lanelet ids the document's are, when *map*, the one
+ *  drawn, is another: the same ids are then other roads there. Null when the
+ *  drawn map is the named one, or a copy of it by its file name, and when the
+ *  document names no map of the site's. */
+export function otherThanNamed(
+  docMap: Record<string, any> | undefined,
+  map: Pick<LoadedMap, "source" | "name">,
+): BuiltinMap | null {
+  if (!docMap || docMap.source || docMap.directory) return null;
+  const named = builtinFor(docMap);
+  if (!named || (map.source.kind === "builtin" && map.source.key === named.key)) return null;
+  return named.files.includes(map.name) || map.name === named.title ? null : named;
+}
+
 export function sourceKey(s: MapSource): string {
   return s.kind === "url" ? `url:${s.osm}|${s.xodr ?? ""}` : `${s.kind}:${s.key}`;
 }
@@ -154,10 +168,24 @@ export async function hasUserMap(key: string): Promise<boolean> {
   return (await tx("readonly", (s) => s.count(key))) > 0;
 }
 
-export async function listUserMaps(): Promise<{ key: string; name: string; savedAt: string }[]> {
+/** A stored map, as the Map dialog lists it. */
+export interface UserMap {
+  key: string;
+  name: string;
+  savedAt: string;
+  /** The preview runs only on a map with its OpenDRIVE. */
+  hasXodr: boolean;
+}
+
+export async function listUserMaps(): Promise<UserMap[]> {
   try {
     const all = await tx<StoredMap[]>("readonly", (s) => s.getAll() as IDBRequest<StoredMap[]>);
-    return all.map(({ key, name, savedAt }) => ({ key, name, savedAt }));
+    return all.map(({ key, name, savedAt, xodr }) => ({
+      key,
+      name,
+      savedAt,
+      hasXodr: xodr !== null,
+    }));
   } catch {
     return [];
   }
