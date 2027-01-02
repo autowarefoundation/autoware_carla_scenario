@@ -7,6 +7,11 @@
   {
     "version": "37.61.12",
     "title": "37.61.12",
+    "aliases": []
+  },
+  {
+    "version": "37.61.11",
+    "title": "37.61.11",
     "aliases": [
       "latest"
     ]
