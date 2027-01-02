@@ -240,3 +240,87 @@ class TestFindActorInWorld:
         for name in ("npc1", "npc3", "npc4", "Ego", "npc7", "npc3"):
             expected = find_actor_in_list(list(actors), name)
             assert find_actor_by_role_name(world, name) is expected
+
+
+class _CountingActor(_FakeActor):
+    """An actor that counts how often its attributes are read."""
+
+    def __init__(self, actor_id: int, role_name: str | None) -> None:
+        super().__init__(actor_id, role_name)
+        self.reads = 0
+
+    @property
+    def attributes(self) -> dict[str, str]:
+        self.reads += 1
+        return self._attributes
+
+    @attributes.setter
+    def attributes(self, value: dict[str, str]) -> None:
+        self._attributes = value
+
+
+class TestHeldActorLookups:
+    """Within held_actor_lookups(), the actors are walked once for the role
+    names not found by id, and the answer is a full scan's."""
+
+    def test_absent_role_walks_the_actors_once(self, clean_cache) -> None:
+        actors = [_CountingActor(i, f"npc{i}") for i in range(1, 6)]
+        world = _FakeWorld(1, list(actors))
+        with clean_cache.held_actor_lookups():
+            for _ in range(4):
+                assert clean_cache.find_actor_in_world(world, "npc9") is None
+                assert clean_cache.find_actor_in_world(world, "Ego") is None
+        assert [actor.reads for actor in actors] == [1] * 5
+
+    def test_outside_it_every_lookup_walks_them(self, clean_cache) -> None:
+        actors = [_CountingActor(i, f"npc{i}") for i in range(1, 4)]
+        world = _FakeWorld(1, list(actors))
+        with clean_cache.held_actor_lookups():
+            assert clean_cache.find_actor_in_world(world, "npc9") is None
+        for _ in range(3):
+            assert clean_cache.find_actor_in_world(world, "npc9") is None
+        assert [actor.reads for actor in actors] == [4] * 3
+
+    def test_spawned_actor_is_found(self, clean_cache) -> None:
+        world = _FakeWorld(1, [_FakeActor(3, "npc1")])
+        with clean_cache.held_actor_lookups():
+            assert clean_cache.find_actor_in_world(world, "npc2") is None
+            spawned = _FakeActor(4, "npc2")
+            world.actors.append(spawned)
+            assert clean_cache.find_actor_in_world(world, "npc2") is spawned
+
+    def test_destroyed_actor_is_not_returned(self, clean_cache) -> None:
+        first = _FakeActor(3, "npc1")
+        second = _FakeActor(4, "npc1")
+        world = _FakeWorld(1, [first, second, _FakeActor(5, "npc2")])
+        with clean_cache.held_actor_lookups():
+            assert clean_cache.find_actor_in_world(world, "npc3") is None
+            clean_cache._ACTOR_IDS.clear()
+            world.destroy(first)
+            assert clean_cache.find_actor_in_world(world, "npc1") is second
+
+    def test_forgets_the_walk_when_released(self, clean_cache) -> None:
+        world = _FakeWorld(1, [_FakeActor(3, "npc1"), _FakeActor(5, "npc2")])
+        with clean_cache.held_actor_lookups():
+            assert clean_cache.find_actor_in_world(world, "npc3") is None
+        # Between two holds an actor may be destroyed and another spawned,
+        # leaving the count as it was.
+        world.destroy(world.actors[0])
+        spawned = _FakeActor(6, "npc3")
+        world.actors.append(spawned)
+        with clean_cache.held_actor_lookups():
+            assert clean_cache.find_actor_in_world(world, "npc3") is spawned
+
+    def test_matches_a_full_scan(self, clean_cache) -> None:
+        from autoware_carla_scenario.conditions.base import find_actor_in_list
+
+        actors = [
+            _FakeActor(i, None if i % 3 == 0 else f"npc{i % 4 + 1}")
+            for i in range(1, 12)
+        ]
+        world = _FakeWorld(1, actors)
+        with clean_cache.held_actor_lookups():
+            for name in ("npc1", "npc2", "npc3", "npc4", "npc5", "Ego", "npc2"):
+                clean_cache._ACTOR_IDS.clear()
+                expected = find_actor_in_list(list(actors), name)
+                assert clean_cache.find_actor_in_world(world, name) is expected
