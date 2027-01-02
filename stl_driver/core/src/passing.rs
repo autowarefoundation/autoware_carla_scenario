@@ -1173,6 +1173,39 @@ impl PassSweep {
             + UNSEEN_HALF_LENGTH_M
             + unseen_speed_mps.max(0.0) * self.horizon_s
     }
+
+    /// How far behind the ego's rig, along the route, the road has to be
+    /// seen for this sweep to judge the way round into a lane that runs the
+    /// route's way ([`LaneBeside::Same`]), m: where an unseen road user
+    /// ([`UNSEEN_HALF_LENGTH_M`]) coming up behind in it at
+    /// `unseen_speed_mps` would have to be now not to come within
+    /// `collision_margin_m` of the band's back end (the ego's rear where it
+    /// is now) within [`PassSweep::horizon_s`]. The back end stays where it
+    /// is, as [`way_round_is_clear`] holds it (a pass may stop out in the
+    /// next lane), so the ego's own speed is not taken off the closing
+    /// speed: the unseen road user closes at its whole speed.
+    ///
+    /// With the default settings, from rest just behind a parked car, it is
+    /// the ego's rear overhang, the clearance and half a car plus
+    /// `12.3 s x unseen_speed_mps`: about 176 m at 13.9 m/s, where ahead
+    /// ([`PassSweep::sight_needed_m`]) it is about 225 m.
+    pub fn sight_behind_m(&self, geometry: &PassGeometry, unseen_speed_mps: f64) -> f64 {
+        geometry.ego_behind_m
+            + geometry.collision_margin_m
+            + UNSEEN_HALF_LENGTH_M
+            + unseen_speed_mps.max(0.0) * self.horizon_s
+    }
+
+    /// How far along the route the band the ego sweeps reaches, back end
+    /// and far end, m: from its rear where it is now to its front as far
+    /// as it can have got by [`PassSweep::horizon_s`] -- the stretch the
+    /// lane beside is read over ([`runs_the_route_way`]).
+    pub fn band_m(&self, geometry: &PassGeometry) -> (f64, f64) {
+        (
+            self.station0_m - geometry.ego_behind_m,
+            self.reach_m(self.horizon_s) + geometry.ego_ahead_m,
+        )
+    }
 }
 
 /// Half the length of the road user [`PassSweep::sight_needed_m`] imagines
@@ -1181,12 +1214,55 @@ impl PassSweep {
 /// (`actor_horizon_m`).
 pub const UNSEEN_HALF_LENGTH_M: f64 = 2.5;
 
+/// Which way the lane beside the route runs, as the map relates the two
+/// (`StepInput::lanes_beside`): the route's way -- a lanelet sharing the
+/// bound with the route's the same way round, Lanelet2's left/right -- or
+/// the other way, one sharing it inverted (or a lanelet that may be driven
+/// either way). Where the map says neither, nothing is known of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaneBeside {
+    Same,
+    Opposite,
+}
+
+/// Whether the lane on `side` of the route (positive left) runs the
+/// route's way all along `from_m` to `to_m`, as `beside` says (one
+/// `[left, right]` per route waypoint, the waypoints at `stations_m`):
+/// every waypoint there says so, and so do the last one before it and the
+/// first one past it, between which the stretch lies (the route starts
+/// level with the ego, so behind its first waypoint the first one says).
+/// Anything else -- `beside` of another length, a waypoint saying the other
+/// way or nothing, a route that ends short of `to_m`, no side (`side` 0)
+/// -- is not known to be such a lane.
+pub fn runs_the_route_way(
+    beside: &[[Option<LaneBeside>; 2]],
+    stations_m: &[f64],
+    side: f64,
+    from_m: f64,
+    to_m: f64,
+) -> bool {
+    if beside.is_empty() || beside.len() != stations_m.len() || side == 0.0 || side.is_nan() {
+        return false;
+    }
+    let k = if side > 0.0 { 0 } else { 1 };
+    let first = stations_m.iter().rposition(|s| *s <= from_m).unwrap_or(0);
+    let last = stations_m
+        .iter()
+        .position(|s| *s >= to_m)
+        .unwrap_or(stations_m.len() - 1);
+    // A route that ends short of the stretch does not say what lies past it.
+    stations_m[last] >= to_m && (first..=last).all(|i| beside[i][k] == Some(LaneBeside::Same))
+}
+
 /// How far the runtime reports road users, and how fast one it does not
 /// report may come (#3721): the road beyond `range_m` is not known to be
-/// empty, so it may hold one coming the other way at `unseen_speed_mps`
-/// -- the posted limit, or, where the road gives none, the fastest the
-/// driver would itself go without one
-/// ([`StlDriverConfig::unseen_traffic_speed_mps`]).
+/// empty, so it may hold one at `unseen_speed_mps` -- the posted limit,
+/// or, where the road gives none, the fastest the driver would itself go
+/// without one ([`StlDriverConfig::unseen_traffic_speed_mps`]). Into a
+/// lane not known to run the route's way, it is one coming the other way;
+/// into one that does (`same_way`), where one coming the other way may not
+/// lawfully be, one coming up behind in it ([`Sight::needed_m`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sight {
     /// How far from the ego road users are reported, m
@@ -1194,13 +1270,33 @@ pub struct Sight {
     pub range_m: f64,
     /// How fast an unseen road user is taken to come, m/s.
     pub unseen_speed_mps: f64,
+    /// Whether the lane the way round moves into runs the route's way all
+    /// along the band ([`runs_the_route_way`]).
+    pub same_way: bool,
 }
 
 impl Sight {
-    /// Whether the road `sweep` needs to see ([`PassSweep::sight_needed_m`])
-    /// is within the range.
+    /// How far the road `sweep` needs to see, m. Into a lane not known to
+    /// run the route's way: ahead, for an unseen road user coming the
+    /// other way ([`PassSweep::sight_needed_m`]). Into one that does: the
+    /// farther of behind, for one coming up behind in it at the unseen
+    /// speed ([`PassSweep::sight_behind_m`]), and ahead, for one going the
+    /// route's way there, which moves on at a speed of 0 or more and so
+    /// comes no nearer the band than one standing (`sight_needed_m` at 0).
+    pub fn needed_m(&self, sweep: &PassSweep, geometry: &PassGeometry) -> f64 {
+        if self.same_way {
+            sweep
+                .sight_behind_m(geometry, self.unseen_speed_mps)
+                .max(sweep.sight_needed_m(geometry, 0.0))
+        } else {
+            sweep.sight_needed_m(geometry, self.unseen_speed_mps)
+        }
+    }
+
+    /// Whether the road `sweep` needs to see ([`Sight::needed_m`]) is
+    /// within the range.
     pub fn covers(&self, sweep: &PassSweep, geometry: &PassGeometry) -> bool {
-        sweep.sight_needed_m(geometry, self.unseen_speed_mps) <= self.range_m
+        self.needed_m(sweep, geometry) <= self.range_m
     }
 }
 
@@ -1336,8 +1432,9 @@ impl WayRound {
 ///
 /// With `sight`, how far the runtime reports road users, the way round is
 /// also not clear while the sweep needs to see farther than that
-/// ([`Sight::covers`]): the road beyond may hold a road user coming the
-/// other way that nothing reports (#3721). Without it, road no reported
+/// ([`Sight::covers`]): the road beyond may hold a road user that nothing
+/// reports coming the other way, or, into a lane that runs the route's
+/// way, coming up behind in it (#3721). Without it, road no reported
 /// actor covers counts as empty.
 #[allow(clippy::too_many_arguments)]
 pub fn way_round_is_clear(

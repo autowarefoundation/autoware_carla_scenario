@@ -109,6 +109,7 @@ impl World {
             actor_range_m: None,
             lane_change_offsets_m: Vec::new(),
             lane_changes_at: Vec::new(),
+            lanes_beside: Vec::new(),
             lane_centres_m: Vec::new(),
         }
     }

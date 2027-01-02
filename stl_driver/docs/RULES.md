@@ -1498,6 +1498,36 @@ seen as `pass_sight_needed_m` and how far road users are reported as
 where the range is a radius from the ego: on a bend the road beyond bends
 nearer, so the check errs towards waiting.
 
+No one may lawfully come the other way in a lane that runs the route's way
+(Japan's Road Traffic Act, arts. 17 and 20: a vehicle keeps to the lanes of
+its own direction; a Lanelet2 lane beside in one's own direction is a
+one-way lanelet sharing the bound the same way round).  A pass into such a
+lane reckoning a car coming the other way held for sight of road no one
+could come along: a pass round two parked cars into a lane beside in the
+route's own direction needed 400.6 m of sight against a 400 m range and
+waited for good, where passes a metre shorter set out.  So where the map
+says the lane the pass moves into runs the route's way all along the band
+-- every route waypoint from the last one at or behind the ego's rear to the
+first one at or past the band's far end (`lanes_beside`: `same` on that
+side, from `stl_driver.lane_paths`: a lanelet sharing the bound the same way
+round) -- the unseen car it reckons with is one coming up behind in that
+lane at the same speed: it must not come within the clearance of the band's
+back end, the ego's rear where it is now, before the time looked over is
+up.  The back end stays put, as the check holds it (a pass may stop out in
+the next lane), so the car closes at its whole speed: the ego's own speed
+is not taken off.  That is the ego's rear overhang, the clearance and half
+the car, plus the time looked over times the limit -- from rest just behind
+a parked car, with the default settings, about 176 m at 13.9 m/s, where the
+other way it is about 225 m (the band's reach ahead, less the overhang,
+shorter).  Ahead, a car going the route's way moves on at a speed of 0 or
+more, so comes no nearer the band than one standing: the band's reach, the
+clearance and half a car.  The farther of the two is what has to be seen,
+and is what `pass_sight_needed_m` reports.  Where the map says the lane
+runs the other way (`opposite`: a lanelet sharing the bound turned round,
+or one that may be driven either way), says nothing of some waypoint on
+the band, or gives no `lanes_beside` at all, the car coming the other way
+is reckoned with, as before.
+
 With the default settings the reach needed, against the 300 m default
 range (and the 150 m it was):
 
@@ -1515,9 +1545,10 @@ its own, which the framework lends nothing) keeps the old behaviour: road
 no reported actor covers counts as empty.  Two gaps remain: the range is
 the runtime's reach, not what the parked car itself hides of the oncoming
 lane (`actor_occlusion` leaves such a car unreported, but the road behind
-it still counts as seen), and unseen traffic coming up behind is not
-reckoned with (the sensors' reduction looks forward; with the default
-all-round range, the band's reach ahead is always the longer).  A narrower
+it still counts as seen), and into a lane not known to run the route's
+way unseen traffic coming up behind is not reckoned with (the sensors'
+reduction looks forward; with the default all-round range, the band's
+reach ahead, with a car coming the other way, is always the longer).  A narrower
 range set by the scenario (`actor_horizon_m`, or `actor_sensors`) holds the
 passes whose reach it does not cover.
 Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
