@@ -3208,13 +3208,19 @@ origin -- so the log says which reading was used, and a disagreement beyond
 it, with its routing graph, between the documents that name it: the log's
 <code>Loaded Lanelet2 map from ...</code> line is written when a file is really read.
 <code>scenario-expand</code>, <code>scenario-odd route</code> and the ssv2 converter share maps the
-same way. An edited map, descriptor or OpenDRIVE file, another
-<code>map.projector_type</code> and another version of a content pack are each read anew.</p>
+same way, and so do the runs: a Hydra multirun starts a queue a case, and
+each queue's <code>MapManager</code> reads the shared Lanelet2 map -- with its routing
+graph and route features, the stop lines and lanes a route search reads --
+and the OpenDRIVE road network, its roads sampled once, rather than reading
+and building them again for each case. An edited map, descriptor or OpenDRIVE
+file, another <code>map.projector_type</code> and another version of a content pack are
+each read anew.</p>
 <p>At most two maps are kept, and the least recently used is let go first.
 <code>AUTOWARE_CARLA_SCENARIO_LOADED_MAPS</code> changes that number: raise it when a
 batch goes back and forth between more maps and there is memory for them (a
 city map with its routing graph takes about a gigabyte), lower it to <code>1</code> to
-hold one map at a time, or set <code>0</code> to keep none.</p>
+hold one map at a time, or set <code>0</code> to keep none. It bounds the OpenDRIVE road
+networks kept the same way.</p>
 <p>In Python, <code>load_lanelet2_map</code> reads a map of the caller's own unless it is
 given <code>cached=True</code>; a shared map must not be changed.</p>
 <h2 id="where-maps-are-cached">Where maps are cached<a class="headerlink" href="#where-maps-are-cached" title="Permanent link">&para;</a></h2>
@@ -3690,7 +3696,7 @@ without one. A map whose CARLA assets need it installed is run with
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 05:40:14 UTC"><span class="timeago" datetime="2027-01-02T05:40:14+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 05:40:14 UTC">2027-01-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 07:04:35 UTC"><span class="timeago" datetime="2027-01-02T07:04:35+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 07:04:35 UTC">2027-01-02</span>
   </span>
 
     
