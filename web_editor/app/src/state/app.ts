@@ -4,7 +4,15 @@
 
 import { changeStore } from "../agent/changes";
 import type { GitHubSource } from "../github/client";
-import { builtinFor, type LoadedMap, loadMap, type MapSource, sourceKey } from "../map/maps";
+import {
+  builtinFor,
+  type LoadedMap,
+  lacksXodr,
+  loadMap,
+  type MapSource,
+  namedBuiltin,
+  sourceKey,
+} from "../map/maps";
 import { normaliseDocument, type ScenarioDocument, syncLayout, template } from "../model/doc";
 import { DocumentFormatError, formatOf } from "../model/migrations";
 import { type PackageManifest, readManifest } from "../model/packageManifest";
@@ -258,7 +266,7 @@ export function openDraft(id: string): boolean {
   } catch {
     /* private mode */
   }
-  ensureMap(meta.mapSource ?? mapSourceFor(doc));
+  void openDraftMap(meta, doc);
   const format = formatOf(data.document);
   if (format !== null && format < schema.format_version) {
     toast(
@@ -433,6 +441,33 @@ export async function ensureMap(source: MapSource | null): Promise<void> {
   } finally {
     if (mapLoading === key) mapLoading = null;
   }
+}
+
+/** Load the map of the draft just opened. One the user loaded earlier without
+ *  its .xodr gives way to the site's map, when the document names that: no
+ *  preview runs on it, and the document's lanelet ids are not its. It stays
+ *  in the Map dialog, and a map in use in this visit is left alone. */
+async function openDraftMap(meta: DraftMeta, doc: ScenarioDocument): Promise<void> {
+  const source = meta.mapSource ?? mapSourceFor(doc);
+  const named = namedBuiltin(doc.map);
+  const { map } = app.get();
+  if (source?.kind === "user" && named && !(map && sourceKey(map.source) === sourceKey(source))) {
+    app.set({ mapStatus: "Loading map…", mapError: null });
+    const incomplete = await lacksXodr(source.key).catch(() => false);
+    // Another draft, or another map for this one, was chosen meanwhile.
+    const now = app.get().draft;
+    if (now?.id !== meta.id || now.mapSource !== meta.mapSource) return;
+    if (incomplete) {
+      setDraftMap({ kind: "builtin", key: named.key });
+      toast(
+        `Back on ${named.title}, the map the scenario names: the one loaded before has no .xodr`,
+        "info",
+        7000,
+      );
+      return;
+    }
+  }
+  await ensureMap(source);
 }
 
 /** Use `source` for the open draft. */

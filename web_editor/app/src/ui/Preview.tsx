@@ -3,7 +3,7 @@
 // recording, its verdict and how each verdict condition ended.
 
 import { useEffect, useRef, useState } from "preact/hooks";
-import { builtinFor } from "../map/maps";
+import { namedBuiltin } from "../map/maps";
 import { describeCondition } from "../model/describe";
 import { findCondition, type ScenarioDocument } from "../model/doc";
 import { preview } from "../preview/controller";
@@ -103,8 +103,7 @@ function Verdict(props: { outcome: PreviewOutcome }) {
  *  site's map when the document names it, or add the file. The preview runs
  *  once the map has one (Controller.mapChanged). */
 function MissingXodr(props: { doc: ScenarioDocument }) {
-  const named = props.doc.map;
-  const builtin = named?.source || named?.directory ? null : builtinFor(named);
+  const builtin = namedBuiltin(props.doc.map);
   return (
     <div class="inline wrap">
       {builtin ? (

@@ -183,7 +183,8 @@ drives on.
   them again; dropping them on the window works too. A map loaded without its
   `.xodr` is drawn, but the preview cannot run on it: add the `.xodr` later in
   the same ways, or with the preview's **Add its .xodr…**. When the document
-  names the sample map, the preview offers to go back to it.
+  names the sample map, the preview offers to go back to it, and the draft is
+  back on it the next time the editor opens.
 - Lanelet ids belong to one map. When the document names the sample map and
   another is drawn, the inspector says so, as the same ids can be other roads
   there; **Validate** warns of an ego goal with no route from its spawn.

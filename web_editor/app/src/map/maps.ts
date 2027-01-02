@@ -77,6 +77,12 @@ export function builtinFor(docMap: Record<string, any> | undefined): BuiltinMap 
   return null;
 }
 
+/** The site's map a run of the document uses, if it is one: a map named by
+ *  its source or directory is the document's own, whatever its group. */
+export function namedBuiltin(docMap: Record<string, any> | undefined): BuiltinMap | null {
+  return docMap?.source || docMap?.directory ? null : builtinFor(docMap);
+}
+
 /** The site's map whose lanelet ids the document's are, when *map*, the one
  *  drawn, is another: the same ids are then other roads there. Null when the
  *  drawn map is the named one, or a copy of it by its file name, and when the
@@ -85,8 +91,7 @@ export function otherThanNamed(
   docMap: Record<string, any> | undefined,
   map: Pick<LoadedMap, "source" | "name">,
 ): BuiltinMap | null {
-  if (!docMap || docMap.source || docMap.directory) return null;
-  const named = builtinFor(docMap);
+  const named = docMap ? namedBuiltin(docMap) : null;
   if (!named || (map.source.kind === "builtin" && map.source.key === named.key)) return null;
   return named.files.includes(map.name) || map.name === named.title ? null : named;
 }
@@ -189,6 +194,16 @@ export async function listUserMaps(): Promise<UserMap[]> {
   } catch {
     return [];
   }
+}
+
+/** Whether the map stored under *key* was stored without its OpenDRIVE;
+ *  false when it is not stored here. */
+export async function lacksXodr(key: string): Promise<boolean> {
+  const stored = await tx<StoredMap | undefined>(
+    "readonly",
+    (s) => s.get(key) as IDBRequest<StoredMap | undefined>,
+  );
+  return stored !== undefined && !stored.xodr;
 }
 
 export async function deleteUserMap(key: string): Promise<void> {
