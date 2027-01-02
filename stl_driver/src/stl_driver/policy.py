@@ -1590,6 +1590,10 @@ class EgoPolicy(BaseDriver):
             step_input["lane_centres_m"] = route_lanes.centres_m
             if route_lanes.changes_at:
                 step_input["lane_changes_at"] = route_lanes.changes_at
+            if any(way is not None for pair in route_lanes.beside for way in pair):
+                # Which way the lanes beside run: a pass into one that runs
+                # the route's way reckons unseen traffic from behind in it.
+                step_input["lanes_beside"] = [list(pair) for pair in route_lanes.beside]
         actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
         if actor_lanes:
             step_input["actor_lanes"] = actor_lanes

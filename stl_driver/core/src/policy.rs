@@ -24,8 +24,8 @@ use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
     choose_pass, find_stopped_obstacle, find_stopped_obstacle_in, is_parked, least_clearing_widen,
-    on_any_box, pass_back_m, pass_offsets, pass_shift, room_shift, share_a_box,
-    way_across_is_clear, way_round_is_clear, BoxXY, Obstacle, PassGeometry, PassSweep,
+    on_any_box, pass_back_m, pass_offsets, pass_shift, room_shift, runs_the_route_way, share_a_box,
+    way_across_is_clear, way_round_is_clear, BoxXY, LaneBeside, Obstacle, PassGeometry, PassSweep,
     PassingHistory, SetOut, ShiftRoom, Sight, STALL_WAIT_S, STALL_WIDEN_MPS,
 };
 use crate::perception::{
@@ -348,6 +348,17 @@ pub struct StepInput {
     /// turn. Empty for none, or when the map cannot say.
     #[serde(default)]
     pub lane_changes_at: Vec<usize>,
+    /// Which way the lane beside each route waypoint's lane runs, one
+    /// `[left, right]` per `route` waypoint, as the map relates them
+    /// (`same`: a lanelet sharing the bound the same way round; `opposite`:
+    /// one sharing it inverted, or one that may be driven either way;
+    /// `null`: neither, or the waypoint is on no lane). Empty when the map
+    /// cannot say; of another length than `route` it is not read. A pass
+    /// into a lane that runs the route's way all along the band reckons
+    /// unseen traffic coming up behind in it, not coming the other way
+    /// ([`Sight::needed_m`]).
+    #[serde(default)]
+    pub lanes_beside: Vec<[Option<LaneBeside>; 2]>,
 }
 
 impl StepInput {
@@ -1505,13 +1516,31 @@ impl StlDriver {
             PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
         });
         // How far the runtime reports road users, when it says: the road
-        // beyond is unseen, and may hold one coming the other way at the
-        // limit (#3721).
-        let sight = input.actor_range().map(|range_m| Sight {
-            range_m,
-            unseen_speed_mps: self.config.unseen_traffic_speed_mps(input.speed_limit_mps),
-        });
+        // beyond is unseen, and may hold one coming at the limit (#3721) --
+        // the other way, or, into a lane the map says runs the route's way
+        // all along the band, up behind in it.
+        let unseen_speed_mps = self.config.unseen_traffic_speed_mps(input.speed_limit_mps);
+        // Towards the side the pass moves, as `way_round_is_clear` reads it.
+        let widen_m = memory.pass_widen_m;
+        let sight_round = |o: &Obstacle, sweep: &PassSweep| {
+            input.actor_range().map(|range_m| {
+                let side = (shift(o, widen_m) - *here).signum();
+                let (from_m, to_m) = sweep.band_m(geometry);
+                Sight {
+                    range_m,
+                    unseen_speed_mps,
+                    same_way: runs_the_route_way(
+                        &input.lanes_beside,
+                        &stations,
+                        side,
+                        from_m,
+                        to_m,
+                    ),
+                }
+            })
+        };
         let clear = |o: &Obstacle, sweep: &PassSweep| {
+            let sight = sight_round(o, sweep);
             let to_rig = anchor.inverse();
             let velocities: Vec<P2> = input
                 .actors
@@ -1612,16 +1641,13 @@ impl StlDriver {
         scalars.set("stl_pass_go", go_score);
         if blocked {
             scalars.set("pass_way_blocked", 1.0);
-            if let Some(sweep) = &sweep {
+            if let (Some(sweep), Some(o)) = (&sweep, &obstacle) {
                 scalars.set("pass_horizon_s", sweep.horizon_s);
                 scalars.set("pass_back_m", sweep.back_m - station0);
-                if let Some(sight) = &sight {
-                    // How far ahead the way round has to be seen, and how
-                    // far road users are reported.
-                    scalars.set(
-                        "pass_sight_needed_m",
-                        sweep.sight_needed_m(geometry, sight.unseen_speed_mps),
-                    );
+                if let Some(sight) = sight_round(o, sweep) {
+                    // How far the way round has to be seen, and how far
+                    // road users are reported.
+                    scalars.set("pass_sight_needed_m", sight.needed_m(sweep, geometry));
                     scalars.set("pass_sight_range_m", sight.range_m);
                 }
             }

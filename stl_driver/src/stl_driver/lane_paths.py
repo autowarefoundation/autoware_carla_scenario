@@ -58,6 +58,10 @@ class RouteLanes(NamedTuple):
     #: beside it -- where the route is headed on each lane, whatever it
     #: wobbles about it.
     centres_m: list[float]
+    #: Which way the lane beside the lane each point is on runs, to its
+    #: left and its right (:meth:`LanePaths.beside_ways`): ``"same"``,
+    #: ``"opposite"`` or ``None``; ``(None, None)`` for a point on no lane.
+    beside: list[tuple[str | None, str | None]]
 
 
 class _Lane:
@@ -163,6 +167,34 @@ class LanePaths:
             )
             for left, right in (graph._beside[i] for i in keep)
         ]
+        # Which way the lane beside each runs, on its left and its right:
+        # one sharing the bound the same way round runs its way (Lanelet2's
+        # left/right); one sharing it inverted -- its own bound on that side
+        # the same way, run the other way round -- runs the other way. A
+        # lanelet that may be driven either way is both, and counts as the
+        # other way: traffic may come along it towards the lane.
+        by_left: dict[tuple[str, bool], list[int]] = {}
+        by_right: dict[tuple[str, bool], list[int]] = {}
+        for i, v in enumerate(graph.vertices):
+            by_left.setdefault((v.left.way, v.left.inverted), []).append(i)
+            by_right.setdefault((v.right.way, v.right.inverted), []).append(i)
+
+        def way_beside(v: _View, left: bool) -> str | None:
+            bound = v.left if left else v.right
+            # The same way round, a neighbour has it on its other side; run
+            # the other way, on the same side.
+            same = (by_right if left else by_left).get((bound.way, bound.inverted), [])
+            opposite = (by_left if left else by_right).get((bound.way, not bound.inverted), [])
+            if any(graph.vertices[j].id != v.id for j in opposite):
+                return "opposite"
+            if any(graph.vertices[j].id != v.id for j in same):
+                return "same"
+            return None
+
+        self._beside_ways: list[tuple[str | None, str | None]] = [
+            (way_beside(graph.vertices[i], True), way_beside(graph.vertices[i], False))
+            for i in keep
+        ]
         self._boxes = np.array([lane.box for lane in self._lanes], dtype=np.float64).reshape(-1, 4)
         self._route_lanes: OrderedDict[bytes, tuple[RouteLanes | None]] = OrderedDict()
         self._route_lanes_lock = threading.Lock()
@@ -258,6 +290,7 @@ class LanePaths:
         headings = np.append(headings, headings[-1])
         offsets: list[float | None] = []
         centres: list[float | None] = []
+        ways_beside: list[tuple[str | None, str | None]] = []
         changes: list[int] = []
         lane: int | None = None
         # The lane the route was on before ``lane``: those following it are
@@ -274,12 +307,14 @@ class LanePaths:
             if not here:
                 offsets.append(None)
                 centres.append(None)
+                ways_beside.append((None, None))
                 continue
             if lane is None:
                 lane = self._nearest(here, p)
                 shift = 0.0
                 offsets.append(self._lateral(lane, p)[1])
                 centres.append(shift)
+                ways_beside.append(self._beside_ways[lane])
                 last_i = i
                 continue
             following = [k for k in here if k in self._next[lane]]
@@ -308,6 +343,7 @@ class LanePaths:
             lane = k
             offsets.append(shift + self._lateral(k, p)[1])
             centres.append(shift)
+            ways_beside.append(self._beside_ways[k])
             last_i = i
         known = [i for i, o in enumerate(offsets) if o is not None]
         if not known:
@@ -321,7 +357,10 @@ class LanePaths:
             centre = centre if c is None else c
             held.append(float(centre))
         return RouteLanes(
-            [float(v) for v in np.interp(range(len(offsets)), known, values)], changes, held
+            [float(v) for v in np.interp(range(len(offsets)), known, values)],
+            changes,
+            held,
+            ways_beside,
         )
 
     def _nearest(self, lanes: list[int], p: np.ndarray) -> int:

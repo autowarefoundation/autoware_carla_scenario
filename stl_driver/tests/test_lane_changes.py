@@ -522,3 +522,93 @@ def test_a_lane_change_back_at_once_is_signalled_after_the_first(tmp_path):
     # The right one not before the ego is across to the left.
     assert sent[1][1] > LANE_WIDTH_M - 0.5, sent
     assert abs(log[-1][1]) < 0.05
+
+
+def _two_way(path: Path) -> Path:
+    """A lane along +x about y = 0 (lanelet 1) and, sharing the bound to its
+    left, a lane about y = 3.5 running the other way (lanelet 3: its outer
+    bound drawn along -x, so Lanelet2 turns the shared one round for it)."""
+    h = LANE_WIDTH_M / 2.0
+    bounds = {
+        100: [(-20.0, -h), (140.0, -h)],
+        101: [(-20.0, h), (140.0, h)],
+        103: [(140.0, 3 * h), (-20.0, 3 * h)],
+    }
+    return _write(path, bounds, {1: (101, 100), 3: (101, 103)})
+
+
+def test_the_lanes_beside_the_route_say_which_way_they_run(tmp_path):
+    """Each route point's lanes beside, left and right: one sharing the
+    bound the same way round runs the route's way, one sharing it turned
+    round the other way, and a lanelet that may be driven either way counts
+    as the other way. None where there is no lanelet beside."""
+    straight = np.array([[x, 0.0] for x in np.arange(-4.0, 116.0, 1.0)])
+    beside = _lanes(_side_by_side(tmp_path / "beside.osm"))
+    right_lane = beside.route_lanes(straight)
+    assert right_lane is not None
+    assert set(right_lane.beside) == {("same", None)}
+    assert len(right_lane.beside) == len(straight)
+    left_lane = beside.route_lanes(straight + np.array([0.0, LANE_WIDTH_M]))
+    assert left_lane is not None
+    assert set(left_lane.beside) == {(None, "same")}
+    two_way = _lanes(_two_way(tmp_path / "two_way.osm")).route_lanes(straight)
+    assert two_way is not None
+    assert set(two_way.beside) == {("opposite", None)}
+    # Driven back along the other lane, the lane to its left (the first)
+    # runs the other way.
+    back = _lanes(_two_way(tmp_path / "back.osm")).route_lanes(
+        straight[::-1] + np.array([0.0, LANE_WIDTH_M])
+    )
+    assert back is not None
+    assert set(back.beside) == {("opposite", None)}
+    # The lane beside running the route's way, but open both ways: the
+    # other way too.
+    both = _side_by_side(tmp_path / "both.osm")
+    text = both.read_text().replace(
+        '<relation id="3">', '<relation id="3"><tag k="one_way" v="no"/>'
+    )
+    both.write_text(text)
+    either = _lanes(both).route_lanes(straight)
+    assert either is not None
+    assert either.beside[10] == ("opposite", None)
+    # Past lanelet 3, onto lanelet 4 (one way), the same way again.
+    assert either.beside[-1] == ("same", None)
+    # A lane on its own: nothing beside.
+    alone = _lanes(_bending(tmp_path / "bend.osm")).route_lanes(
+        np.array([[x, _moved_across(x)] for x in np.arange(-4.0, 116.0, 1.0)])
+    )
+    assert alone is not None
+    assert set(alone.beside) == {(None, None)}
+
+
+def test_the_policy_sends_which_way_the_lanes_beside_run(tmp_path, monkeypatch):
+    """The core is told which way the lanes beside run (``lanes_beside``,
+    one ``[left, right]`` per route waypoint) where the map says of any;
+    where it says of none, nothing is sent."""
+    import json
+
+    policy = EgoPolicy()
+    seen: list[dict] = []
+    real = policy._memory
+
+    class Recording:
+        def __init__(self, driver):
+            self._driver = driver
+
+        def __getattr__(self, name):
+            return getattr(self._driver, name)
+
+        def step(self, text, road=None):
+            seen.append(json.loads(text))
+            return self._driver.step(text, road)
+
+    monkeypatch.setattr(policy, "_memory", lambda *args: Recording(real(*args)))
+    route = np.array([[x, 0.0, 0.0] for x in np.arange(-4.0, 116.0, 1.0)])
+    policy.drive(_context(route, _side_by_side(tmp_path / "beside.osm"), "same"))
+    assert seen[-1]["lanes_beside"] == [["same", None]] * len(route)
+    policy.drive(_context(route, _two_way(tmp_path / "two_way.osm"), "opposite"))
+    assert seen[-1]["lanes_beside"] == [["opposite", None]] * len(route)
+    policy.drive(_context(route, _bending(tmp_path / "bend.osm"), "alone"))
+    assert "lanes_beside" not in seen[-1]
+    policy.drive(_context(route, None, "no map"))
+    assert "lanes_beside" not in seen[-1]
