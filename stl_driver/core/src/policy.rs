@@ -1195,7 +1195,7 @@ impl StlDriver {
             scalars.set("hook_yielding_to", hook.yielding_to as f64);
             scalars.set("hook_arrives_s", hook.arrives_s);
         }
-        let oncoming = self.memory.oncoming_found;
+        let oncoming = &self.memory.oncoming_found;
         if self.memory.oncoming.is_some() {
             scalars.set("oncoming_yielding_to", oncoming.yielding_to as f64);
             scalars.set("oncoming_arrives_s", oncoming.arrives_s);
@@ -2164,6 +2164,7 @@ impl StlDriver {
             lane_room_m: Vec::new(),
             speed_reference_mps: Vec::new(),
             braking_need_mps2: None,
+            crossing_ways: self.memory.oncoming_found.ways.clone(),
         };
         if !inputs.speed_zones.is_empty() {
             inputs.progress_target_m =
