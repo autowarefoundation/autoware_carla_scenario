@@ -3105,6 +3105,9 @@ class _Translation:
             command_type = self._safe_text(attr(command, "type")) or ""
             if command_type in ("exitSuccess", "exitFailure"):
                 condition = _simplify(trigger)
+                if condition is not None and (written := _size(condition)) > _LARGEST:
+                    self.error(path, f"left out: a trigger {_too_large(written)}")
+                    return []
                 if condition is None:
                     condition = _node("always_true")
                     self.warn(path, "the run ends as it starts")
@@ -3152,6 +3155,12 @@ class _Translation:
                 self.warn(
                     "Storyboard/StopTrigger",
                     "the storyboard's stop trigger has no equivalent",
+                )
+                return
+            if (written := _size(trigger)) > _LARGEST:
+                self.error(
+                    "Storyboard/StopTrigger",
+                    f"the storyboard's stop trigger is left out: {_too_large(written)}",
                 )
                 return
             # ssv2 ends a run its stop trigger stops without a verdict: as a
@@ -3210,6 +3219,8 @@ class _Translation:
                     )
                     return None
             simplified = _simplify(trigger)
+            if simplified is not None and (written := _size(simplified)) > _LARGEST:
+                raise Unsupported(f"a trigger {_too_large(written)}")
             type_, params, gates = self._action(
                 action, actor, path, simplified, walking_speed=walking_speed
             )
@@ -4627,6 +4638,46 @@ def _depth(node: "ConditionNode") -> int:
         stack.append((each, True))
         stack.extend((c, False) for c in each.children if id(c) not in depths)
     return depths[id(node)]
+
+
+def _size(node: "ConditionNode") -> int:
+    """How many conditions *node* is written out as (itself one): a node it
+    shares counted each time it is written, as the document's dump copies it
+    (:meth:`_Translation.document`), each counted once here (:func:`_depth`)."""
+    sizes: dict[int, int] = {}
+    stack = [(node, False)]
+    while stack:
+        each, visited = stack.pop()
+        if id(each) in sizes:
+            continue
+        if visited:
+            sizes[id(each)] = 1 + sum(sizes[id(c)] for c in each.children)
+            continue
+        stack.append((each, True))
+        stack.extend((c, False) for c in each.children if id(c) not in sizes)
+    return sizes[id(node)]
+
+
+#: The most conditions a trigger may be written out as (:func:`_size`).  A
+#: trigger shares the conditions it repeats (:func:`_simplify`), but the
+#: document writes each out wherever it is, so an edge, or two conditions on
+#: one check, makes a chain's trigger twice as large or more a link, well
+#: within the depth guard (:func:`_deepest`): a storyboard's trigger of 22.5
+#: million conditions ran out of memory when written (#4702).  Writing takes
+#: some 4 KB and 0.1 ms a condition, so this many take 2 GB and a minute.  The
+#: tests' storyboards write at most 9, and the chains of checks and flags the
+#: depth guard carries at most 763 on one edge and 76 455 on both (six links
+#: on ``risingOrFalling``).  Past this a trigger is left out, said in a
+#: second rather than after minutes of writing.  It is checked where a
+#: trigger is written (:meth:`_Translation._add`, an ``exitSuccess`` or
+#: ``exitFailure``, the storyboard's stop trigger), not where a check or a
+#: flag is waited on: what waits on it may not write it out at all
+#: (simplified away, or cut by the depth guard further on).
+_LARGEST = 500_000
+
+
+def _too_large(written: int) -> str:
+    return f"written out as {written} conditions, more than {_LARGEST}"
 
 
 #: The least :func:`_deepest` is, however low the recursion limit: a check
