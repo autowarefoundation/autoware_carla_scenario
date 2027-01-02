@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -1485,3 +1486,200 @@ def test_a_chain_of_checks_too_deep_to_carry_is_cut(
         in said
     )
     assert not any(line.startswith("npc_r:") for line in said)
+
+
+# ---------------------------------------------------------------- long chains
+
+
+def _converter() -> Any:
+    return sys.modules["autoware_carla_scenario.ssv2.convert"]
+
+
+def forward_flags(links: int) -> Tree:
+    """Flags f0..f<links>, each set once the next is, the last at 1 s; R on
+    f0."""
+    events = [
+        _event(f"S{i}", [_set_flag(f"set{i}", f"f{i}")], _trigger([_flag(f"f{i + 1}")]))
+        for i in range(links)
+    ]
+    events.append(
+        _event(
+            f"S{links}", [_set_flag(f"set{links}", f"f{links}")], _trigger([_time(1)])
+        )
+    )
+    events.append(_event("R", [_speed("r", 8)], _trigger([_flag("f0")])))
+    return _chain(events, links)
+
+
+def flags_and_checks(links: int) -> Tree:
+    """Check c<i> waits on flag f<i>, which is set once check c<i + 1> is
+    done; f<links> is set at 1 s; R waits on c0."""
+    events = []
+    for i in range(links):
+        events.append(_event(f"c{i}", [_check(f"c{i}")], _trigger([_flag(f"f{i}")])))
+        events.append(
+            _event(
+                f"S{i}",
+                [_set_flag(f"set{i}", f"f{i}")],
+                _trigger([_state(f"c{i + 1}", "event")]),
+            )
+        )
+    events.append(
+        _event(f"c{links}", [_check(f"c{links}")], _trigger([_flag(f"f{links}")]))
+    )
+    events.append(
+        _event(
+            f"S{links}", [_set_flag(f"set{links}", f"f{links}")], _trigger([_time(1)])
+        )
+    )
+    events.append(_event("R", [_speed("r", 8)], _trigger([_state("c0", "event")])))
+    return _chain(events, links)
+
+
+def rising_checks(links: int) -> Tree:
+    """:func:`forward_checks`, each waiting on the next's rising edge."""
+    tree = forward_checks(links)
+    for story in tree["OpenSCENARIO"]["Storyboard"]["Story"]:
+        for act in story["Act"]:
+            for group in act["ManeuverGroup"]:
+                for maneuver in group["Maneuver"]:
+                    for event in maneuver["Event"]:
+                        for g in event["StartTrigger"]["ConditionGroup"]:
+                            for c in g["Condition"]:
+                                if "StoryboardElementStateCondition" in c.get(
+                                    "ByValueCondition", {}
+                                ):
+                                    c["conditionEdge"] = "rising"
+    return tree
+
+
+def _chain(events: list[Tree], links: int) -> Tree:
+    return _scenario(
+        [_story("s", [_act("a1", [_group("g1", ["npc"], events)]), _end()])],
+        parameters=tuple((f"f{i}", "boolean", "false") for i in range(links + 1)),
+    )
+
+
+def _timed(tree: Tree) -> tuple[list[str], float]:
+    _convert(later_act())  # the map, read once for the process
+    start = time.perf_counter()
+    said = _summary(_convert(tree))
+    return said, time.perf_counter() - start
+
+
+@pytest.mark.parametrize(
+    "build", [forward_checks, forward_flags, flags_and_checks, rising_checks]
+)
+def test_a_long_forward_chain_converts_in_time(build: Callable[[int], Tree]) -> None:
+    # Each link latches the trigger it waits on after its act's start, which
+    # was copied into each sticky there: twice as large a link, and twice as
+    # long to convert -- 10 links of flags and checks took 125 s
+    # (#4687); an edge copied it twice more, and five links of checks on
+    # their rising edges took over a minute.  A condition shared is now read
+    # once.  The depth guard still cuts each chain where it did.
+    said, seconds = _timed(build(20))
+    assert seconds < 10, seconds
+    assert any(line.endswith("nests more than 121 conditions deep") for line in said)
+    assert (
+        "error ['Maneuver[g1]', 'Event[R]']: the event cannot start in the document; left out"
+        in said
+    )
+
+
+def test_a_forward_chain_the_guard_carries_converts_in_time() -> None:
+    # Nine links of checks, all carried: 50 s before.
+    said, seconds = _timed(forward_checks(9))
+    assert seconds < 10, seconds
+    assert "npc_r: " + "sticky(" * 10 + "time>1" + ")" * 10 in said
+    assert not [line for line in said if line.startswith("error")]
+
+
+def test_a_condition_shared_is_read_once() -> None:
+    # all(x, x) a hundred times over: 2**100 leaves as a tree.
+    convert = _converter()
+    node = convert._node("elapsed_time", rule="greater_than", duration_seconds=1.0)
+    for _ in range(100):
+        node = convert._node("all", [node, node])
+    assert convert._depth(node) == 101
+    started = convert._node("sticky", [convert._node("always_true")])
+    latched = convert._latched_after(convert._node("sticky", [node]), started)
+    assert convert._depth(latched) == 103
+    simplified = convert._simplify(latched)
+    assert simplified is not None and simplified.type == "sticky"
+    assert convert._depth(simplified) == 102
+    known: dict[str, int] = {}
+    again = convert._node("elapsed_time", rule="greater_than", duration_seconds=1.0)
+    other = convert._node("elapsed_time", rule="greater_than", duration_seconds=2.0)
+    for _ in range(100):
+        again = convert._node("all", [again, again])
+        other = convert._node("all", [other, other])
+    shape = convert._shape(node, {}, known)
+    assert convert._shape(again, {}, known) == shape
+    assert convert._shape(other, {}, known) != shape
+
+
+@pytest.mark.parametrize(
+    "limit, deepest", [(1000, 121), (500, 50), (206, 8), (160, 8), (120, 8)]
+)
+def test_the_depth_carried_has_a_floor(
+    monkeypatch: pytest.MonkeyPatch, limit: int, deepest: int
+) -> None:
+    # (limit - 150) // 7 was 1 at a recursion limit of 160, and less than
+    # none below 150.
+    monkeypatch.setattr(sys, "getrecursionlimit", lambda: limit)
+    assert _converter()._deepest() == deepest
+
+
+def test_a_check_is_read_at_a_low_recursion_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A check on a time is four deep: at a limit of 160 it was refused, as
+    # nesting more than one condition deep.
+    tree = _one(
+        [
+            _event("C", [_check("check")], _trigger([_time(1)])),
+            _event("R", [_speed("r", 8)], _trigger([_state("C", "event")])),
+        ]
+    )
+    _convert(later_act())
+    monkeypatch.setattr(sys, "getrecursionlimit", lambda: 160)
+    said = _summary(_convert(tree))
+    assert "npc_r: sticky(time>1)" in said
+    assert not [line for line in said if line.startswith("error")]
+
+
+def test_the_reads_of_a_check_are_its_element_s(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two maneuvers at one path: the second's checks are not the path's
+    # (the first's list is), and what they read is not the path's either.
+    # The reads were kept by each list's id(), which a later list can take
+    # once the second's is freed.
+    tree = _one(
+        [_event("C1", [_check("c1")], _trigger([_time(1)]))],
+    )
+    group = tree["OpenSCENARIO"]["Storyboard"]["Story"][0]["Act"][0]["ManeuverGroup"][0]
+    group["Maneuver"].append(
+        {
+            "name": "g1",
+            "Event": [
+                _event("C2", [_check("c2")], _trigger([_flag("flag")])),
+                _event("S", [_set_flag("set_flag", "flag")], _trigger([_time(2)])),
+            ],
+        }
+    )
+    translation = _converter()._Translation
+    reads: list[dict[Any, Any]] = []
+    content = translation._content
+
+    def kept(self: Any) -> Any:
+        reads.append(dict(self._done_reads))
+        return content(self)
+
+    monkeypatch.setattr(translation, "_content", kept)
+    _convert(tree)
+    last = reads[-1]
+    assert last[("maneuver", "g1")] == set()
+    assert last[("maneuver", "s::a1::g1::g1")] == set()
+    assert last[("event", "C2")] == {("flag", "flag")}
+    assert all(len(key) == 2 for key in last)
