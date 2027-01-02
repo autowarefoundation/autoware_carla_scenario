@@ -521,7 +521,7 @@ from the same cache: `scenario-expand`, a `--multirun` batch, a `sweep.route`
 search and the `LaneletConstraintSweeper` pick their lanelets on the map the
 run then places vehicles on.
 
-The conversion needs roadgen 0.69.2 or later, a dependency of the package on
+The conversion needs roadgen 0.77.0 or later, a dependency of the package on
 Linux x86_64 and aarch64 (before 34.0.0, the `map` extra, which still resolves
 and adds nothing). Earlier versions refuse an OpenDRIVE file whose lane links
 name lanes that are not there or do not meet, as CARLA's Town03, Town05 and
@@ -533,7 +533,9 @@ then finds no vertex of a long straight lanelet near the ego and starts the
 path at the next one, past a stop line at its start. Either way Autoware does
 not stop for the sign. Versions before 0.69.2 likewise leave a traffic light's
 lanes without a `ref_line` where the OpenDRIVE's stop lines cross only the other
-lanes of their junction mouth. Without roadgen the run warns and goes on with no
+lanes of their junction mouth, and versions before 0.77.0 write an OpenDRIVE
+converted from a Lanelet2 map whose lanes can fold back off their road's
+reference line round a tight corner. Without roadgen the run warns and goes on with no
 Lanelet2 map, as it did before: a scenario placed on lanelets then fails, one
 that is not still runs. A sweep that needs the map (a lanelet constraint or a
 route search) is refused as an invalid sweep, saying the scenario names no
