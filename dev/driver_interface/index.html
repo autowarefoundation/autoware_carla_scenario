@@ -3313,9 +3313,12 @@ everything. Name the policy in <code>driver.policy</code> (a reference policy, o
 <code>package.module:Class</code> for your own <code>BaseDriver</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>run<span class="w"> </span>scenario<span class="w"> </span>ego.entity<span class="o">=</span>carla_driver<span class="w"> </span>driver.policy<span class="o">=</span>route_follower
 </code></pre></div>
-<p>The policy is built once per run and served on a free local port; <code>driver.address</code>
-is not used. Every scenario of a batch opens its own session on it, so a model is
-loaded once. Over the wire nothing changes: by default the scenario still dials it
+<p>The policy is built when a scenario first needs it and served on a free local
+port; <code>driver.address</code> is not used. Every scenario of a batch opens its own session
+on it, so scenarios on the same policy and <code>driver.policy_settings</code> load a model
+once. A scenario whose session opens on another one (each document of a batch
+names a settings file of its own) stops serving those no open session uses, and
+frees what they held. Over the wire nothing changes: by default the scenario still dials it
 over gRPC, exactly as it dials a policy in another process, and with
 <code>driver.transport=direct</code> it exchanges the same messages without a socket (below).</p>
 <p><code>driver.policy_settings</code> names a YAML (or JSON) file of the keyword arguments the
@@ -4853,7 +4856,7 @@ drift from the <code>.proto</code> files (<code>compile_protos.py --check</code>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 22:34:26 UTC"><span class="timeago" datetime="2027-01-01T22:34:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 22:34:26 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 04:29:34 UTC"><span class="timeago" datetime="2027-01-02T04:29:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 04:29:34 UTC">2027-01-02</span>
   </span>
 
     
