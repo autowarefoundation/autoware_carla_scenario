@@ -2101,6 +2101,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#by-the-clock-or-by-the-egos-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By the clock or by the ego's place
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#how-tight-the-ego-turns" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2777,6 +2788,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#by-the-clock-or-by-the-egos-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By the clock or by the ego's place
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#how-tight-the-ego-turns" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3218,7 +3240,7 @@ e.g. without a simulator:</p>
 </tr>
 <tr>
 <td>The other road users</td>
-<td>A <a href="../trajectory/">replay</a> of them, pedestrians included. They keep to the recording's clock and do not react to the ego</td>
+<td>A <a href="../trajectory/">replay</a> of them, pedestrians included. They do not react to the ego. They keep to the recording's clock, or, for a <code>reproducer</code> case, <a href="#by-the-clock-or-by-the-egos-place">to the ego's place</a></td>
 </tr>
 <tr>
 <td>The traffic lights</td>
@@ -3233,13 +3255,10 @@ e.g. without a simulator:</p>
 <p>Some of it is not carried over, and the command says so where it applies:</p>
 <ul>
 <li><strong>The verdict.</strong> A T4Scene says what happened, not what was right. The
-  document passes when the recorded time is over and fails on a collision. Judge
+  document passes when the recording is over and fails on a collision. Judge
   tags (<code>label:</code>, <code>difficulty:</code>, <code>ignored_track_id:</code>, ...) are kept in
   <code>source.json</code>. To have the run judged by them, <a href="#a-run-back-beside-its-recording">take it
   back</a>.</li>
-<li><strong>Frames by place.</strong> A case of a list with <code>"perception_mode": "reproducer"</code>
-  shows the recorded frame nearest the ego, not the one due by the clock. The
-  replay keeps to the clock, so such a case is refused.</li>
 <li><strong>Lamps.</strong> A CARLA light shows one colour. A green arrow is green to the
   lanes that go its way.</li>
 <li><strong>How tight the ego turns</strong>, which a T4Scene does not say and the STL driver
@@ -3248,6 +3267,20 @@ e.g. without a simulator:</p>
 <p>What the other road users may do, which the STL driver plans against, is the
 published figures the Scenario Editor's starter uses, and for a pedestrian the
 fastest the scene has one walk. Change the document's parameters to change them.</p>
+<h4 id="by-the-clock-or-by-the-egos-place">By the clock or by the ego's place<a class="headerlink" href="#by-the-clock-or-by-the-egos-place" title="Permanent link">&para;</a></h4>
+<p>A case of a list may name a <code>perception_mode</code>, as a T4 devkit's closed loop does:</p>
+<ul>
+<li><code>replayer</code>, or none: the recording plays by the clock. The run is over after
+  the recorded time, and times out after twice it.</li>
+<li><code>reproducer</code>: the recording plays by <a href="../trajectory/#by-the-egos-place">how far along the recorded
+  drive</a> the ego has come, lights included. The
+  run is over when the recording is, and times out after three times the
+  recorded time, as the devkit's does.</li>
+</ul>
+<p>The <code>reproducer</code> differs from the devkit's once the ego stands still where the
+recorded one drove on. The devkit puts the ego back on the recording after 100
+ticks. Here the ego is never moved: after 5 s the recording runs on by the clock
+until the ego moves (the replay's <code>standstill_s</code>).</p>
 <h4 id="how-tight-the-ego-turns">How tight the ego turns<a class="headerlink" href="#how-tight-the-ego-turns" title="Permanent link">&para;</a></h4>
 <p>A T4Scene gives the ego's length, width and wheelbase, not how tight it
 turns, which the STL driver takes from <code>specified_vehicle.minimum_turning_radius_m</code>
@@ -3300,9 +3333,13 @@ The others are the run's:</p>
 </ul>
 <p>It has no traffic lights and no route. The run's own verdict is the tag
 <code>simulator_result:</code> <code>passed</code>, <code>failure</code> or, for an invalid run, <code>error</code>. A run
-that ended early covers fewer rows. <code>report.json</code> says what became of each run.</p>
+that ended early covers fewer rows. One that took longer than the recording, as a
+<code>reproducer</code> case may, is cut at the recording's last row: <code>rows_left_out</code> in
+<code>report.json</code> says by how many, and its <code>simulator_result:</code> is still of the whole
+run. <code>report.json</code> says what became of each run.</p>
 <p>A run is refused when it is not of these rows of this Scene (its ego starts over
-0.5 m off, or its replayed road users are as far from the recorded ones), when it
+0.5 m off, or its replayed road users are as far from the recorded ones, which is
+not asked of a <code>reproducer</code> case), when it
 started after the Scene's episode, or when the dataset has a run of the Scene
 already.</p>
 <h2 id="sensor-data">Sensor data<a class="headerlink" href="#sensor-data" title="Permanent link">&para;</a></h2>
@@ -3593,7 +3630,7 @@ observations cannot recover those decisions.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 14:54:28 UTC"><span class="timeago" datetime="2027-01-01T14:54:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 14:54:28 UTC">2027-01-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 12:19:59 UTC"><span class="timeago" datetime="2027-01-02T12:19:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 12:19:59 UTC">2027-01-02</span>
   </span>
 
     

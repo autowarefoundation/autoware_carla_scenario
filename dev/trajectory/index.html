@@ -2160,6 +2160,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Replaying a recording&#39;s road users: ReplayTrafficAction">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#by-the-egos-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By the ego's place
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -2921,6 +2938,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Replaying a recording&#39;s road users: ReplayTrafficAction">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#by-the-egos-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        By the ego's place
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -4879,7 +4913,7 @@ built, naming the file and the row or object (#4157).</p>
   taken out of the world after its last sample. <em>N</em> counts from 1 in every run,
   across all the replays of the run, so a case names its road users (and their
   WOSAC object ids) the same whatever ran before it in a batch. When the
-  recording ends, or <code>until</code> fires, every one left is taken out, and the
+  recording ends (or <code>end_time_s</code> into it is reached), or <code>until</code> fires, every one left is taken out, and the
   action completes: an <em>Action state</em> condition on it reaching <em>Complete</em>
   waits for the end of the recording.</li>
 <li><strong>Place.</strong> Positions are Autoware's <code>map</code> frame, so the run has to be on
@@ -4895,6 +4929,42 @@ built, naming the file and the row or object (#4157).</p>
   between the samples it is placed between, so what reads its speed sees the
   recording's; a pedestrian is walked at it.</li>
 </ul>
+<h3 id="by-the-egos-place">By the ego's place<a class="headerlink" href="#by-the-egos-place" title="Permanent link">&para;</a></h3>
+<p>By the clock, an ego slower or faster than the recorded one meets another scene
+than it did. <code>follow="ego"</code> (the card's <em>Goes with</em>) plays the recording by place
+instead: what is shown is what the recorded ego had around it where the ego now
+is, as Autoware's perception reproducer does. The road users still do not react
+to the ego.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="bp">self</span><span class="o">.</span><span class="n">register_init</span><span class="p">(</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>    <span class="n">ReplayTrafficAction</span><span class="p">(</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>        <span class="s2">"recordings/Run.t4scene.pb"</span><span class="p">,</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>        <span class="n">follow</span><span class="o">=</span><span class="s2">"ego"</span><span class="p">,</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>        <span class="n">signal_controller</span><span class="o">=</span><span class="s2">"recorded_signals"</span><span class="p">,</span>  <span class="c1"># the recorded lights, if any</span>
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>    <span class="p">)</span>
+<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><strong>The ego's place</strong> is its nearest point on the recorded ego's path, from where
+  it last was on, while it heads within 45 degrees of it. It needs a T4Scene with
+  the ego's poses, its <code>length</code> and its <code>base_link_to_front</code>; any other recording
+  is refused.</li>
+<li><strong>Within 1.5 m</strong> of the recorded place the recording plays at the clock's pace.
+  So an ego driving as recorded sees it as by the clock, and what the recorded ego
+  waited through, such as a red light, takes as long again.</li>
+<li><strong>Behind</strong>, the recording waits for the ego, and its road users slow down and
+  stand with it: they are given the speed they are moved at. It never runs back.</li>
+<li><strong>Ahead</strong>, it skips to the ego's place. An ego that runs the light the recorded
+  one waited at skips the wait: road users jump, and may land in its way. They are
+  given at most twice their recorded speed.</li>
+<li><strong>Standing.</strong> An ego that waits for a road user which itself waits for the ego
+  would wait for ever. Once it has stood for <code>standstill_s</code> (default 5 s) the
+  recording runs on by the clock until it moves.</li>
+<li><strong>Lights.</strong> <code>signal_controller</code> names the controller playing the recorded
+  lights, which then keeps step with the replay. Let each phase state every light:
+  one that is skipped sets none.</li>
+</ul>
+<p>How long the replay takes is up to the ego, so end the run on an <em>Action state</em>
+condition on the replay, with a timeout, not after the recorded time.</p>
 
 
 
@@ -4917,7 +4987,7 @@ built, naming the file and the row or object (#4157).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 09:25:00 UTC"><span class="timeago" datetime="2027-01-02T09:25:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 09:25:00 UTC">2027-01-02</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 2, 2027 12:19:59 UTC"><span class="timeago" datetime="2027-01-02T12:19:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 2, 2027 12:19:59 UTC">2027-01-02</span>
   </span>
 
     
