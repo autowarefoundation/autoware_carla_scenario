@@ -7,17 +7,42 @@ in one condition group -- is written out in the document wherever it is, so
 a chain of checks or flags that waits on each link so can double its trigger
 or more a link, well within the depth the import carries. Writing such a
 document ran out of memory (a `MemoryError`, or a `PanicException` from
-pydantic), or took minutes and gigabytes. An action, an `exitSuccess` or
+pydantic), or took minutes and gigabytes: converting and writing a document
+takes some 0.17 ms and 5.7 KB a condition. An action, an `exitSuccess` or
 `exitFailure`, or the storyboard's stop trigger whose trigger would be
-written out as more than 500 000 conditions is now left out with an error
+written out as more than 200 000 conditions is now left out with an error
 instead (`left out: a trigger written out as 4882811 conditions, more than
-500000`), in a second (#4702). No storyboard of the tests comes near it: the
-largest writes 9 conditions.
+200000`), in a second (#4702). So is one that would bring the document's
+triggers, together, past 500 000 conditions: nine triggers of 196 000 each
+ran out of memory all the same. The storyboard's stop trigger and its
+`exitSuccess` and `exitFailure` are counted first, then its actions in the
+storyboard's order, so a document too large keeps its ends and leaves out
+its later actions (`left out: a trigger of npc written out as 195311
+conditions, which would bring the document's triggers to 585936, more than
+500000`); one that still fits after them is written. What is left out stays
+out, and what waits on it, link by link, is left out with it (`the state of
+action 'cc', which the document has no action for`), though the room that
+frees might now fit it: the translation settles, and says what it left out.
+An end is counted before the action it waits on, so an `exitSuccess` that
+takes the room of that action leaves it out, and is then left out itself,
+waiting on an action the document does not write. Whatever the translation
+settles on, the document names only actions it writes: anything else that
+names one it does not is left out too (`left out: npc_k1 waits on action
+'npc_k2', which the document does not write`). No storyboard of the tests
+comes near either: the largest writes 9 conditions, and the longest chains
+the depth guard carries 76 455.
+
+An action left out once a long chain of flags is learned -- too large, or
+one the document has none of -- now says so. Its storyboard used to settle
+on what the eighth pass learned, and say instead that the chain's first flag
+was not set (`a parameter condition on $f0, which is not set as a flag`).
 
 What to do:
 
 - **Shorten the chain** an action's trigger is left out for: wait on each
   link once, on one edge, or on a time.
+- **Wait on fewer of them**: a document that is too large leaves out its
+  later actions; have fewer events wait on the longest chain.
 
 ## A junction loop is no `u_turn`; a U-turn prefers the road's own other way
 

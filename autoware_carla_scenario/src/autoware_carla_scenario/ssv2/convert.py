@@ -847,6 +847,21 @@ class _Translation:
         self.selectors: list[Any] = []
         self.pass_conditions: list["ConditionNode"] = []
         self.fail_conditions: list["ConditionNode"] = []
+        #: The triggers this pass wrote that the document's budget counts
+        #: (:meth:`_why_left_out`): each one's rank (the stop trigger 0, an
+        #: ``exitSuccess`` or ``exitFailure`` 1, an action 2), key and size,
+        #: in the storyboard's order; and how often this pass met each place.
+        self._budgeted: list[tuple[int, tuple[str, ...], int]] = []
+        self._budget_places: dict[tuple[str, ...], int] = {}
+        #: The triggers left out to keep the document within its budget
+        #: (:meth:`_over_budget`), by key, with why: kept from pass to pass,
+        #: and only ever added to.
+        self._left_out: dict[tuple[str, ...], str] = {}
+        #: Where each action this pass wrote and each ``exitSuccess``,
+        #: ``exitFailure`` and stop trigger (by the node's ``id()``) came
+        #: from, to say so should it be left out (:meth:`_without_dangling`).
+        self._written_at: dict[str, str] = {}
+        self._verdicts_at: dict[int, str] = {}
         self.action_ids: dict[str, list[str]] = {}
         self.event_ids: dict[str, list[str]] = {}
         #: Storyboard element type -> name -> the document action ids it became.
@@ -2051,9 +2066,44 @@ class _Translation:
         from settling.  Where they do not settle all the same -- what some
         conditions allow can come and go -- the translation is the one that
         pass made, or, where the ids never settle, the one from what the
-        eighth pass learned."""
+        eighth pass learned.
+
+        The translation the passes end on, with the storyboard's stop
+        trigger, is then held to the document's budget (:meth:`_over_budget`):
+        the triggers that bring it past :data:`_LARGEST_DOCUMENT` are left out
+        from then on, and the passes go on from what they learned, until one
+        leaves out nothing more.  What the passes learn does not hang on the
+        budget -- the triggers they count are those the passes write, in
+        full -- so a document within it is translated as if there were none;
+        and what one leaves out stays out, so the passes end: there are only
+        so many triggers to leave out.
+
+        Each round of the budget starts the passes afresh, from what they
+        knew before the first, with what is left out left out from the
+        first pass on: what waits on it, link by link, then never has it to
+        unlearn.  Gone on from what the round before learned, the passes
+        unlearned a long chain a link a pass, knowing less each, and fell
+        back on what the eighth learned, where a link was written that
+        waited on one that was not (#4702).  Whatever the passes end on,
+        what the document writes names only what it writes
+        (:meth:`_without_dangling`)."""
         said = self.diagnostics
         models = {k: m.model_copy(deep=True) for k, m in self.models.items()}
+        start = self._learned_now()
+        self._settle(said, models)
+        self._stop_trigger()
+        while self._over_budget():
+            self._learn(start)
+            self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
+            self._settle(said, models)
+            self._stop_trigger()
+        self._without_dangling()
+
+    def _settle(self, said: list[Diagnostic], models: dict[str, "Entity"]) -> None:
+        """The passes of :meth:`_storyboard`, from what the ones before
+        learned, to the translation they end on; *said* is what the
+        translation said before the storyboard, *models* the entities as
+        they were before it."""
         limit = self._pass_limit()
         settled = False
         #: What the pass that first learned the ids again was made from, and
@@ -2080,12 +2130,21 @@ class _Translation:
                 {k: set(v) for k, v in self.element_done.items()},
             )
             content = self._content()
-            same_keys = keys == (
+            learned = (
                 self._learned,
                 self._learned_elements,
                 set(self._learned_sets),
                 {k: set(v) for k, v in self._learned_done.items()},
             )
+            same_keys = keys == learned
+            # An element with no action is read as one the document has no
+            # action for (:meth:`_value_condition`): an action left out once
+            # what it waits on is learned -- too large, say -- is met with
+            # none where it was not met before, which the next pass reads
+            # the same way.  Its ids have not moved, and the passes go on to
+            # say why it is left out, rather than fall back on what the
+            # eighth pass learned.
+            moved = not same_keys and _with_ids(keys) != _with_ids(learned)
             settled = same_keys and content == self._learned_content
             if not same_keys:
                 since, steady = None, 0
@@ -2107,7 +2166,7 @@ class _Translation:
                 # this one learned again: what a further pass would give.
                 break
             self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
-            stalled = not same_keys and passes >= 8 and not grew
+            stalled = moved and passes >= 8 and not grew
             # A flag or check learns what it waits on a link a pass.
             if passes >= limit or stalled or steady > len(content) + 1:
                 break
@@ -2119,9 +2178,8 @@ class _Translation:
             elif stalled and eighth is not None:
                 self._learn(eighth)
             self.models.update({k: m.model_copy(deep=True) for k, m in models.items()})
-            self.diagnostics = said
+            self.diagnostics = list(said)
             self._translate_once()
-        self._stop_trigger()
 
     def _hold(self, since: _Learned) -> None:
         """Keep each flag and check that waits on itself (:meth:`_content`)
@@ -2229,6 +2287,8 @@ class _Translation:
 
     def _reset(self) -> None:
         self.actions, self.pass_conditions, self.fail_conditions = [], [], []
+        self._budgeted, self._budget_places = [], {}
+        self._written_at, self._verdicts_at = {}, {}
         self.selectors = []
         self._used_action_ids = set()
         self.action_ids, self.event_ids = {}, {}
@@ -3105,8 +3165,9 @@ class _Translation:
             command_type = self._safe_text(attr(command, "type")) or ""
             if command_type in ("exitSuccess", "exitFailure"):
                 condition = _simplify(trigger)
-                if condition is not None and (written := _size(condition)) > _LARGEST:
-                    self.error(path, f"left out: a trigger {_too_large(written)}")
+                written = 0 if condition is None else _size(condition)
+                if (why := self._why_left_out(1, (path,), written)) is not None:
+                    self.error(path, f"left out: a trigger {why}")
                     return []
                 if condition is None:
                     condition = _node("always_true")
@@ -3117,6 +3178,7 @@ class _Translation:
                     else self.fail_conditions
                 )
                 target.append(condition.model_copy(deep=True))
+                self._verdicts_at[id(target[-1])] = path
                 return []
         if kind == "GlobalAction":
             set_action = _parameter_set(body)
@@ -3157,19 +3219,150 @@ class _Translation:
                     "the storyboard's stop trigger has no equivalent",
                 )
                 return
-            if (written := _size(trigger)) > _LARGEST:
+            written = _size(trigger)
+            why = self._why_left_out(0, ("Storyboard/StopTrigger",), written)
+            if why is not None:
                 self.error(
                     "Storyboard/StopTrigger",
-                    f"the storyboard's stop trigger is left out: {_too_large(written)}",
+                    f"the storyboard's stop trigger is left out: {why}",
                 )
                 return
             # ssv2 ends a run its stop trigger stops without a verdict: as a
             # failure, since no exitSuccess passed it.
             self.fail_conditions.append(trigger)
+            self._verdicts_at[id(trigger)] = "Storyboard/StopTrigger"
             self.info(
                 "Storyboard/StopTrigger",
                 "the storyboard's stop trigger fails the run, as it ends it in ssv2 with no success",
             )
+
+    def _why_left_out(
+        self, rank: int, place: tuple[str, ...], written: int
+    ) -> Optional[str]:
+        """Why a trigger written out as *written* conditions (:func:`_size`)
+        at *place* is left out, or ``None``: past :data:`_LARGEST` on its
+        own, or left out to keep the document within its budget in a pass
+        before (:meth:`_over_budget`).  One that is written is counted
+        towards the budget, with its *rank* there: the storyboard's stop
+        trigger 0, an ``exitSuccess`` or ``exitFailure`` 1, an action 2.
+
+        A place is a trigger's path (and an action's actor), and how often
+        the pass met it before: the same each pass, whatever is left out."""
+        seen = self._budget_places.get(place, 0)
+        self._budget_places[place] = seen + 1
+        key = (*place, str(seen))
+        if written > _LARGEST:
+            return _too_large(written)
+        if key in self._left_out:
+            return self._left_out[key]
+        self._budgeted.append((rank, key, written))
+        return None
+
+    def _over_budget(self) -> bool:
+        """Leave out, from now on, the triggers that bring the translation
+        just made past :data:`_LARGEST_DOCUMENT` conditions together, and
+        say whether there were any.
+
+        They are counted the storyboard's stop trigger first, then its
+        ``exitSuccess`` and ``exitFailure`` triggers, then its actions, each
+        in the storyboard's order: a document too large keeps its ends and
+        leaves out its later actions, and one that still fits after one left
+        out is kept.  What is left out stays out, though a pass after may
+        find it would fit (what waited on what it left out, left out with it
+        or not, is smaller there): the passes could otherwise go back and
+        forth between two translations, each of which leaves out what the
+        other needs."""
+        total = 0
+        added = False
+        for _, key, written in sorted(self._budgeted, key=lambda item: item[0]):
+            if total + written <= _LARGEST_DOCUMENT:
+                total += written
+                continue
+            self._left_out[key] = (
+                f"written out as {_conditions(written)}, which would bring the "
+                f"document's triggers to {total + written}, more than "
+                f"{_LARGEST_DOCUMENT}"
+            )
+            added = True
+        return added
+
+    def _without_dangling(self) -> None:
+        """Leave out each action, ``exitSuccess``, ``exitFailure`` and the
+        stop trigger that names an action the document does not write --
+        and then what names one of those -- until what is written names only
+        what is written.
+
+        The passes read an action they have no id for as one the document
+        has no action for, and leave out what waits on it, so a translation
+        they settle on names none: this holds the document to that whatever
+        they end on (#4702).  It leaves out nothing from one that is
+        already whole."""
+        from ..authoring.models import condition_refs  # noqa: PLC0415
+        from ..authoring.registry import field_holders, get_action_spec  # noqa: PLC0415
+
+        def missing(nodes: list[Optional["ConditionNode"]], written: set[str]) -> str:
+            seen: set[int] = set()
+            stack = [n for n in nodes if n is not None]
+            while stack:
+                node = stack.pop()
+                if id(node) in seen:
+                    continue
+                seen.add(id(node))
+                for ref in condition_refs(node, "action"):
+                    if ref not in written:
+                        return ref
+                stack.extend(reversed(node.children))
+            return ""
+
+        def named(action: Any, written: set[str]) -> str:
+            spec = get_action_spec(action.type)
+            if spec is not None:
+                for field_spec, holder in field_holders(spec.fields, action.params):
+                    value = holder.get(field_spec.name)
+                    if (
+                        field_spec.kind == "action"
+                        and value
+                        and str(value) not in written
+                    ):
+                        return str(value)
+            gates = [g.condition for g in action.advance_conditions]
+            return missing([action.trigger, *gates], written)
+
+        while True:
+            written = {a.id for a in self.actions}
+            kept = []
+            for action in self.actions:
+                if ref := named(action, written):
+                    self.error(
+                        self._written_at.get(action.id, "Storyboard"),
+                        f"left out: {action.id} waits on action {ref!r}, which "
+                        "the document does not write",
+                    )
+                else:
+                    kept.append(action)
+            if len(kept) == len(self.actions):
+                break
+            self.actions = kept
+        for conditions in (self.pass_conditions, self.fail_conditions):
+            whole = []
+            for condition in conditions:
+                if ref := missing([condition], written):
+                    self.error(
+                        self._verdicts_at.get(id(condition), "Storyboard"),
+                        f"left out: a trigger that waits on action {ref!r}, "
+                        "which the document does not write",
+                    )
+                else:
+                    whole.append(condition)
+            conditions[:] = whole
+        for selector in self.selectors:
+            # A selector is no trigger: it is written, and said of.
+            if ref := missing([selector.where], written):
+                self.error(
+                    f"Selector[{selector.id}]",
+                    f"the selector {selector.id} picks on action {ref!r}, which "
+                    "the document does not write",
+                )
 
     def _count(self, text: Optional[str]) -> float:
         try:
@@ -3196,6 +3389,7 @@ class _Translation:
         from ..authoring._builders_generated import OVERRIDING_ACTIONS  # noqa: PLC0415
         from ..authoring.models import ActionNode  # noqa: PLC0415
 
+        budgeted = len(self._budgeted)
         try:
             actor_id = None
             if actor is not None:
@@ -3219,12 +3413,18 @@ class _Translation:
                     )
                     return None
             simplified = _simplify(trigger)
-            if simplified is not None and (written := _size(simplified)) > _LARGEST:
-                raise Unsupported(f"a trigger {_too_large(written)}")
+            written = 0 if simplified is None else _size(simplified)
+            why = self._why_left_out(2, (path, actor or ""), written)
+            if why is not None:
+                # An event's actions are written, and counted, an actor each.
+                of = f" of {actor}" if actor and written <= _LARGEST else ""
+                raise Unsupported(f"a trigger{of} {why}")
             type_, params, gates = self._action(
                 action, actor, path, simplified, walking_speed=walking_speed
             )
         except Unsupported as why:
+            # Not written, so not counted either.
+            del self._budgeted[budgeted:]
             self.error(path, f"left out: {why}")
             return None
         if trigger is None and phase == "pre_tick":
@@ -3243,6 +3443,7 @@ class _Translation:
             overrides=type_ in OVERRIDING_ACTIONS,
         )
         self.actions.append(node)
+        self._written_at[node.id] = path
         if type_ == "set_speed" and actor_id is not None:
             end = self._speed_end(action)
             if end is not None:
@@ -4663,21 +4864,55 @@ def _size(node: "ConditionNode") -> int:
 #: document writes each out wherever it is, so an edge, or two conditions on
 #: one check, makes a chain's trigger twice as large or more a link, well
 #: within the depth guard (:func:`_deepest`): a storyboard's trigger of 22.5
-#: million conditions ran out of memory when written (#4702).  Writing takes
-#: some 4 KB and 0.1 ms a condition, so this many take 2 GB and a minute.  The
-#: tests' storyboards write at most 9, and the chains of checks and flags the
-#: depth guard carries at most 763 on one edge and 76 455 on both (six links
-#: on ``risingOrFalling``).  Past this a trigger is left out, said in a
-#: second rather than after minutes of writing.  It is checked where a
-#: trigger is written (:meth:`_Translation._add`, an ``exitSuccess`` or
-#: ``exitFailure``, the storyboard's stop trigger), not where a check or a
-#: flag is waited on: what waits on it may not write it out at all
-#: (simplified away, or cut by the depth guard further on).
-_LARGEST = 500_000
+#: million conditions ran out of memory when written (#4702).  Converting
+#: and dumping a document takes some 0.17 ms and 5.7 KB a condition (0.4 ms
+#: on a loaded machine): a trigger of 196 000 conditions took 33 s and
+#: 1.1 GB (14 s and 0.6 GB to convert).  The tests' storyboards write at
+#: most 9, and the chains of checks and flags the depth guard carries at
+#: most 763 on one edge and 76 455 on both (six links on
+#: ``risingOrFalling``), which this keeps with room to spare.  Past this a
+#: trigger is left out, said in a second rather than after minutes of
+#: writing.  It is checked where a trigger is written
+#: (:meth:`_Translation._add`, an ``exitSuccess`` or ``exitFailure``, the
+#: storyboard's stop trigger), not where a check or a flag is waited on:
+#: what waits on it may not write it out at all (simplified away, or cut by
+#: the depth guard further on).
+_LARGEST = 200_000
+
+#: The most conditions the triggers of a document may be written out as
+#: together (:meth:`_Translation._over_budget`): each under
+#: :data:`_LARGEST`, nine triggers of 196 000 conditions ran out of memory
+#: all the same (#4702).  This many take some 2.9 GB and 85 s to convert and
+#: dump, as one trigger at the 500 000 :data:`_LARGEST` was before; a
+#: trigger that would bring the document past it is left out.  The passes
+#: write their triggers in full (shared, so the same conditions, not copies
+#: of them): only the document is written out.
+_LARGEST_DOCUMENT = 500_000
+
+
+def _with_ids(keys: tuple[Any, ...]) -> tuple[Any, ...]:
+    """What a pass learned (:meth:`_Translation._storyboard`'s keys) without
+    the actions, events and elements that became no action: one that is not
+    there is read the same way."""
+    (actions, events), elements, *rest = keys
+
+    def named(table: dict[str, list[str]]) -> dict[str, list[str]]:
+        return {name: ids for name, ids in table.items() if ids}
+
+    return (
+        (named(actions), named(events)),
+        {kind: named(table) for kind, table in elements.items()},
+        *rest,
+    )
 
 
 def _too_large(written: int) -> str:
-    return f"written out as {written} conditions, more than {_LARGEST}"
+    return f"written out as {_conditions(written)}, more than {_LARGEST}"
+
+
+def _conditions(count: int) -> str:
+    """*count* conditions, in words: ``1 condition``, ``2045 conditions``."""
+    return f"{count} condition" if count == 1 else f"{count} conditions"
 
 
 #: The least :func:`_deepest` is, however low the recursion limit: a check
