@@ -39,6 +39,17 @@ describe("browser validation", () => {
     }
   });
 
+  it("warns of a goal no route leads to from the spawn", () => {
+    const goalIssues = validateDocument(starter, map).filter((i) => i.path === "entities[0].goal");
+    expect(goalIssues).toEqual([]);
+    // The same ids on a map where the road does not go on.
+    const dead = structuredClone(map);
+    for (const l of Object.values(dead.lanelets)) l.successors = [];
+    expect(
+      validateDocument(starter, dead).filter((i) => i.message.includes("no route from spawn")),
+    ).toMatchObject([{ level: "warning", path: "entities[0].goal", target: "ego" }]);
+  });
+
   it("names unknown keys, missing references, bad choices and bounds", () => {
     const doc = structuredClone(starter);
     (doc as any).typo_key = 1;

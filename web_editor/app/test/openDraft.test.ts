@@ -13,6 +13,7 @@ import { app, createDraft, openDraft, previewStore, replaceDocument } from "../s
 vi.mock("../src/map/maps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/map/maps")>()),
   loadMap: () => new Promise(() => {}),
+  lacksXodr: async (key: string) => key === "bare",
 }));
 
 // The preview's worker: each run waits until the test finishes it.
@@ -102,5 +103,56 @@ describe("opening another draft", () => {
     runs[1](outcome);
     await again;
     expect(previewStore.get()).toMatchObject({ status: "ready", outcome, stale: false });
+  });
+});
+
+describe("a map loaded without its OpenDRIVE", () => {
+  const open = (key: string, patch: Record<string, unknown> = {}) => {
+    app.set({ map: null });
+    const doc = template("starter");
+    Object.assign(doc.map as object, patch);
+    createDraft(doc, { kind: "user", key });
+  };
+  const source = () => app.get().draft?.mapSource;
+
+  it("gives way to the site's map the document names when the draft is opened", async () => {
+    open("bare");
+    await vi.waitFor(() => expect(source()).toEqual({ kind: "builtin", key: "nishishinjuku" }));
+  });
+
+  it("stays when it has one, or when the map is the document's own", async () => {
+    open("whole");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(source()).toEqual({ kind: "user", key: "whole" });
+    open("bare", { directory: "/maps/a" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(source()).toEqual({ kind: "user", key: "bare" });
+  });
+
+  it("runs the preview once the map has one", async () => {
+    draft("A");
+    const bare = { ...map, xodr: null };
+    app.set({ map: bare });
+    await preview.open();
+    expect(previewStore.get().status).toBe("error");
+    expect(previewStore.get().message).toContain(".xodr");
+
+    preview.mapChanged(bare);
+    expect(runs).toHaveLength(0);
+    app.set({ map });
+    preview.mapChanged(map);
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    runs[0](outcome);
+    await vi.waitFor(() => expect(previewStore.get().status).toBe("ready"));
+  });
+
+  it("does not run once the preview was closed", async () => {
+    draft("A");
+    app.set({ map: { ...map, xodr: null } });
+    await preview.open();
+    preview.close();
+    app.set({ map });
+    preview.mapChanged(map);
+    expect(runs).toHaveLength(0);
   });
 });

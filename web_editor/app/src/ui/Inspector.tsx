@@ -1,6 +1,7 @@
 // The right-hand inspector: the form for whatever is selected.
 
 import { useState } from "preact/hooks";
+import { otherThanNamed } from "../map/maps";
 import { describeCondition } from "../model/describe";
 import {
   type ActionNode,
@@ -29,7 +30,7 @@ import {
   schema,
 } from "../model/schema";
 import { dumpDocumentYaml, loadDocumentYaml } from "../model/yaml";
-import { app, edit, previewStore, select, toast } from "../state/app";
+import { app, edit, previewStore, select, setDraftMap, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
 import { ConditionEditor, ConditionTypeSelect } from "./ConditionTree";
 import { Fields, NumberInput, PickButton, Row, YamlInput } from "./fields";
@@ -94,6 +95,7 @@ function TextInput(props: {
 
 function ScenarioInspector({ doc }: { doc: ScenarioDocument }) {
   const map = useSelector(app, (s) => s.map);
+  const other = map ? otherThanNamed(doc.map, map) : null;
   return (
     <>
       <Section title="Scenario">
@@ -160,6 +162,15 @@ function ScenarioInspector({ doc }: { doc: ScenarioDocument }) {
           Drawn: <b>{map?.name ?? "none"}</b>
           {map ? ` · ${Object.keys(map.lanelets.lanelets).length} lanelets` : ""}
         </p>
+        {other ? (
+          <div class="note warn">
+            The scenario names {other.title}, and its lanelet ids are that map's: on the map drawn
+            they can be other roads.{" "}
+            <button type="button" onClick={() => setDraftMap({ kind: "builtin", key: other.key })}>
+              Use {other.title}
+            </button>
+          </div>
+        ) : null}
         <div class="fields">
           {(["group", "name", "source", "directory", "lanelet2_path", "xodr_path"] as const).map(
             (k) => (

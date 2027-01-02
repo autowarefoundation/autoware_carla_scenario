@@ -1,8 +1,8 @@
 // The map a document's `map.source` names, on Hugging Face.
 
 import { existsSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vitest";
-import { townXodr } from "../src/map/maps";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { otherThanNamed, townXodr } from "../src/map/maps";
 import { chooseMapFiles, parseHubSource, remoteMap } from "../src/map/remote";
 
 const SOURCE = "git+https://huggingface.co/datasets/o/maps@abc123#autoware_maps/TownA";
@@ -66,4 +66,21 @@ it("gives CARLA's towns the OpenDRIVE their folder lacks", () => {
   expect(existsSync(new URL(`../maps/${name}`, import.meta.url))).toBe(true);
   expect(townXodr("https://example.com/toString/a.osm")).toBeNull();
   expect(townXodr("a.osm")).toBeNull();
+});
+
+describe("the map drawn and the map named", () => {
+  const user = (name: string) => ({ source: { kind: "user", key: "k" } as const, name });
+  const named = { group: "nishishinjuku", lanelet2_path: "data/nishishinjuku.osm" };
+
+  it("differ when the user's file is another map", () => {
+    expect(otherThanNamed(named, user("lanelet2_map (1).osm"))?.key).toBe("nishishinjuku");
+  });
+
+  it("agree on the site's map, a copy of it, and a map of the document's own", () => {
+    const builtin = { source: { kind: "builtin", key: "nishishinjuku" } as const, name: "x" };
+    expect(otherThanNamed(named, builtin)).toBeNull();
+    expect(otherThanNamed(named, user("nishishinjuku.osm"))).toBeNull();
+    expect(otherThanNamed({ ...named, directory: "/maps/a" }, user("a.osm"))).toBeNull();
+    expect(otherThanNamed({ group: "mine" }, user("a.osm"))).toBeNull();
+  });
 });

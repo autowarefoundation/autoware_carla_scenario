@@ -3,14 +3,16 @@
 // recording, its verdict and how each verdict condition ended.
 
 import { useEffect, useRef, useState } from "preact/hooks";
+import { namedBuiltin } from "../map/maps";
 import { describeCondition } from "../model/describe";
 import { findCondition, type ScenarioDocument } from "../model/doc";
 import { preview } from "../preview/controller";
 import { rerunViewerBaseUrl } from "../preview/rerunViewer";
 import { type ConditionStatus, conditionId, type PreviewOutcome } from "../preview/types";
 import { loopPlayback, playFromStart, seekWhenLoaded, setShownViewer } from "../preview/viewerTime";
-import { app, previewStore, select } from "../state/app";
+import { app, previewStore, select, setDraftMap, toast } from "../state/app";
 import { useSelector } from "../state/createStore";
+import { addXodr, pickFiles } from "./mapFiles";
 
 /** Rerun's web viewer (`@rerun-io/web-viewer`, the minor version the
  *  recording is written with), loaded the first time a recording is shown. */
@@ -97,8 +99,39 @@ function Verdict(props: { outcome: PreviewOutcome }) {
   );
 }
 
+/** What to do about a map loaded without its OpenDRIVE: go back to the
+ *  site's map when the document names it, or add the file. The preview runs
+ *  once the map has one (Controller.mapChanged). */
+function MissingXodr(props: { doc: ScenarioDocument }) {
+  const builtin = namedBuiltin(props.doc.map);
+  return (
+    <div class="inline wrap">
+      {builtin ? (
+        <button
+          type="button"
+          class="primary"
+          onClick={() => setDraftMap({ kind: "builtin", key: builtin.key })}
+          title="The map the scenario names, shipped with the site"
+        >
+          Use {builtin.title}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        onClick={async () => {
+          if (!(await addXodr(await pickFiles(".xodr,.gz,.yaml", true))))
+            toast("Choose the map's .xodr", "error");
+        }}
+      >
+        Add its .xodr…
+      </button>
+    </div>
+  );
+}
+
 export function PreviewStage() {
   const doc = useSelector(app, (s) => s.doc);
+  const noXodr = useSelector(app, (s) => s.map !== null && !s.map.xodr);
   const p = useSelector(previewStore, (s) => s);
   if (!doc) return null;
   const running = p.status === "running";
@@ -148,7 +181,10 @@ export function PreviewStage() {
         ) : null}
         {p.outcome ? <Verdict outcome={p.outcome} /> : null}
         {running || p.status === "error" ? (
-          <div class={`preview-message ${running ? "loading" : "error"}`}>{p.message}</div>
+          <div class={`preview-message ${running ? "loading" : "error"}`}>
+            {p.message}
+            {!running && noXodr ? <MissingXodr doc={doc} /> : null}
+          </div>
         ) : null}
       </div>
     </div>

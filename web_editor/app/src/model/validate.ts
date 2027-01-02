@@ -387,6 +387,21 @@ function checkAction(
   });
 }
 
+/** Whether lanelet *to* can be driven to from *from*: along successors, and
+ *  across to a neighbour. Lane markings are not read, so a route only a solid
+ *  line forbids counts. */
+function reachable(map: LaneletMap, from: number, to: number): boolean {
+  const seen = new Set([from]);
+  for (const id of seen) {
+    if (id === to) return true;
+    const l = map.lanelets[id];
+    if (!l) continue;
+    for (const next of [...l.successors, l.left_lanelet, l.right_lanelet])
+      if (next !== null) seen.add(next);
+  }
+  return false;
+}
+
 export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null): Issue[] {
   const out: Issue[] = [];
   if (schema.document_schema) checkSchema(schema.document_schema, doc, "", out);
@@ -467,6 +482,21 @@ export function validateDocument(doc: ScenarioDocument, map: LaneletMap | null):
         level: "warning",
         path: `${p}.goal`,
         message: `${e.id}: goal lanelet ${e.goal.lanelet_id} is not on the map`,
+        target: e.id,
+      });
+    else if (
+      e.goal &&
+      map &&
+      typeof lanelet === "number" &&
+      e.spawn?.mode !== "constraint_search" &&
+      e.goal.mode !== "constraint_search" &&
+      map.lanelets[lanelet] &&
+      !reachable(map, lanelet, e.goal.lanelet_id)
+    )
+      out.push({
+        level: "warning",
+        path: `${p}.goal`,
+        message: `${e.id}: no route from spawn lanelet ${lanelet} to goal lanelet ${e.goal.lanelet_id} on the map drawn`,
         target: e.id,
       });
   });

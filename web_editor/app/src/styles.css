@@ -895,6 +895,11 @@ code {
 .preview-message.error {
   color: var(--bad);
 }
+.preview-message .inline {
+  display: flex;
+  margin-top: 10px;
+  justify-content: center;
+}
 .preview-status {
   padding: 10px 12px;
   width: 100%;
