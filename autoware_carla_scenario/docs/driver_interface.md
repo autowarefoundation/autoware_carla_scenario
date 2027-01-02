@@ -107,9 +107,12 @@ everything. Name the policy in `driver.policy` (a reference policy, or
 uv run scenario ego.entity=carla_driver driver.policy=route_follower
 ```
 
-The policy is built once per run and served on a free local port; `driver.address`
-is not used. Every scenario of a batch opens its own session on it, so a model is
-loaded once. Over the wire nothing changes: by default the scenario still dials it
+The policy is built when a scenario first needs it and served on a free local
+port; `driver.address` is not used. Every scenario of a batch opens its own session
+on it, so scenarios on the same policy and `driver.policy_settings` load a model
+once. A scenario whose session opens on another one (each document of a batch
+names a settings file of its own) stops serving those no open session uses, and
+frees what they held. Over the wire nothing changes: by default the scenario still dials it
 over gRPC, exactly as it dials a policy in another process, and with
 `driver.transport=direct` it exchanges the same messages without a socket (below).
 

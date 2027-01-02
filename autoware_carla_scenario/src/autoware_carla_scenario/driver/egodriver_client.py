@@ -15,12 +15,12 @@ so the messages are wire compatible with an upstream alpasim driver as well; see
 from __future__ import annotations
 
 import atexit
-import functools
 import logging
 import math
 import os
 import shutil
 import tempfile
+import threading
 from typing import Any, Mapping, Optional, Sequence, cast
 
 import numpy as np
@@ -119,6 +119,9 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         self._non_finite_plans = 0
         #: Where the policy is, for the log: an address, or the in-process servicer.
         self._target = "an injected channel" if channel is not None else config.address
+        #: Whether this client's session claimed the policy this run serves
+        #: (:func:`_claim`), from the first thing lent it until close_session.
+        self._claimed = False
 
     # ------------------------------------------------------------------
     # Connection
@@ -128,6 +131,15 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
     def session_uuid(self) -> Optional[str]:
         """Return the active session id, or ``None`` before :meth:`start_session`."""
         return self._session_uuid
+
+    def _claim_policy(self) -> None:
+        """Claim the policy this run serves (``driver.policy``) for this
+        client's session, once until :meth:`close_session`: the policies no
+        open session uses are stopped (:func:`_claim`)."""
+        if self._config.policy is None or self._claimed:
+            return
+        _claim(self._config.policy, self._config.policy_settings)
+        self._claimed = True
 
     def _connect(self) -> egodriver_pb2_grpc.EgodriverServiceStub:
         """Return the stub, opening the configured transport on first use."""
@@ -231,8 +243,9 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
             carla_driver_interface.contract.ContractError: If the policy speaks a
                 revision this release cannot translate.
         """
-        stub = self._connect()
         try:
+            self._claim_policy()
+            stub = self._connect()
             _lend_steering(self._config, session_uuid, steering)
             self._open_session(stub, session_uuid, scene_id, rear_axle_offset_m, box)
         except BaseException:
@@ -250,6 +263,7 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
     def lend_vehicle_type(self, session_uuid: str, vehicle_type: str) -> None:
         """Lend the policy session *session_uuid*'s ego CARLA blueprint
         (:func:`_lend_vehicle_type`), before :meth:`start_session` opens it."""
+        self._claim_policy()
         _lend_vehicle_type(self._config, session_uuid, vehicle_type)
 
     def lend_session_timing(
@@ -257,11 +271,13 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
     ) -> None:
         """Lend the policy session *session_uuid*'s timing
         (:func:`_lend_session_timing`), before :meth:`start_session` opens it."""
+        self._claim_policy()
         _lend_session_timing(self._config, session_uuid, replan_period_s, tick_s)
 
     def lend_actor_range(self, session_uuid: str, range_m: float) -> None:
         """Lend the policy session *session_uuid*'s actor range
         (:func:`_lend_actor_range`), before :meth:`start_session` opens it."""
+        self._claim_policy()
         _lend_actor_range(self._config, session_uuid, range_m)
 
     def _open_session(
@@ -529,7 +545,9 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         """Close the session, and the channel if this client opened it.
 
         An injected channel is kept (its owner closes it), so the next
-        ``start_session`` rebuilds the stubs on it.  Safe to call more than once.
+        ``start_session`` rebuilds the stubs on it.  The policy this run serves
+        is no longer claimed (:func:`_claim`): it is kept for the next case, and
+        stopped once a session opens on another.  Safe to call more than once.
         """
         if self._stub is not None and self._session_uuid is not None:
             try:
@@ -548,6 +566,9 @@ class EgoDriverGrpcClient(BaseEgoDriverClient):
         if self._channel is not None and self._owns_channel:
             self._channel.close()
             self._channel = None
+        if self._claimed and self._config.policy is not None:
+            self._claimed = False
+            _release(self._config.policy, self._config.policy_settings)
 
     # ------------------------------------------------------------------
     # Internals
@@ -614,16 +635,16 @@ def _open_channel(config: DriverClientConfig) -> tuple[grpc.Channel, str]:
     return grpc.insecure_channel(target, options=channel_options()), target
 
 
-@functools.lru_cache(maxsize=None)
 def _policy(spec: str, settings: Optional[str] = None) -> BaseDriver:
-    """The *spec* policy, loaded once per run whatever transport reaches it.
+    """The *spec* policy, one whatever transport reaches it (:class:`_Served`).
 
-    Every scenario's session goes to the same policy, which the protocol resets
-    between sessions, so a model is loaded once, not per scenario. *settings*,
-    a YAML file of the policy's keyword arguments (``driver.policy_settings``),
-    is what it is built with.
+    Every scenario's session on it goes to the same policy, which the protocol
+    resets between sessions, so consecutive cases on it load a model once, not
+    per scenario; it is dropped once a case opens its sessions on other
+    policies only (:func:`_claim`). *settings*, a YAML file of the policy's
+    keyword arguments (``driver.policy_settings``), is what it is built with.
     """
-    return load_policy(spec, **policy_settings(settings))
+    return _served(spec, settings).policy
 
 
 def policy_settings(path: Optional[str]) -> dict[str, Any]:
@@ -759,19 +780,127 @@ def _lend_map_dir(policy: BaseDriver, map_dir: Optional[str]) -> None:
     _LENT_MAP_DIRS[id(policy)] = map_dir
 
 
-@functools.lru_cache(maxsize=None)
+class _Served:
+    """What this process serves of one policy, ``driver.policy`` built with
+    ``driver.policy_settings``: the policy, and what reaches it -- the
+    servicer the direct transport calls, a server on a local port, a server on
+    a Unix socket -- each made when a session first needs it.
+
+    Kept while a session uses it, and after, for the next case to reuse
+    without loading the policy again; :func:`_claim` drops it once a session
+    opens on another policy and none on this one is open.
+    """
+
+    def __init__(self, spec: str, settings: Optional[str]) -> None:
+        self.spec = spec
+        self.policy: BaseDriver = load_policy(spec, **policy_settings(settings))
+        self.servicer: Optional[EgodriverServicer] = None
+        self.port: Optional[int] = None
+        self.address: Optional[str] = None
+        self._servers: list[grpc.Server] = []
+        self._directory: Optional[str] = None
+
+    def add_server(self, server: grpc.Server) -> None:
+        """Start *server*, or stop it if it does not start, and keep it to stop."""
+        _start_or_stop(server)
+        if not self._servers:
+            # Registered once the entry has something to stop: a case the
+            # sweeper forks runs the handlers it registered (#1568).
+            atexit.register(self.stop)
+        self._servers.append(server)
+
+    def stop(self) -> None:
+        """Stop its servers, remove its socket's directory and forget what the
+        run lent the policy, so that nothing holds the policy. Safe to call
+        more than once."""
+        atexit.unregister(self.stop)
+        servers, self._servers = self._servers, []
+        for server in servers:
+            server.stop(None).wait()
+        if self._directory is not None:
+            shutil.rmtree(self._directory, ignore_errors=True)
+            self._directory = None
+        _LENT_MAP_DIRS.pop(id(self.policy), None)
+        self.servicer = None
+        self.port = None
+        self.address = None
+        logger.info("Stopped serving policy %r in this process", self.spec)
+
+
+#: What this process serves, by ``(driver.policy, driver.policy_settings)``.
+_SERVED: dict[tuple[str, Optional[str]], _Served] = {}
+#: How many open sessions use each of them (:func:`_claim`).
+_CLAIMS: dict[tuple[str, Optional[str]], int] = {}
+_SERVED_LOCK = threading.RLock()
+
+
+def _served(spec: str, settings: Optional[str] = None) -> _Served:
+    """The *spec* policy built with *settings* as this process serves it,
+    loaded on first use: a policy that fails to load is tried again."""
+    key = (spec, settings)
+    with _SERVED_LOCK:
+        served = _SERVED.get(key)
+        if served is None:
+            served = _SERVED[key] = _Served(spec, settings)
+        return served
+
+
+def _claim(spec: str, settings: Optional[str] = None) -> None:
+    """Note that a session opens on the *spec* policy built with *settings*,
+    and stop serving every other one no open session uses.
+
+    Each document of a batch names its own settings file, so a process that
+    runs many would otherwise keep a policy, its servicer and its server --
+    and all they hold, the maps they opened among it -- for every document it
+    ran. The policy a session opens on is kept, so consecutive cases on it
+    reuse it, and so is every one another open session uses.
+    """
+    key = (spec, settings)
+    with _SERVED_LOCK:
+        _CLAIMS[key] = _CLAIMS.get(key, 0) + 1
+        stale = [k for k in _SERVED if k != key and not _CLAIMS.get(k)]
+        dropped = [_SERVED.pop(k) for k in stale]
+    for served in dropped:
+        served.stop()
+
+
+def _release(spec: str, settings: Optional[str] = None) -> None:
+    """Note that a session :func:`_claim` noted closed."""
+    key = (spec, settings)
+    with _SERVED_LOCK:
+        left = _CLAIMS.get(key, 0) - 1
+        if left > 0:
+            _CLAIMS[key] = left
+        else:
+            _CLAIMS.pop(key, None)
+
+
+def _stop_serving() -> None:
+    """Stop serving every policy, whether a session uses it or not (tests)."""
+    with _SERVED_LOCK:
+        dropped = list(_SERVED.values())
+        _SERVED.clear()
+        _CLAIMS.clear()
+    for served in dropped:
+        served.stop()
+
+
 def _serve_in_process(spec: str, settings: Optional[str] = None) -> int:
-    """Serve the *spec* policy from this process and return its port. Once per run."""
-    server, port = build_server(_policy(spec, settings), port=0, host="localhost")
-    _start_or_stop(server)
-    atexit.register(server.stop, None)
-    logger.info("Serving policy %r in this process on port %d", spec, port)
-    return port
+    """Serve the *spec* policy from this process and return its port, one
+    server for every session on it (:class:`_Served`)."""
+    served = _served(spec, settings)
+    with _SERVED_LOCK:
+        if served.port is None:
+            server, port = build_server(served.policy, port=0, host="localhost")
+            served.add_server(server)
+            served.port = port
+            logger.info("Serving policy %r in this process on port %d", spec, port)
+        return served.port
 
 
 def _start_or_stop(server: grpc.Server) -> None:
-    """Start *server*, or stop it if it does not start: lru_cache keeps no
-    exception, so every case retries, and none may leave a server behind
+    """Start *server*, or stop it if it does not start: nothing keeps the
+    failure, so every case retries, and none may leave a server behind
     (#2321)."""
     try:
         server.start()
@@ -784,41 +913,48 @@ def _start_or_stop(server: grpc.Server) -> None:
 _MAX_SOCKET_PATH = 107
 
 
-@functools.lru_cache(maxsize=None)
 def _serve_on_unix_socket(spec: str, settings: Optional[str] = None) -> str:
-    """Serve the *spec* policy from this process on a Unix socket; its address. Once per run.
+    """Serve the *spec* policy from this process on a Unix socket; its address,
+    one server for every session on it (:class:`_Served`).
 
     In a directory of its own (``0700``, under ``$TMPDIR``), so runs sharing a node
     -- SLURM tasks, say -- never share a socket, and nothing else can dial it.
     """
     # Loaded before the directory exists: a policy that fails to load leaves none.
-    policy = _policy(spec, settings)
-    directory = tempfile.mkdtemp(prefix="acs-policy-")
-    if len(os.path.join(directory, "policy.sock")) > _MAX_SOCKET_PATH:
-        shutil.rmtree(directory, ignore_errors=True)
-        directory = tempfile.mkdtemp(prefix="acs-policy-", dir="/tmp")
-    address = f"unix://{os.path.join(directory, 'policy.sock')}"
-    try:
-        server, _ = build_server(policy, host=address)
-        _start_or_stop(server)
-    except BaseException:
-        # lru_cache keeps no exception, so every case retries: leave nothing behind.
-        shutil.rmtree(directory, ignore_errors=True)
-        raise
-    # Stopped before the directory goes: atexit runs in reverse order.
-    atexit.register(shutil.rmtree, directory, True)
-    atexit.register(server.stop, None)
-    logger.info("Serving policy %r in this process on %s", spec, address)
-    return address
+    served = _served(spec, settings)
+    with _SERVED_LOCK:
+        if served.address is not None:
+            return served.address
+        directory = tempfile.mkdtemp(prefix="acs-policy-")
+        if len(os.path.join(directory, "policy.sock")) > _MAX_SOCKET_PATH:
+            shutil.rmtree(directory, ignore_errors=True)
+            directory = tempfile.mkdtemp(prefix="acs-policy-", dir="/tmp")
+        address = f"unix://{os.path.join(directory, 'policy.sock')}"
+        try:
+            server, _ = build_server(served.policy, host=address)
+            served.add_server(server)
+        except BaseException:
+            # Nothing keeps the failure, so every case retries: leave nothing behind.
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
+        # Removed once the server has stopped (_Served.stop).
+        served._directory = directory  # noqa: SLF001
+        served.address = address
+        logger.info("Serving policy %r in this process on %s", spec, address)
+        return address
 
 
-@functools.lru_cache(maxsize=None)
 def _in_process_servicer(
     spec: str, settings: Optional[str] = None
 ) -> EgodriverServicer:
-    """The servicer a server for *spec* would run, for the direct transport. Once per run."""
-    logger.info("Serving policy %r in this process, called directly", spec)
-    return EgodriverServicer(_policy(spec, settings))
+    """The servicer a server for *spec* would run, for the direct transport,
+    one for every session on it (:class:`_Served`)."""
+    served = _served(spec, settings)
+    with _SERVED_LOCK:
+        if served.servicer is None:
+            logger.info("Serving policy %r in this process, called directly", spec)
+            served.servicer = EgodriverServicer(served.policy)
+        return served.servicer
 
 
 def _in_process_channel(spec: str, settings: Optional[str] = None) -> grpc.Channel:

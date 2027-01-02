@@ -1186,6 +1186,22 @@ def test_teardown_is_safe_when_the_policy_is_gone() -> None:
     entity.on_scenario_end(world)  # must not raise
 
 
+def test_a_session_that_fails_to_open_still_closes_the_client() -> None:
+    """What the lending claimed for the session (the policy the run serves)
+    is let go though no session opened, for the next case to stop."""
+    entity, client = _entity()
+
+    def _refused(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("the policy refused the ego")
+
+    client.lend_session_timing = _refused  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="refused the ego"):
+        entity.on_scenario_start(_world_with_route())
+    assert client.closed == 1
+    entity.on_scenario_end(_world_with_route())
+    assert client.closed == 1
+
+
 def test_teardown_without_a_session_is_a_noop() -> None:
     entity, client = _entity()
     entity.on_scenario_end(_world_with_route())

@@ -7,8 +7,10 @@ see the same requests and the run the same answers and the same errors.
 
 from __future__ import annotations
 
+import gc
 import shutil
 import stat
+import weakref
 import tempfile
 from concurrent import futures
 from pathlib import Path
@@ -106,17 +108,9 @@ def policies(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dict[str, BaseDriver]]
         return loaded[spec]
 
     monkeypatch.setattr(egodriver_client, "load_policy", load)
-    caches = (
-        egodriver_client._policy,
-        egodriver_client._serve_in_process,
-        egodriver_client._serve_on_unix_socket,
-        egodriver_client._in_process_servicer,
-    )
-    for cache in caches:
-        cache.cache_clear()
+    egodriver_client._stop_serving()
     yield loaded
-    for cache in caches:
-        cache.cache_clear()
+    egodriver_client._stop_serving()
 
 
 def _observation(timestamp_us: int) -> EgoObservation:
@@ -318,7 +312,7 @@ def test_a_policy_the_run_serves_reads_the_runs_map_dir(
 def test_a_policy_keeps_the_map_dir_it_names(
     policies: Dict[str, BaseDriver], tmp_path: Path
 ) -> None:
-    # As the run asks for it: lru_cache keys _policy("records") apart from this.
+    # As the run asks for it: no settings.
     egodriver_client._policy("records", None).map_dir = "/its/own"
     egodriver_client._open_channel(
         DriverClientConfig(
@@ -366,6 +360,137 @@ def test_direct_keeps_one_policy_for_every_scenario(
     assert len(starts) == 2
 
 
+def _settings_files(directory: Path, count: int) -> List[str]:
+    """*count* settings files, one per document of a batch, each its own."""
+    paths = []
+    for index in range(count):
+        path = directory / f"settings-{index}.yaml"
+        path.write_text(f"config:\n  cruise_speed_mps: {10.0 + index}\n")
+        paths.append(str(path))
+    return paths
+
+
+def _open(transport: str, settings: str, uuid: str) -> EgoDriverGrpcClient:
+    """A client with a session open on the ``records`` policy built with *settings*."""
+    client = EgoDriverGrpcClient(
+        DriverClientConfig(
+            policy="records",
+            policy_settings=settings,
+            transport=transport,
+            cameras=(),
+            timeout_s=10.0,
+            map_dir=False,
+        )
+    )
+    client.lend_session_timing(uuid, 0.1, 0.05)
+    client.start_session(uuid, "scene")
+    return client
+
+
+def _case(transport: str, settings: str, uuid: str) -> None:
+    """One case of a batch: a session opened on *settings*' policy, then closed."""
+    _open(transport, settings, uuid).close_session()
+
+
+def _reachable(served: Any) -> List[str]:
+    """Where *served* (a ``_Served``) can still be dialled."""
+    targets = []
+    if served.port is not None:
+        targets.append(f"localhost:{served.port}")
+    if served.address is not None:
+        targets.append(served.address)
+    return targets
+
+
+def _answers(target: str) -> bool:
+    channel = grpc.insecure_channel(target)
+    try:
+        grpc.channel_ready_future(channel).result(timeout=1.0)
+    except grpc.FutureTimeoutError:
+        return False
+    finally:
+        channel.close()
+    return True
+
+
+@pytest.mark.parametrize("transport", DRIVER_TRANSPORTS)
+def test_a_case_stops_the_policies_the_cases_before_it_used(
+    policies: Dict[str, BaseDriver], transport: str, tmp_path: Path
+) -> None:
+    """A batch whose documents each name their own settings keeps only the
+    policy the current case uses: the ones before are stopped and freed."""
+    first, second, third = _settings_files(tmp_path, 3)
+    _case(transport, first, "s1")
+    before = egodriver_client._SERVED[("records", first)]
+    targets = _reachable(before)
+    gone = weakref.ref(before.policy)
+    socket_dir = before._directory
+    assert len(targets) == (0 if transport == "direct" else 1)
+    assert all(_answers(target) for target in targets)
+    del before
+
+    _case(transport, second, "s2")
+    _case(transport, third, "s3")
+    assert list(egodriver_client._SERVED) == [("records", third)]
+    assert not any(_answers(target) for target in targets)
+    if socket_dir is not None:
+        assert not Path(socket_dir).exists()
+    gc.collect()
+    assert gone() is None, gc.get_referrers(gone())
+
+
+@pytest.mark.parametrize("transport", DRIVER_TRANSPORTS)
+def test_consecutive_cases_on_the_same_settings_reuse_the_policy(
+    policies: Dict[str, BaseDriver], transport: str, tmp_path: Path
+) -> None:
+    (settings,) = _settings_files(tmp_path, 1)
+    _case(transport, settings, "s1")
+    policy = egodriver_client._policy("records", settings)
+    targets = _reachable(egodriver_client._SERVED[("records", settings)])
+    _case(transport, settings, "s2")
+    assert egodriver_client._policy("records", settings) is policy
+    assert _reachable(egodriver_client._SERVED[("records", settings)]) == targets
+    starts = [entry[1] for entry in policy.seen if entry[0] == "start"]  # type: ignore[attr-defined]
+    assert starts == ["s1", "s2"]
+
+
+@pytest.mark.parametrize("transport", DRIVER_TRANSPORTS)
+def test_egos_on_different_settings_at_once_keep_both_policies(
+    policies: Dict[str, BaseDriver], transport: str, tmp_path: Path
+) -> None:
+    """Sessions open at once keep every policy they use; once they close, a
+    case on one of them stops the other."""
+    one, other = _settings_files(tmp_path, 2)
+    first = _open(transport, one, "a")
+    second = _open(transport, other, "b")
+    try:
+        assert set(egodriver_client._SERVED) == {("records", one), ("records", other)}
+        for step, client in enumerate((first, second)):
+            now = (step + 1) * 100_000
+            client.submit_egomotion_observation([_observation(now)])
+            assert client.drive(now, now + 100_000).trajectory.poses
+    finally:
+        first.close_session()
+        second.close_session()
+    _case(transport, one, "c")
+    assert list(egodriver_client._SERVED) == [("records", one)]
+
+
+def test_a_session_that_fails_to_start_claims_nothing(
+    policies: Dict[str, BaseDriver], tmp_path: Path
+) -> None:
+    refused, settings = _settings_files(tmp_path, 2)
+    client = EgoDriverGrpcClient(
+        DriverClientConfig(
+            policy="refuses", policy_settings=refused, transport="direct", cameras=()
+        )
+    )
+    with pytest.raises(grpc.RpcError):
+        client.start_session("s1", "scene")
+    _case("direct", settings, "s2")
+    assert list(egodriver_client._SERVED) == [("records", settings)]
+
+
 def test_the_runs_unix_socket_is_its_own(policies: Dict[str, BaseDriver]) -> None:
     address = egodriver_client._serve_on_unix_socket("records")
     path = Path(address.removeprefix("unix://"))
@@ -398,7 +523,7 @@ def test_a_policy_that_fails_to_load_leaves_no_socket_directory(
         raise ImportError("no such policy")
 
     monkeypatch.setattr(egodriver_client, "load_policy", bad)
-    for _ in range(3):  # every case of a batch retries: lru_cache keeps no exception
+    for _ in range(3):  # every case of a batch retries: nothing keeps the failure
         with pytest.raises(ImportError, match="no such policy"):
             egodriver_client._serve_on_unix_socket("foo:Bar")
     assert list(short_tmpdir.iterdir()) == []
