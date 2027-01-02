@@ -912,6 +912,17 @@ The lead is chosen in route coordinates rather than by heading, so a vehicle on
 a parallel road does not become our lead just because it points the same way;
 one of an actor's disc centres has to be within `lead_capture_half_width_m`
 of the route.
+And it is not one coming the other way: moving against the route where it
+is, faster than a pedestrian walks (`crosswalk.walking_mps`), as the
+oncoming yield and a pass read it.  An oncoming vehicle whose lane bends in
+towards the route ahead -- through a turn across it, or round an S-bend
+beside it -- reaches within that half width of the route without being in
+the ego's lane going its way.  Followed, it was taken as standing (its speed
+along the route, negative, floored at 0), and the ego kept a following
+distance behind it: on a turn across an oncoming truck's curved lane it
+stopped short of where the oncoming yield had it wait, in the truck's sweep.
+The oncoming yield and `collision_free` keep clear of such a vehicle; one
+standing, or creeping no faster than a pedestrian walks, is still followed.
 An actor whose heading could not be read lays its discs along a stand-in
 heading, so which of them come within that half width would depend on how the
 map lies (#3651).  It is in the lane instead when the circle that covers it at
