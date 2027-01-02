@@ -1861,7 +1861,10 @@ straight ahead of it).
   once out of sight to read its box, so the choice follows the server's
   version and assets rather than a table written for one (`entity.fit`).
   With none fitting, or a size that is not finite and positive, it is the
-  kind's default.  Each of `length`, `width` and an optional `height` may
+  kind's default.  A `height` (`{length, width, height}`) is fitted as well,
+  so a 5.3 x 2.0 x 2.3 m van is a van rather than a car of its footprint;
+  a vehicle whose height was not read is fitted by its length and width
+  alone, and a height that is not finite and positive is as none.  Each of `length`, `width` and an optional `height` may
   instead be a range, `{min, max}` (either bound open, either an expression):
   then only a vehicle whose box lies in every range is chosen -- the one
   nearest the ranges' middles (or their one bound) -- and a server with none

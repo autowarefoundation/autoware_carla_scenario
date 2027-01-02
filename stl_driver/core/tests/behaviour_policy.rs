@@ -11,9 +11,9 @@ use stl_driver_core::fallback::{emergency_brake_plan, hold_plan, PlanPoint};
 use stl_driver_core::frenet::{distance_behind_start, shift_route, RouteTable};
 use stl_driver_core::geometry::Pose;
 use stl_driver_core::passing::{
-    find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, taper_m,
-    way_round_is_clear, Obstacle, PassGeometry, PassSweep, Passing, Sight, VehicleBox,
-    UNSEEN_HALF_LENGTH_M,
+    find_stopped_obstacle, is_parked, pass_back_m, pass_offsets, pass_shift, runs_the_route_way,
+    taper_m, way_round_is_clear, LaneBeside, Obstacle, PassGeometry, PassSweep, Passing, Sight,
+    VehicleBox, UNSEEN_HALF_LENGTH_M,
 };
 use stl_driver_core::perception::{standing_aside, Actor, LightObservation, LightState};
 use stl_driver_core::policy::{route_lane_change, RouteLaneChange};
@@ -79,6 +79,7 @@ fn context(route: &[[f64; 3]], speed_mps: f64, time_now_us: i64) -> StepInput {
         actor_range_m: None,
         lane_change_offsets_m: Vec::new(),
         lane_changes_at: Vec::new(),
+        lanes_beside: Vec::new(),
         lane_centres_m: Vec::new(),
     }
 }
@@ -1852,6 +1853,7 @@ fn the_default_actor_range_covers_a_pass_from_where_the_ego_waits() {
         let sight = Sight {
             range_m,
             unseen_speed_mps: defaults.unseen_traffic_speed_mps(limit),
+            same_way: false,
         };
         way_round_is_clear(
             &[],
@@ -1900,6 +1902,7 @@ fn a_pass_waits_while_the_road_it_needs_is_beyond_the_actor_range() {
     let seen = |range_m: f64| Sight {
         range_m,
         unseen_speed_mps: config.unseen_traffic_speed_mps(limit),
+        same_way: false,
     };
     let oncoming = (200.0, -3.2, [-13.9, 0.0]);
     // Within 150 m nothing is reported: held for the unseen road.
@@ -1920,6 +1923,7 @@ fn a_pass_waits_while_the_road_it_needs_is_beyond_the_actor_range() {
     let unknown = Sight {
         range_m: 150.0,
         unseen_speed_mps: config.unseen_traffic_speed_mps(0.0),
+        same_way: false,
     };
     assert!(!way_round_clear_seen(&config, &[], Some(&unknown)));
     // On a 30 km/h road the 156 m needed is beyond 150 m, within 160 m;
@@ -1927,6 +1931,7 @@ fn a_pass_waits_while_the_road_it_needs_is_beyond_the_actor_range() {
     let slow = |range_m: f64, limit_mps: f64| Sight {
         range_m,
         unseen_speed_mps: config.unseen_traffic_speed_mps(limit_mps),
+        same_way: false,
     };
     assert!(!way_round_clear_seen(
         &config,
@@ -1941,6 +1946,16 @@ fn a_pass_waits_while_the_road_it_needs_is_beyond_the_actor_range() {
 /// reported, the runtime saying it reports road users within `range_m`
 /// (`None`: says nothing), driven from rest for longer than the wait.
 fn pass_with_actor_range(range_m: Option<f64>, speed_limit_mps: f64) -> StepOutput {
+    pass_with_lanes_beside(range_m, speed_limit_mps, None)
+}
+
+/// [`pass_with_actor_range`], the map saying the lanes beside every route
+/// waypoint's run `beside` (`[left, right]`), when given.
+fn pass_with_lanes_beside(
+    range_m: Option<f64>,
+    speed_limit_mps: f64,
+    beside: Option<[Option<LaneBeside>; 2]>,
+) -> StepOutput {
     let mut driver = StlDriver::new(config()).unwrap();
     let route = with_z(&straight_route(300.0, 2.0));
     let seconds = config().passing.wait_s + 0.3;
@@ -1950,6 +1965,9 @@ fn pass_with_actor_range(range_m: Option<f64>, speed_limit_mps: f64) -> StepOutp
         input.actors = vec![stopped_car(ahead_of_bumper(), 0.9, 0.0)];
         input.speed_limit_mps = speed_limit_mps;
         input.actor_range_m = range_m;
+        if let Some(beside) = beside {
+            input.lanes_beside = vec![beside; route.len()];
+        }
         output = Some(driver.step(&input));
     }
     output.unwrap()
@@ -1984,6 +2002,189 @@ fn a_policy_pass_waits_for_the_sight_it_needs() {
     let unknown = pass_with_actor_range(Some(150.0), 0.0);
     assert_eq!(scalar(&unknown, "passing"), 0.0);
     close(scalar(&unknown, "pass_sight_needed_m"), needed, 1e-9);
+}
+
+/// Into a lane that runs the route's way, no one may lawfully come the
+/// other way: the way round is seen far enough when an unseen road user
+/// coming up behind in it at the unseen speed could not reach the band's
+/// back end (the ego's rear, which stays put: a pass may stop out in the
+/// next lane) within the time looked over, and one going the route's way
+/// ahead, at a speed of 0 or more, could not reach its far end.
+#[test]
+fn into_a_lane_that_runs_the_route_way_the_sight_needed_is_behind_as_well_as_ahead() {
+    let config = config();
+    let geometry = PassGeometry::new(&config);
+    let sweep = pass_sweep_from(&config, 0.0, 14.0);
+    close(
+        sweep.sight_behind_m(&geometry, 0.0),
+        geometry.ego_behind_m + geometry.collision_margin_m + UNSEEN_HALF_LENGTH_M,
+        1e-12,
+    );
+    close(
+        sweep.sight_behind_m(&geometry, 10.0) - sweep.sight_behind_m(&geometry, 0.0),
+        10.0 * sweep.horizon_s,
+        1e-9,
+    );
+    // Behind, the band does not reach on as it does ahead: the reach ahead
+    // less the rear overhang shorter.
+    let (from_m, to_m) = sweep.band_m(&geometry);
+    close(from_m, -geometry.ego_behind_m, 1e-12);
+    close(
+        sweep.sight_needed_m(&geometry, 13.9) - sweep.sight_behind_m(&geometry, 13.9),
+        to_m - from_m - 2.0 * geometry.ego_behind_m,
+        1e-9,
+    );
+    let sight = |same_way: bool| Sight {
+        range_m: 300.0,
+        unseen_speed_mps: 13.9,
+        same_way,
+    };
+    // Not known to run the route's way: coming the other way, as before.
+    close(
+        sight(false).needed_m(&sweep, &geometry),
+        sweep.sight_needed_m(&geometry, 13.9),
+        1e-12,
+    );
+    // Running it: the farther of behind at the unseen speed and ahead at 0.
+    let same = sight(true).needed_m(&sweep, &geometry);
+    close(
+        same,
+        sweep
+            .sight_behind_m(&geometry, 13.9)
+            .max(sweep.sight_needed_m(&geometry, 0.0)),
+        1e-12,
+    );
+    close(same, sweep.sight_behind_m(&geometry, 13.9), 1e-12);
+    // The number `docs/RULES.md` quotes: about 176 m at 13.9 m/s, where
+    // the other way it is about 225 m.
+    close(same, 176.3, 1.0);
+    // With no unseen speed to speak of, ahead is the farther.
+    let still = Sight {
+        unseen_speed_mps: 0.0,
+        ..sight(true)
+    };
+    close(
+        still.needed_m(&sweep, &geometry),
+        sweep.sight_needed_m(&geometry, 0.0),
+        1e-12,
+    );
+    // A range between the two: covered into a lane that runs the route's
+    // way, not into one that may not.
+    let between = |same_way: bool| Sight {
+        range_m: 0.5 * (same + sweep.sight_needed_m(&geometry, 13.9)),
+        ..sight(same_way)
+    };
+    assert!(between(true).covers(&sweep, &geometry));
+    assert!(!between(false).covers(&sweep, &geometry));
+    let short = Sight {
+        range_m: same - 1.0,
+        ..sight(true)
+    };
+    assert!(!short.covers(&sweep, &geometry));
+}
+
+/// The lane beside runs the route's way over a stretch only where every
+/// waypoint on it, and the ones either side, say so on that side.
+#[test]
+fn a_lane_runs_the_route_way_only_where_every_waypoint_along_the_band_says_so() {
+    use LaneBeside::{Opposite, Same};
+    let stations: Vec<f64> = (0..11).map(|i| 10.0 * i as f64).collect();
+    let right_same = vec![[Some(Opposite), Some(Same)]; stations.len()];
+    // On the right (negative side): the same way; on the left: not.
+    assert!(runs_the_route_way(&right_same, &stations, -1.0, -3.0, 55.0));
+    assert!(!runs_the_route_way(&right_same, &stations, 1.0, -3.0, 55.0));
+    // No side, or `beside` of another length, or none: not known.
+    assert!(!runs_the_route_way(&right_same, &stations, 0.0, -3.0, 55.0));
+    assert!(!runs_the_route_way(
+        &right_same[1..],
+        &stations,
+        -1.0,
+        -3.0,
+        55.0
+    ));
+    assert!(!runs_the_route_way(&[], &stations, -1.0, -3.0, 55.0));
+    // Past the route's end, nothing is said.
+    assert!(!runs_the_route_way(
+        &right_same,
+        &stations,
+        -1.0,
+        -3.0,
+        101.0
+    ));
+    // One waypoint saying the other way, or nothing, within the stretch or
+    // the first one past it: not the same way. Past that, it does not count.
+    for (i, says) in [(3, Some(Opposite)), (4, None), (6, Some(Opposite))] {
+        let mut beside = right_same.clone();
+        beside[i][1] = says;
+        assert!(
+            !runs_the_route_way(&beside, &stations, -1.0, -3.0, 55.0),
+            "{i}"
+        );
+    }
+    let mut beside = right_same.clone();
+    beside[7][1] = Some(Opposite);
+    assert!(runs_the_route_way(&beside, &stations, -1.0, -3.0, 55.0));
+    // The last waypoint before the stretch counts, the ones before it not.
+    let mut beside = right_same.clone();
+    beside[1][1] = None;
+    assert!(!runs_the_route_way(&beside, &stations, -1.0, 15.0, 55.0));
+    assert!(runs_the_route_way(&beside, &stations, -1.0, 20.0, 55.0));
+}
+
+/// Through a whole policy step: a pass round a car parked on the left
+/// goes right, and the runtime reports road users a little short of what
+/// the way round needs seen for one coming the other way. Into a lane the
+/// map says runs the route's way it sets out; into one it says runs the
+/// other way, or says nothing of, or where only the lane on the other side
+/// runs the route's way, it waits as before.
+#[test]
+fn a_policy_pass_into_a_lane_that_runs_the_route_way_needs_less_sight() {
+    use LaneBeside::{Opposite, Same};
+    let held = pass_with_actor_range(Some(150.0), 13.9);
+    let oncoming_m = scalar(&held, "pass_sight_needed_m");
+    let range = Some(oncoming_m - 1.0);
+    let going = pass_with_lanes_beside(range, 13.9, Some([Some(Opposite), Some(Same)]));
+    assert_eq!(scalar(&going, "passing"), 1.0);
+    for beside in [
+        None,
+        Some([Some(Opposite), Some(Opposite)]),
+        Some([Some(Same), None]),
+        Some([None, None]),
+    ] {
+        let output = pass_with_lanes_beside(range, 13.9, beside);
+        assert_eq!(scalar(&output, "passing"), 0.0, "{beside:?}");
+        close(scalar(&output, "pass_sight_needed_m"), oncoming_m, 1e-9);
+    }
+    // Seeing less than it needs behind, it waits too, and says how far.
+    let short = pass_with_lanes_beside(Some(100.0), 13.9, Some([None, Some(Same)]));
+    assert_eq!(scalar(&short, "passing"), 0.0);
+    let behind_m = scalar(&short, "pass_sight_needed_m");
+    assert!(behind_m > 100.0 && behind_m < oncoming_m, "{behind_m}");
+    let enough = pass_with_lanes_beside(Some(behind_m), 13.9, Some([None, Some(Same)]));
+    assert_eq!(scalar(&enough, "passing"), 1.0);
+}
+
+/// `lanes_beside` is read from the step's JSON: `same`, `opposite` or
+/// `null` on each side.
+#[test]
+fn lanes_beside_is_read_from_the_steps_json() {
+    let input: StepInput = serde_json::from_value(serde_json::json!({
+        "time_now_us": 0,
+        "lanes_beside": [["same", null], [null, "opposite"]],
+    }))
+    .unwrap();
+    assert_eq!(
+        input.lanes_beside,
+        vec![
+            [Some(LaneBeside::Same), None],
+            [None, Some(LaneBeside::Opposite)]
+        ]
+    );
+    let bad = serde_json::from_value::<StepInput>(serde_json::json!({
+        "time_now_us": 0,
+        "lanes_beside": [["sideways", null]],
+    }));
+    assert!(bad.is_err());
 }
 
 /// `actor_range_m` is read from the step's JSON, as `"inf"` too, and is

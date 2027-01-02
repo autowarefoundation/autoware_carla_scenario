@@ -180,6 +180,15 @@ shorter): the road beyond is unseen, and a pass waits while the way round
 needs to see farther (`docs/RULES.md`, passing; #3721). Without it, or
 infinite or `"nan"`, road no reported actor covers counts as empty; a
 negative one reads as 0.
+`lanes_beside` (one `[left, right]` per `route` waypoint) says which way
+the lane beside the lane each waypoint is on runs, as the policy's Lanelet2
+map relates them (`stl_driver.lane_paths`): `same` for a lanelet sharing
+the bound the same way round, `opposite` for one sharing it turned round or
+one that may be driven either way, `null` for neither or a waypoint on no
+lane. A pass into a lane that is `same` all along the way round reckons
+unseen traffic coming up behind in it, not coming the other way
+(`docs/RULES.md`, passing). Without it, or of another length than `route`,
+every lane beside is read as one that may hold oncoming traffic.
 `lane_change_offsets_m` (one per `route` waypoint) is how the route runs
 along the map's lanes: how far off the lane its first waypoint is on it is
 at each waypoint, positive left, measured on along the lanes it goes through
@@ -236,7 +245,8 @@ widened its shift), `pass_way_blocked` (a pass the passing rules call for waits 
 traffic in the way round), with it `pass_horizon_s` and `pass_back_m` (how
 long and how far ahead the way round was looked over) and, with an
 `actor_range_m`, `pass_sight_needed_m` and `pass_sight_range_m` (how far
-ahead the way round has to be seen, and how far road users are reported),
+the way round has to be seen -- ahead, or, into a lane that runs the
+route's way, behind as well -- and how far road users are reported),
 `lane_change_m`
 (the move across still to make, when 0.5 m or more), `lane_change_held`,
 `route_lane_change_m` and `route_lane_change_ahead_m` (what the route's own

@@ -27,6 +27,180 @@ pub struct HookTurn {
     pub side: f64,
 }
 
+/// The band the ego's body sweeps along its route, as a road user crossing
+/// it reads it: where the ego drives, `offset_m` off the route (left
+/// positive), out to half the ego's width either side -- at each station,
+/// the stretch across the route there that the ego's body covers -- and the
+/// road user's body, `length_m` long and `width_m` wide, as it goes along
+/// its way.
+///
+/// The road user's body is its box, centred on its way and headed along it,
+/// swept along the way ([`Band::crossing`]): not its centre with its width
+/// about it. On a bend the box's corners leave the strip its width sweeps
+/// about the way -- the outer front corner runs on along the tangent while
+/// the way turns off it -- and a truck on an oncoming lane that curved off
+/// towards the ego's flank reached the ego standing where its centre, with
+/// half its width, read clear. On a straight way at an angle to the route
+/// the box sweeps its width's strip, `W / cos θ` across the route.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Band {
+    pub offset_m: f64,
+    pub ego_half_m: f64,
+    pub length_m: f64,
+    pub width_m: f64,
+}
+
+impl Band {
+    /// The band `actor` reads, the ego driving `offset_m` off the route. An
+    /// actor whose heading is unknown is the square its size is, which
+    /// covers it at any heading.
+    pub(crate) fn of(actor: &Actor, offset_m: f64, ego_width_m: f64) -> Self {
+        Band {
+            offset_m,
+            ego_half_m: 0.5 * ego_width_m,
+            length_m: actor.size_m[0],
+            width_m: actor.size_m[1],
+        }
+    }
+
+    /// Where a road user going along `way` (a polyline from where it is,
+    /// its body's centre on it and headed along it) first reaches the
+    /// stretch across the route the ego's body covers at `station_m`: how
+    /// far along its way its centre is then, m; `None` when its body never
+    /// does.
+    ///
+    /// Along each straight run of the way the box sweeps the run's length;
+    /// where that sweep meets the stretch is read exactly, in the box's own
+    /// axes: the stretch's points within half the box's width of the run,
+    /// and how far along the run the box then reaches them.
+    pub(crate) fn reaches(&self, table: &RouteTable, way: &[P2], station_m: f64) -> Option<f64> {
+        let (p, t, _) = table.lookup(station_m);
+        let n = [-t[1], t[0]];
+        let near = self.offset_m - self.ego_half_m;
+        let far = self.offset_m + self.ego_half_m;
+        let ends = [
+            [p[0] + near * n[0], p[1] + near * n[1]],
+            [p[0] + far * n[0], p[1] + far * n[1]],
+        ];
+        let (half_l, half_w) = (0.5 * self.length_m, 0.5 * self.width_m);
+        let mut arc = 0.0;
+        let mut first: Option<f64> = None;
+        for pair in way.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let run = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if run > 0.0 {
+                let e = [(b[0] - a[0]) / run, (b[1] - a[1]) / run];
+                let f = [-e[1], e[0]];
+                // The stretch's ends in the box's axes, the box centred at `a`.
+                let along = ends.map(|q| (q[0] - a[0]) * e[0] + (q[1] - a[1]) * e[1]);
+                let aside = ends.map(|q| (q[0] - a[0]) * f[0] + (q[1] - a[1]) * f[1]);
+                // The part of the stretch (0 at its near end, 1 at its far
+                // one) within half the box's width of the run's line.
+                let span = within(aside[0], aside[1], half_w);
+                if let Some((lo, hi)) = span {
+                    let at = |k: f64| along[0] + k * (along[1] - along[0]);
+                    let (min, max) = (at(lo).min(at(hi)), at(lo).max(at(hi)));
+                    // The box, moved `shift` along the run, covers
+                    // `shift - L/2 ..= shift + L/2` of it.
+                    if min - half_l <= run && max + half_l >= 0.0 {
+                        let shift = (min - half_l).max(0.0);
+                        let m = arc + shift;
+                        if first.is_none_or(|x| m < x) {
+                            first = Some(m);
+                        }
+                    }
+                }
+            }
+            arc += run;
+        }
+        first
+    }
+
+    /// Where a road user going along `way` crosses the band between
+    /// stations `from_m` and `to_m`: the station its body enters it at and
+    /// how far along its way its centre is then, and the station it leaves
+    /// it at; `None` when it does not. Read station by station; the station
+    /// it enters at is then found between the last one it had not reached
+    /// and the first it has, to the precision of the numbers (halving the
+    /// stretch until it halves no further); from `from_m` when it is in the
+    /// band there already.
+    pub(crate) fn crossing(
+        &self,
+        table: &RouteTable,
+        way: &[P2],
+        from_m: f64,
+        to_m: f64,
+    ) -> Option<((f64, f64), f64)> {
+        if way.len() < 2 || table.len() < 2 {
+            return None;
+        }
+        let first = (from_m / table.ds).ceil().max(0.0) as usize;
+        let last = ((to_m / table.ds).floor().max(0.0) as usize).min(table.len() - 1);
+        let mut clear: Option<f64> = None;
+        let mut entered: Option<(f64, f64)> = None;
+        let mut left = None;
+        for i in first..=last {
+            let station = i as f64 * table.ds;
+            match (self.reaches(table, way, station), entered) {
+                (Some(ahead), None) => {
+                    entered = Some(self.entry(table, way, clear, from_m, (station, ahead)));
+                }
+                (Some(_), Some(_)) => {}
+                (None, None) => clear = Some(station),
+                (None, Some(_)) => {
+                    left = Some(station);
+                    break;
+                }
+            }
+        }
+        entered.map(|e| (e, left.unwrap_or(to_m)))
+    }
+
+    /// Where between `clear` (the last station read that the road user does
+    /// not reach, or none) -- else `from_m` -- and `reached` it first reaches
+    /// the band, and how far along its way it is then.
+    fn entry(
+        &self,
+        table: &RouteTable,
+        way: &[P2],
+        clear: Option<f64>,
+        from_m: f64,
+        reached: (f64, f64),
+    ) -> (f64, f64) {
+        let mut lo = match clear {
+            Some(station) => station,
+            None if from_m < reached.0 => match self.reaches(table, way, from_m) {
+                Some(ahead) => return (from_m, ahead),
+                None => from_m,
+            },
+            None => return reached,
+        };
+        let mut hi = reached;
+        loop {
+            let mid = 0.5 * (lo + hi.0);
+            if mid <= lo || mid >= hi.0 {
+                return hi;
+            }
+            match self.reaches(table, way, mid) {
+                Some(ahead) => hi = (mid, ahead),
+                None => lo = mid,
+            }
+        }
+    }
+}
+
+/// The part `lo..=hi` of `0..=1` over which `y0 + k (y1 - y0)` is within
+/// `half` of 0, if any.
+fn within(y0: f64, y1: f64, half: f64) -> Option<(f64, f64)> {
+    let dy = y1 - y0;
+    if dy == 0.0 {
+        return (y0.abs() <= half).then_some((0.0, 1.0));
+    }
+    let (ka, kb) = ((-half - y0) / dy, (half - y0) / dy);
+    let (lo, hi) = (ka.min(kb).max(0.0), ka.max(kb).min(1.0));
+    (lo <= hi).then_some((lo, hi))
+}
+
 /// What [`read_hook`] found, for the debug scalars: the road users it
 /// yields to, and when the first of them reaches the ego's way, s.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,8 +219,9 @@ pub struct HookReading {
 /// moving on along the route, and its way crosses the ego's: going straight
 /// on as it goes now, it enters the band the ego's body sweeps through the
 /// junction (where it drives, at its offset off the route `offset0_m`, out
-/// to half the ego's width and half the road user's either side) -- or is in it already -- before the ego's rear could
-/// be past where it leaves it, driving on from its speed at
+/// to half the ego's width and half of what the road user's body covers
+/// across the route either side, [`Band`]) -- or is in it already -- before
+/// the ego's rear could be past where it leaves it, driving on from its speed at
 /// `limits.pace_accel_mps2` up to the speed the turn's cap
 /// (`turning.speed_mps`) is held at, or the target speed.
 ///
@@ -122,16 +297,12 @@ pub fn read_hook(
             continue;
         }
         // Where its way crosses the ego's: the band the ego's body sweeps,
-        // out to its half width and the road user's on either side.
-        let band = 0.5 * (limits.ego_width_m + actor.size_m[1]);
-        let Some(((in_m, ahead_m), out_m)) = crossing(
-            table,
-            c,
-            v,
-            (offset0_m, band),
-            turn.entry_m.max(front),
-            turn.exit_m,
-        ) else {
+        // out to its half width and half of what the road user's covers
+        // across the route, on either side.
+        let band = Band::of(actor, offset0_m, limits.ego_width_m);
+        let Some(((in_m, ahead_m), out_m)) =
+            crossing(table, c, v, band, turn.entry_m.max(front), turn.exit_m)
+        else {
             continue;
         };
         let arrives_s = ahead_m / speed;
@@ -174,52 +345,37 @@ pub fn read_hook(
     (stop, reading)
 }
 
-/// Where a road user at `c` going straight on at `v` crosses the band
-/// `band_m` either side of where the ego drives, `offset_m` off the route
-/// (left positive), between stations `from_m` and `to_m`:
-/// the station it enters it at and how far it goes to get there, and the
-/// station it leaves it at; `None` when it does not. Read station by
-/// station, where its way meets the route's normal; from `from_m` when it is
-/// in the band there already.
+/// Where a road user at `c` going straight on at `v` crosses the ego's
+/// `band`, between stations `from_m` and `to_m`: [`Band::crossing`] along
+/// the straight way from where it is, out to where its body could no longer
+/// reach any station read.
 pub(crate) fn crossing(
     table: &RouteTable,
     c: P2,
     v: P2,
-    (offset_m, band_m): (f64, f64),
+    band: Band,
     from_m: f64,
     to_m: f64,
 ) -> Option<((f64, f64), f64)> {
     let speed = v[0].hypot(v[1]);
     let u = [v[0] / speed, v[1] / speed];
+    if table.len() < 2 {
+        return None;
+    }
+    // Past the farthest the band's stretches are from it, and its body's
+    // half diagonal, its body reaches none of them.
     let first = (from_m / table.ds).ceil().max(0.0) as usize;
     let last = ((to_m / table.ds).floor().max(0.0) as usize).min(table.len() - 1);
-    let mut entered: Option<(f64, f64)> = None;
-    let mut left = None;
-    for i in first..=last {
-        let station = i as f64 * table.ds;
-        let (p, t, _) = table.lookup(station);
-        let n = [-t[1], t[0]];
-        // c + ahead u = p + across n.
-        let denom = u[0] * n[1] - u[1] * n[0];
-        if denom.abs() < 1e-12 {
-            continue;
-        }
-        let w = [p[0] - c[0], p[1] - c[1]];
-        let ahead = (w[0] * n[1] - w[1] * n[0]) / denom;
-        let at = [c[0] + ahead * u[0], c[1] + ahead * u[1]];
-        let across = (at[0] - p[0]) * n[0] + (at[1] - p[1]) * n[1];
-        let inside = ahead >= 0.0 && (across - offset_m).abs() <= band_m;
-        match (inside, entered) {
-            (true, None) => entered = Some((station, ahead)),
-            (true, Some(_)) => {}
-            (false, Some(_)) => {
-                left = Some(station);
-                break;
-            }
-            (false, None) => {}
-        }
-    }
-    entered.map(|e| (e, left.unwrap_or(to_m)))
+    let body = 0.5 * band.length_m.hypot(band.width_m);
+    let across = band.offset_m.abs() + band.ego_half_m;
+    let reach = (first..=last)
+        .map(|i| {
+            let (p, _, _) = table.lookup(i as f64 * table.ds);
+            (p[0] - c[0]).hypot(p[1] - c[1]) + across + body
+        })
+        .fold(0.0, f64::max);
+    let way = [c, [c[0] + reach * u[0], c[1] + reach * u[1]]];
+    band.crossing(table, &way, from_m, to_m)
 }
 
 /// How long the ego takes to cover `distance_m` from `speed_mps`, speeding

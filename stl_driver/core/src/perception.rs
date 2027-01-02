@@ -597,6 +597,14 @@ pub fn forecast_actors_with(
         .map(|row| row.iter().map(|p| table.project(*p).1).collect())
         .collect();
     let along = along_route_speeds(&centres, &velocities, table);
+    // Coming the other way, and moving: faster than a pedestrian walks
+    // (`crosswalk.walking_mps`), against the route where it is -- as the
+    // oncoming yield and a pass read it.
+    let oncoming: Vec<bool> = velocities
+        .iter()
+        .zip(&along)
+        .map(|(v, a)| *a < 0.0 && v[0].hypot(v[1]) > config.crosswalk.walking_mps)
+        .collect();
     let half_width = config.limits.lead_capture_half_width_m;
     let in_lane: Vec<Vec<bool>> = boxes
         .centres
@@ -608,8 +616,9 @@ pub fn forecast_actors_with(
                 .collect()
         })
         .collect();
-    let (lead_station, lead_speed, followed) =
-        lead_station(&boxes, &in_lane, &along, table, station0_m, config);
+    let (lead_station, lead_speed, followed) = lead_station(
+        &boxes, &in_lane, &along, &oncoming, table, station0_m, config,
+    );
     let lead_centre_station_m = lead_centre_stations(&boxes, &lead_station, followed, table);
     let lead_brake_mps2 = followed
         .and_then(|f| actors.get(f))
@@ -1186,12 +1195,20 @@ fn box_stations(
 
 /// Rear of the in-lane vehicle we follow, and its speed, per timestep
 /// (`_lead_station`). Who we follow is decided now -- the nearest whose
-/// front is past the middle of our body and whose discs are in our lane --
-/// and that vehicle is followed for the whole horizon while it stays in it.
+/// front is past the middle of our body, whose discs are in our lane, and
+/// that is not coming the other way (`oncoming`: moving against the route
+/// where it is) -- and that vehicle is followed for the whole horizon while
+/// it stays in it. One coming the other way is not one to keep a following
+/// distance behind: an oncoming vehicle whose lane bends across the ego's
+/// route ahead, or alongside it, reaches within the lane's half width of it
+/// without being in the ego's lane going its way, and followed as standing
+/// it stopped the ego short of where it yielded to it, in its sweep. The
+/// oncoming yield and `collision_free` keep clear of it.
 fn lead_station(
     boxes: &Boxes,
     in_lane: &[Vec<bool>],
     along: &[f64],
+    oncoming: &[bool],
     table: &RouteTable,
     station0_m: f64,
     config: &StlDriverConfig,
@@ -1219,7 +1236,8 @@ fn lead_station(
             table,
             limits.lead_capture_half_width_m,
         );
-        let ahead = front > station0_m + limits.ego_rear_axle_to_centre_m && in_lane_now;
+        let ahead =
+            front > station0_m + limits.ego_rear_axle_to_centre_m && in_lane_now && !oncoming[a];
         // `argmin` over the candidates' rears: the first of equal ones.
         if ahead && followed.is_none_or(|(_, r)| rear < r) {
             followed = Some((a, rear));

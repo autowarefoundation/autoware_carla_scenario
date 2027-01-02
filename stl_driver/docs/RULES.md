@@ -549,7 +549,7 @@ the turn, over `turning.speed_mps`.  One is given way to while it is
 * going to reach the ego's way before the ego could be past: going straight
   on as it goes now, it enters the band the ego's body sweeps through the
   junction -- where it drives along the route, out to half the ego's width
-  and half the road user's either side -- or is in it already, sooner than the ego's rear
+  either side -- its body reaching it (below) -- or is in it already, sooner than the ego's rear
   could pass where it leaves the band, speeding up from its speed at
   `limits.pace_accel_mps2` to the speed the turn's cap is held at (or the
   target speed).
@@ -589,8 +589,26 @@ way.  A road user is given way to while it is
   it is on and every lanelet that follows, through the first junction they go
   through, which the policy reads off the map, `lane_paths.py`), driven at
   the speed it has now, enters the band the ego's body sweeps through the
-  junction, out to half the ego's width and half the road user's either
-  side, sooner than the ego's rear could pass where that way leaves the band.
+  junction, out to half the ego's width either side -- its body reaching it
+  -- sooner than the ego's rear could pass where that way leaves the band.
+
+A road user's body reaches the band as its box does, centred on its way and
+headed along it, swept along the way (`hook::Band`): at each station, the
+stretch across the route the ego's body covers there is met where a straight
+run of the way brings the box over it, read exactly in the box's axes.  On a
+straight way this is the strip its width sweeps, `W / cos θ` across a route
+at θ to it; on a bend the box's outer front corner runs on along its heading
+while the way turns off it, beyond that strip.  Its centre, with half its
+width either side, missed that: a truck on an oncoming lane that curved in
+and then ran on alongside the ego's flank, its centre within a few
+centimetres of the lane's centreline throughout, swept its width's strip
+clear of an ego standing beside it, and its front corner, round the bend,
+reached into the ego.  The station the way's body first reaches
+the band at is found between the route table's stations (the last it does
+not reach and the first it does, halved until the halves no longer shrink),
+not at the first station reached, which stood up to a station's step into
+its way.  A road user whose heading is unknown (`heading_unknown`) is the
+square its size is, which covers it at any heading.
 
 Its way is its lane's, not a straight line from its velocity: a truck on a
 curved oncoming lane turns into the ego's way off its line, and ran into an
@@ -612,7 +630,7 @@ the driving side tells them apart.  A U-turn is a turn across.
 
 The ego stops with its front where its route meets the band of the nearest
 such way: the stop station is that station less `ego_front_m`, with no
-margin (the band is the bodies' own).  The stop is given way as a
+margin (the band is the bodies' own, the road user's swept along its way).  The stop is given way as a
 crosswalk's (the nearest of the crosswalk's, the hook's and this one).
 Unlike a hook's road user, an oncoming one the ego can no longer stop short
 of (`limits.stop_room_m`), or whose band the ego's front is already in, is
@@ -894,6 +912,17 @@ The lead is chosen in route coordinates rather than by heading, so a vehicle on
 a parallel road does not become our lead just because it points the same way;
 one of an actor's disc centres has to be within `lead_capture_half_width_m`
 of the route.
+And it is not one coming the other way: moving against the route where it
+is, faster than a pedestrian walks (`crosswalk.walking_mps`), as the
+oncoming yield and a pass read it.  An oncoming vehicle whose lane bends in
+towards the route ahead -- through a turn across it, or round an S-bend
+beside it -- reaches within that half width of the route without being in
+the ego's lane going its way.  Followed, it was taken as standing (its speed
+along the route, negative, floored at 0), and the ego kept a following
+distance behind it: on a turn across an oncoming truck's curved lane it
+stopped short of where the oncoming yield had it wait, in the truck's sweep.
+The oncoming yield and `collision_free` keep clear of such a vehicle; one
+standing, or creeping no faster than a pedestrian walks, is still followed.
 An actor whose heading could not be read lays its discs along a stand-in
 heading, so which of them come within that half width would depend on how the
 map lies (#3651).  It is in the lane instead when the circle that covers it at
@@ -1498,6 +1527,36 @@ seen as `pass_sight_needed_m` and how far road users are reported as
 where the range is a radius from the ego: on a bend the road beyond bends
 nearer, so the check errs towards waiting.
 
+No one may lawfully come the other way in a lane that runs the route's way
+(Japan's Road Traffic Act, arts. 17 and 20: a vehicle keeps to the lanes of
+its own direction; a Lanelet2 lane beside in one's own direction is a
+one-way lanelet sharing the bound the same way round).  A pass into such a
+lane reckoning a car coming the other way held for sight of road no one
+could come along: a pass round two parked cars into a lane beside in the
+route's own direction needed 400.6 m of sight against a 400 m range and
+waited for good, where passes a metre shorter set out.  So where the map
+says the lane the pass moves into runs the route's way all along the band
+-- every route waypoint from the last one at or behind the ego's rear to the
+first one at or past the band's far end (`lanes_beside`: `same` on that
+side, from `stl_driver.lane_paths`: a lanelet sharing the bound the same way
+round) -- the unseen car it reckons with is one coming up behind in that
+lane at the same speed: it must not come within the clearance of the band's
+back end, the ego's rear where it is now, before the time looked over is
+up.  The back end stays put, as the check holds it (a pass may stop out in
+the next lane), so the car closes at its whole speed: the ego's own speed
+is not taken off.  That is the ego's rear overhang, the clearance and half
+the car, plus the time looked over times the limit -- from rest just behind
+a parked car, with the default settings, about 176 m at 13.9 m/s, where the
+other way it is about 225 m (the band's reach ahead, less the overhang,
+shorter).  Ahead, a car going the route's way moves on at a speed of 0 or
+more, so comes no nearer the band than one standing: the band's reach, the
+clearance and half a car.  The farther of the two is what has to be seen,
+and is what `pass_sight_needed_m` reports.  Where the map says the lane
+runs the other way (`opposite`: a lanelet sharing the bound turned round,
+or one that may be driven either way), says nothing of some waypoint on
+the band, or gives no `lanes_beside` at all, the car coming the other way
+is reckoned with, as before.
+
 With the default settings the reach needed, against the 300 m default
 range (and the 150 m it was):
 
@@ -1515,9 +1574,10 @@ its own, which the framework lends nothing) keeps the old behaviour: road
 no reported actor covers counts as empty.  Two gaps remain: the range is
 the runtime's reach, not what the parked car itself hides of the oncoming
 lane (`actor_occlusion` leaves such a car unreported, but the road behind
-it still counts as seen), and unseen traffic coming up behind is not
-reckoned with (the sensors' reduction looks forward; with the default
-all-round range, the band's reach ahead is always the longer).  A narrower
+it still counts as seen), and into a lane not known to run the route's
+way unseen traffic coming up behind is not reckoned with (the sensors'
+reduction looks forward; with the default all-round range, the band's
+reach ahead, with a car coming the other way, is always the longer).  A narrower
 range set by the scenario (`actor_horizon_m`, or `actor_sensors`) holds the
 passes whose reach it does not cover.
 Meanwhile the ego keeps to its lane, the indicator on, behind the vehicle as
