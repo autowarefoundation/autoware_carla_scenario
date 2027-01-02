@@ -23,10 +23,11 @@ use crate::keep_lateral::{EgoAlong, KeepLateral};
 use crate::oncoming::{read_oncoming, OncomingReading};
 use crate::optimizer::{Clock, Optimizer, PlanSolution};
 use crate::passing::{
-    choose_pass, find_stopped_obstacle, find_stopped_obstacle_in, is_parked, least_clearing_widen,
-    on_any_box, pass_back_m, pass_offsets, pass_shift, room_shift, runs_the_route_way, share_a_box,
-    way_across_is_clear, way_round_is_clear, BoxXY, LaneBeside, Obstacle, PassGeometry, PassSweep,
-    PassingHistory, SetOut, ShiftRoom, Sight, STALL_WAIT_S, STALL_WIDEN_MPS,
+    choose_pass, find_stopped_obstacle, is_parked, least_clearing_widen, on_any_box, pass_back_m,
+    pass_offsets, pass_shift, room_shift, runs_the_route_way, share_a_box, stage_wait_m,
+    stopped_obstacle_members, way_across_is_clear, way_round_is_clear, BoxXY, LaneBeside, Obstacle,
+    PassGeometry, PassSweep, PassingHistory, SetOut, ShiftRoom, Sight, STALL_WAIT_S,
+    STALL_WIDEN_MPS,
 };
 use crate::perception::{
     actors_in_rig, coming_from_behind, forecast_actors_with, goes_on_green_arrow, pad_actors,
@@ -449,6 +450,18 @@ enum Pass {
     },
 }
 
+/// A staged pass ([`stage_wait_m`]): round the first of parked vehicles
+/// that would otherwise be gone round as one, back into the ego's lane
+/// between them, and there waiting for the way round the next.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PassStage {
+    /// The boxes of the vehicles it goes round, local frame, nearest first.
+    pub boxes: Vec<BoxXY>,
+    /// Where, in the local frame, the ego's rig waits after them: on the
+    /// route as published, where the pass has given its shift all back.
+    pub wait_xy: P2,
+}
+
 /// What one rollout carries from one step to the next (`_RolloutMemory`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
@@ -530,6 +543,16 @@ pub struct Memory {
     /// `None` with no pass pending.
     #[serde(default)]
     pub pass_hold_m: Option<f64>,
+    /// The staged pass under way, or waiting between its vehicles for the
+    /// way round the next: `None` with none.
+    #[serde(default)]
+    pub pass_stage: Option<PassStage>,
+    /// Where, in this step's rig frame, the ego's rig waits while a staged
+    /// pass is under way or waits ([`PassStage::wait_xy`]): a point, as
+    /// `lane_end_hold_xy` is, the plan running along the shifted route
+    /// while it goes round. `None` with no staged pass.
+    #[serde(skip)]
+    pub pass_wait_xy: Option<P2>,
     /// Where, in this step's rig frame, the ego's front stops while a lane
     /// change is held and the lane it keeps to meanwhile runs out ahead: a
     /// point of the held route short of where the road no longer has room
@@ -814,8 +837,9 @@ impl StlDriver {
         let mut lane_room: Option<Vec<[f64; 2]>> = None;
         // Where a pass round a stopped vehicle takes the ego, off the route.
         let mut pass_target: Option<f64> = None;
-        // Set again below while a pass is pending.
+        // Set again below while a pass is pending, or staged.
         self.memory.pass_hold_m = None;
+        self.memory.pass_wait_xy = None;
         // Set again below while a lane change is held short of its lane's end.
         self.memory.lane_end_hold_xy = None;
         if offset != 0.0 {
@@ -1440,7 +1464,14 @@ impl StlDriver {
         let passing = &self.config.passing;
         let geometry = &self.pass_geometry;
         let memory = &mut self.memory;
-        let obstacle = find_stopped_obstacle_in(
+        // A staged pass goes round only the vehicles of its stage, and once
+        // it has let go of them the next is a pass of its own.
+        let to_rig = anchor.inverse();
+        let stage_boxes = memory
+            .pass_stage
+            .as_ref()
+            .map_or_else(Vec::new, |stage| moved_boxes(&to_rig, &stage.boxes));
+        let members = stopped_obstacle_members(
             &actors,
             table,
             *station0,
@@ -1449,7 +1480,21 @@ impl StlDriver {
             geometry,
             passing,
             &room,
+            &stage_boxes,
         );
+        let join = |members: &[Obstacle]| {
+            members
+                .iter()
+                .cloned()
+                .reduce(|obstacle, next| obstacle.joined(next, geometry, passing))
+        };
+        let mut obstacle = join(&members);
+        // Past the stage's vehicles: waiting, back in its lane, for the way
+        // round the next.
+        let stage_over = !stage_boxes.is_empty()
+            && obstacle
+                .as_ref()
+                .is_none_or(|o| !share_a_box(&o.boxes, &stage_boxes));
         // How far the stall may widen the pass: what the road leaves
         // beside the obstacle.
         memory.pass_widen_room_m = obstacle.as_ref().map_or(f64::INFINITY, |o| {
@@ -1504,7 +1549,7 @@ impl StlDriver {
             .lane_anchor_m
             .is_none_or(|lane| (here - lane).abs() < self.config.signalling.lane_change_settled_m);
         // How long and how far going round keeps the ego out of its lane.
-        let sweep = obstacle.as_ref().map(|o| {
+        let sweep_round = |o: &Obstacle| {
             let back = pass_back_m(
                 &self.config,
                 geometry,
@@ -1514,7 +1559,8 @@ impl StlDriver {
                 target_speed,
             );
             PassSweep::new(&self.config, *station0, back, input.speed_mps, target_speed)
-        });
+        };
+        let mut sweep = obstacle.as_ref().map(sweep_round);
         // How far the runtime reports road users, when it says: the road
         // beyond is unseen, and may hold one coming at the limit (#3721) --
         // the other way, or, into a lane the map says runs the route's way
@@ -1603,15 +1649,94 @@ impl StlDriver {
                 ) == SetOut::AtSpeed;
             fits.then_some(widen)
         };
-        let set_out = memory.pass_start_xy.is_some();
+        // A pass under way goes on out of its lane -- but not on round the
+        // vehicle after a staged pass's: that one sets out from the ego's
+        // lane, as any pass does.
+        let set_out = memory.pass_start_xy.is_some() && !stage_over;
+        // Parked vehicles gone round as one (`Obstacle::joined`) whose way
+        // round needs to be seen farther than the runtime reports road
+        // users (`Sight::covers`) are gone round in stages where they can
+        // be: round as many of the first of them as the sight covers, if
+        // the ego can be back in its lane after them and set out round the
+        // next from there (`stage_wait_m`). From rest behind two cars a
+        // car's length or two apart, the way round both needed more sight
+        // than the runtime gave, and the ego waited behind them for good
+        // though the way round each was seen.
+        let mut stage = None;
+        if go && in_lane && !set_out && stage_boxes.is_empty() && members.len() > 1 {
+            let unseen = |o: &Obstacle, sweep: &PassSweep| {
+                sight_round(o, sweep).is_some_and(|sight| !sight.covers(sweep, geometry))
+            };
+            if obstacle
+                .as_ref()
+                .zip(sweep.as_ref())
+                .is_some_and(|(o, sweep)| unseen(o, sweep))
+            {
+                stage = (1..members.len()).rev().find_map(|k| {
+                    let first = join(&members[..k])?;
+                    let wait_m = stage_wait_m(
+                        table,
+                        &first,
+                        &members[k],
+                        input.speed_mps,
+                        geometry,
+                        memory.pass_widen_m,
+                        passing,
+                    )?;
+                    let sweep = sweep_round(&first);
+                    (!unseen(&first, &sweep)).then_some((first, sweep, wait_m))
+                });
+            }
+        }
+        let stage_wait_m = stage.map(|(first, stage_sweep, wait_m)| {
+            obstacle = Some(first);
+            sweep = Some(stage_sweep);
+            wait_m
+        });
         let mut room_widen = None;
         let going = obstacle.as_ref().filter(|o| {
-            go && (!in_lane
-                || ((set_out || {
-                    room_widen = room(o);
-                    room_widen.is_some()
-                }) && sweep.is_some_and(|sweep| clear(o, &sweep))))
+            go && ((!in_lane && !stage_over)
+                || (in_lane
+                    && (set_out || {
+                        room_widen = room(o);
+                        room_widen.is_some()
+                    })
+                    && sweep.is_some_and(|sweep| clear(o, &sweep))))
         });
+        // A staged pass is remembered from when it sets out until the pass
+        // round the next sets out, or until the ego is back in its lane
+        // past where it was to wait: it has nothing more to wait for there.
+        let wait_station = |stage: &PassStage| {
+            let p = to_rig.transform_point([stage.wait_xy[0], stage.wait_xy[1], 0.0]);
+            table.project([p[0], p[1]]).0
+        };
+        let waits = memory
+            .pass_stage
+            .as_ref()
+            .is_some_and(|stage| !in_lane || *station0 <= wait_station(stage));
+        memory.pass_stage = match (going, stage_wait_m) {
+            (Some(first), Some(wait_m)) => {
+                let at = table.lookup(wait_m).0;
+                let wait = anchor.transform_point([at[0], at[1], 0.0]);
+                Some(PassStage {
+                    boxes: moved_boxes(anchor, &first.boxes),
+                    wait_xy: [wait[0], wait[1]],
+                })
+            }
+            (Some(_), None) if !stage_over => memory.pass_stage.take(),
+            (None, _) if stage_over && waits => memory.pass_stage.take(),
+            _ => None,
+        };
+        // It stops there while going round, and while the next is in the
+        // way: not for nothing.
+        memory.pass_wait_xy = memory
+            .pass_stage
+            .as_ref()
+            .filter(|_| !stage_over || obstacle.is_some())
+            .map(|stage| {
+                let p = to_rig.transform_point([stage.wait_xy[0], stage.wait_xy[1], 0.0]);
+                [p[0], p[1]]
+            });
         let blocked = go && obstacle.is_some() && going.is_none();
         match going {
             None => memory.pass_start_xy = None,
@@ -1639,6 +1764,11 @@ impl StlDriver {
         scalars.set("passing", if going.is_some() { 1.0 } else { 0.0 });
         scalars.set("stl_pass_stay", stay_score);
         scalars.set("stl_pass_go", go_score);
+        if let Some(wait) = memory.pass_wait_xy {
+            // A staged pass: how far ahead along the route the ego waits
+            // after the vehicles it goes round.
+            scalars.set("pass_stage_wait_m", table.project(wait).0 - station0);
+        }
         if blocked {
             scalars.set("pass_way_blocked", 1.0);
             if let (Some(sweep), Some(o)) = (&sweep, &obstacle) {
@@ -1665,7 +1795,12 @@ impl StlDriver {
             // round it takes the ego, for the indicator.
             let waited = obstacle.as_ref().filter(|_| parked && !red);
             let pending = waited.map(|o| shift(o, 0.0));
-            memory.pass_hold_m = waited.map(|o| o.rear_m - geometry.hold_back_m(o, passing));
+            // Between a staged pass's vehicles the ego waits where it is
+            // back in its lane (`pass_wait_xy`), nearer the next than it
+            // would hold back from a lone one: the gap leaves no more.
+            memory.pass_hold_m = waited
+                .filter(|_| memory.pass_stage.is_none())
+                .map(|o| o.rear_m - geometry.hold_back_m(o, passing));
             return (
                 pending.map_or(Pass::None, |shift| Pass::Pending { shift }),
                 scalars,
@@ -1727,7 +1862,13 @@ impl StlDriver {
             Some(_) => end.min(station0_m + limits.stopping_distance_m(speed_mps)),
             None => end,
         };
-        match self.memory.pass_hold_m {
+        // A staged pass waits between its vehicles where it is back in its
+        // lane: it is sized so that the ego can (`stage_wait_m`).
+        let pass_hold = self
+            .memory
+            .pass_hold_m
+            .or(self.memory.pass_wait_xy.map(|point| table.project(point).0));
+        match pass_hold {
             Some(hold) if hold - station0_m >= limits.stopping_distance_m(speed_mps) => {
                 end.min(hold)
             }

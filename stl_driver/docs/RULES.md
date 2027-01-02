@@ -1498,12 +1498,19 @@ clear of traffic in the lane the shift moves into.
 
 Until the ego has left its lane (moved `lane_change_settled_m` off where it
 last kept to it), the route is shifted only while the way round is clear:
-no road user moving faster than `stopped_speed_mps` is forecast, at
-constant velocity until the ego is back in its lane, on the far side of the
-ego's own footprint and within the clearance of the band the ego
-sweeps moving out, anywhere from beside the ego to as far as it can have
-got by then -- a car coming up behind in that lane, or one coming the other
-way (`pass_way_blocked`).  One coming the other way counts within
+no road user is forecast, at constant velocity until the ego is back in
+its lane, on the far side of the ego's own footprint and within the
+clearance of the band the ego sweeps moving out, anywhere from beside the
+ego to as far as it can have got by then -- a car coming up behind in that
+lane, one coming the other way, or one standing in it (`pass_way_blocked`).
+What the pass goes round is not traffic.  A road user standing still, or
+creeping slower than `stopped_speed_mps`, counts as much as one moving:
+the stopped vehicles a pass gathers are only those in the ego's own lane,
+so, looking only at road users faster than that, nothing looked at a car
+standing in the lane the pass moves into.  The ego went round into that
+lane, stopped head on to the car 5 m off, and the car, creeping on at
+0.08 m/s, drove into it.  One moving against the route, however slowly,
+is coming the other way, and counts within the gap below.  One coming the other way counts within
 `passing.oncoming_gap_m` (3 m, about a lane's width) further of the band
 as well: it is in the lane the pass moves into, and a stack goes round only
 into a lane clear of oncoming traffic, not into one where a metre would be
@@ -1688,6 +1695,31 @@ the next whenever the shift, kept on the road, passed it close, and a pass
 that stalled there never widened.  A vehicle the ego is already past
 starts a group only while a pass round it is under way: a route that
 starts beside one would otherwise size the pass round the next by both.
+
+Joined, a group's way round is longer than the way round its first car,
+and may need more sight than the runtime gives (below) where the way
+round the first alone needs less.  From rest behind two cars parked 36 m
+apart on a 50 km/h road whose road users are reported to 300 m, the way
+round both needed about 340 m of sight: the ego waited behind them for
+good, with no road user in sight at all.  So where the way round the
+group is not seen that far, it is gone round in stages where it can be
+(`passing::stage_wait_m`, `pass_stage_wait_m` in `debug_scalars`): round
+as many of its first cars as the sight covers, if, after them, the ego
+can be back in its lane -- the pass's shift given all back, its taper and
+the ego's box clear of the last of them -- with its box clear of the next
+car, and a pass round the next setting out from rest there clears it all
+the way round.  It waits there, or farther back where a pass round the
+next would wait (`hold_back_m`).  That stage is a pass of its own: its
+way round is looked over, sight included, only as far as the ego is back
+in its lane after the cars it goes round; they are let go of as a lone
+car is; and the pass round the next sets out from the ego's lane, once
+the way round it is clear, as any pass does -- it is not carried on from
+out of the lane.  The way round each stage is still seen as far as it
+needs to be, so nothing in the argument below changes.  Where the gap
+is too short for that, the group is gone round as one, as before, and,
+where its way round is not seen, waited for: a long ego, whose taper and
+reach need more of the gap than two car lengths, may still wait behind
+cars that a car would get round.
 
 While a pass is waited out, the move across that the indicator signals is
 measured from the ego's lane (where it last kept to one), not from where

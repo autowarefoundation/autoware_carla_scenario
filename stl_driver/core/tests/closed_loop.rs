@@ -1298,9 +1298,34 @@ fn round_parked_cars(
     speed0: f64,
     parked: &[Vehicle],
     ground: Ground,
+    traffic: Vec<Vehicle>,
+    steps: usize,
+    clear: impl Fn(&[Vehicle], f64) -> bool,
+) -> ParkedRun {
+    round_parked_cars_seen(config, speed0, parked, ground, traffic, steps, clear, None)
+}
+
+/// How far the runtime reports road users, m, on a road posted at a
+/// limit, m/s ([`round_parked_cars_seen`]).
+#[derive(Clone, Copy)]
+struct Seen {
+    range_m: f64,
+    limit_mps: f64,
+}
+
+/// [`round_parked_cars`], on a road posted at `seen`'s limit (else
+/// 13.9 m/s), the runtime reporting only the road users whose centre is
+/// within its range of the ego's rig, and saying so (`actor_range_m`).
+#[allow(clippy::too_many_arguments)]
+fn round_parked_cars_seen(
+    config: StlDriverConfig,
+    speed0: f64,
+    parked: &[Vehicle],
+    ground: Ground,
     mut traffic: Vec<Vehicle>,
     steps: usize,
     clear: impl Fn(&[Vehicle], f64) -> bool,
+    seen: Option<Seen>,
 ) -> ParkedRun {
     let limits = config.limits.clone();
     let mut driver = StlDriver::new(config).unwrap();
@@ -1313,7 +1338,7 @@ fn round_parked_cars(
     world.lead_x = None;
     world.green_at_s = 0.0;
     world.stop_line_x = 1e6;
-    world.speed_limit = 13.9;
+    world.speed_limit = seen.map_or(13.9, |seen| seen.limit_mps);
     let (mut y, mut yaw) = (0.0f64, 0.0f64);
     let mut lit = TurnIndicator::Disable;
     let mut run = ParkedRun {
@@ -1349,9 +1374,14 @@ fn round_parked_cars(
                 right_m: vec![right; input.route.len()],
             });
         }
+        input.actor_range_m = seen.map(|seen| seen.range_m);
+        let in_range = |v: &Vehicle| {
+            seen.is_none_or(|seen| (v.xy[0] - world.x).hypot(v.xy[1] - y) <= seen.range_m)
+        };
         input.actors = parked
             .iter()
             .chain(&traffic)
+            .filter(|v| in_range(v))
             .map(|v| Actor {
                 pose: Pose::from_xyz_yaw(v.xy[0], v.xy[1], 0.0, v.yaw),
                 velocity_mps: [v.speed * v.yaw.cos(), v.speed * v.yaw.sin(), 0.0],
@@ -1593,6 +1623,95 @@ fn goes_round_two_cars_parked_one_after_the_other_on_a_narrow_road() {
             assert!(run.nearest > 0.3, "{case}");
             assert_eq!(run.final_x > second[0] + 10.0, gets_by, "{case}");
         }
+    }
+}
+
+/// Going round two cars parked one after the other, a little more than a
+/// car's length apart, on a road posted at 50 km/h whose road users are
+/// reported as far as 300 m: from where the ego waits behind them, the way
+/// round both as one needs more than 300 m of sight, the way round the
+/// first alone less, and the gap leaves room to get back into the lane
+/// between them and set out round the second from there. The ego goes
+/// round the first, back into its lane, and then round the second.
+/// (Gone round only as one, the pass waited behind the first for good with
+/// no road user in sight.)
+#[test]
+fn goes_round_two_parked_cars_in_stages_where_the_way_round_both_is_not_seen() {
+    let seen = Seen {
+        range_m: 300.0,
+        limit_mps: 13.9,
+    };
+    for (gap, speed0) in [(36.0, 0.0), (40.0, 6.5)] {
+        let first = Vehicle::at(40.0, -0.9, 0.0, 0.0);
+        let second = Vehicle::at(40.0 + 4.5 + gap, -0.9, 0.0, 0.0);
+        let run = round_parked_cars_seen(
+            common::ego_config(),
+            speed0,
+            &[first, second],
+            Ground::Unbounded,
+            Vec::new(),
+            500,
+            |_, _| true,
+            Some(seen),
+        );
+        let case = format!("{gap} m apart, from {speed0} m/s: {run:?}");
+        assert!(run.nearest > 0.3, "{case}");
+        assert!(run.final_x > second.xy[0] + 10.0, "never got by: {case}");
+    }
+    // A car coming the other way at the limit, out of range when the ego
+    // sets out: wherever it meets the ego, the ego is in its lane.
+    for start in [360.0, 420.0, 480.0] {
+        let first = Vehicle::at(40.0, -0.9, 0.0, 0.0);
+        let second = Vehicle::at(40.0 + 4.5 + 36.0, -0.9, 0.0, 0.0);
+        let oncoming = Vehicle::at(start, 3.6, std::f64::consts::PI, seen.limit_mps);
+        // Near: from a little ahead of the ego's front to its rear.
+        let clear = |traffic: &[Vehicle], x: f64| {
+            let t = traffic[0].xy[0];
+            t - 2.25 > x + 20.0 || t + 2.25 < x - 5.0
+        };
+        let run = round_parked_cars_seen(
+            common::ego_config(),
+            0.0,
+            &[first, second],
+            Ground::Unbounded,
+            vec![oncoming],
+            600,
+            clear,
+            Some(seen),
+        );
+        let case = format!("oncoming from {start} m: {run:?}");
+        assert!(run.nearest > 0.3, "{case}");
+        assert!(run.out_before_clear < 0.5, "out as it met it: {case}");
+        assert!(run.final_x > second.xy[0] + 10.0, "never got by: {case}");
+    }
+}
+
+/// Going round a car parked in the ego's lane, into the lane of oncoming
+/// traffic where a car stands facing the ego a little beyond it -- still,
+/// or creeping on at 0.08 m/s or 0.23 m/s, slower than counts as moving
+/// (`stopped_speed_mps`) -- in the band the pass sweeps: the ego does not
+/// go round, and keeps to its lane. (Only road users moving faster than
+/// that were looked for in the way round, and the stopped ones gathered
+/// were only those in the ego's own lane: the ego went round into the
+/// lane the car stood in, stopped head on to it, and the creeping car
+/// drove on into it.)
+#[test]
+fn does_not_go_round_into_a_car_standing_or_creeping_in_the_way_round() {
+    for speed in [0.0, 0.08, 0.23] {
+        let parked = Vehicle::at(30.0, -0.7, 0.0, 0.0);
+        let standing = Vehicle::at(42.0, 2.6, std::f64::consts::PI, speed);
+        let run = round_parked_cars(
+            common::ego_config(),
+            5.0,
+            &[parked],
+            Ground::Unbounded,
+            vec![standing],
+            300,
+            |_, _| false,
+        );
+        let case = format!("standing car at {speed} m/s: {run:?}");
+        assert!(run.nearest > 0.3, "{case}");
+        assert!(run.out_before_clear < 0.5, "went round into it: {case}");
     }
 }
 
