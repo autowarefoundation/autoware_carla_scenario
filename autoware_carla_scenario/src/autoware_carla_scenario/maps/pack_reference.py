@@ -193,7 +193,8 @@ def pack_map_name(directory: str | os.PathLike[str]) -> Optional[str]:
 
     The manifest is looked for in *directory* and each folder above it.  A
     pack's Autoware map is ``Content/HDMaps/<map>/autoware``: the map of its
-    ``maps`` whose name is that ``<map>``, or the pack's only map.
+    ``maps`` whose name is that ``<map>``.  A folder elsewhere in the pack
+    is of the pack's only map; a ``<map>`` the pack does not list is of none.
     """
     start = Path(directory).absolute()
     for pack in (start, *start.parents):
@@ -207,19 +208,21 @@ def pack_map_name(directory: str | os.PathLike[str]) -> Optional[str]:
     except (OSError, ValueError):
         return None
     maps = read.get("maps") if isinstance(read, dict) else None
+    if not isinstance(maps, list):
+        maps = []
     names = [
-        _short(str(m.get("name") or m.get("package") or ""))
-        for m in maps or []
+        _short(n)
+        for m in maps
         if isinstance(m, dict)
+        for n in [m.get("name") or m.get("package")]
+        if isinstance(n, str)
     ]
     names = [n for n in names if n]
     parts = start.relative_to(pack).parts
     for index in range(len(parts) - 2):
         if parts[index : index + 2] == ("Content", "HDMaps"):
             folder = parts[index + 2]
-            if folder in names:
-                return folder
-            break
+            return folder if folder in names else None
     return names[0] if len(names) == 1 else None
 
 

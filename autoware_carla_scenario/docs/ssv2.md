@@ -29,7 +29,8 @@ uv run scenario-document import-ssv2 scenario.yaml -o document.yaml \
   Lanelet2 map is in. Its `map.name` is `--map-name`. Without one, a folder
   inside a CARLA content pack (`<pack>/Content/HDMaps/<World>/autoware`) is
   named by the pack's `carla-pack.json`: the map of its `maps` that is
-  `<World>`, or the pack's only map. That is the name `map.pack` loads it by.
+  `<World>` (a `<World>` it does not list is named by nothing), or, for a
+  folder elsewhere in the pack, the pack's only map. That is the name `map.pack` loads it by.
   Otherwise `map.name` is the folder's name, with a warning. Set it to the
   CARLA world the map is loaded as. The editor's Map section says the same of a
   `map.name` that is its directory's folder name.

@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from autoware_carla_scenario.authoring.persistence import dump_document_yaml
+from autoware_carla_scenario.maps.pack_reference import pack_map_name
 from autoware_carla_scenario.authoring.validator import validate_document
 from autoware_carla_scenario.ssv2 import (
     Conversion,
@@ -370,13 +371,48 @@ def test_a_map_in_a_content_pack_is_named_by_the_pack(tmp_path: Path) -> None:
 
 def test_a_pack_of_one_map_names_it(tmp_path: Path) -> None:
     pack = tmp_path / "SamplePack"
-    lanelet2 = _autoware_folder(pack / "Content" / "HDMaps" / "Renamed" / "autoware")
+    lanelet2 = _autoware_folder(pack / "maps" / "autoware")
     (pack / "carla-pack.json").write_text(
         json.dumps({"maps": [{"name": "SampleTwin"}]})
     )
     files = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr)
     (c,) = convert(_first_parity(), map_files=files)
     assert c.document.map.name == "SampleTwin"
+
+
+def test_a_map_folder_the_pack_does_not_list_is_named_by_it_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    """A ``Content/HDMaps/<map>`` the manifest does not list is not given
+    the pack's only map: the folder name stays, with the warning."""
+    pack = tmp_path / "SamplePack"
+    lanelet2 = _autoware_folder(pack / "Content" / "HDMaps" / "Renamed" / "autoware")
+    (pack / "carla-pack.json").write_text(
+        json.dumps({"maps": [{"name": "SampleTwin"}]})
+    )
+    files = MapFiles(lanelet2=lanelet2, xodr=NISHISHINJUKU.xodr)
+    (c,) = convert(_first_parity(), map_files=files)
+    assert c.document.map.name == "autoware"
+    assert _name_warnings(c)
+
+
+@pytest.mark.parametrize("maps", [1, True, "SampleTwin", {"name": "SampleTwin"}])
+def test_a_manifest_with_no_list_of_maps_names_nothing(
+    tmp_path: Path, maps: object
+) -> None:
+    pack = tmp_path / "SamplePack"
+    folder = pack / "maps" / "autoware"
+    folder.mkdir(parents=True)
+    (pack / "carla-pack.json").write_text(json.dumps({"maps": maps}))
+    assert pack_map_name(folder) is None
+
+
+def test_a_map_name_that_is_not_text_is_not_a_name(tmp_path: Path) -> None:
+    pack = tmp_path / "SamplePack"
+    folder = pack / "maps" / "autoware"
+    folder.mkdir(parents=True)
+    (pack / "carla-pack.json").write_text(json.dumps({"maps": [{"name": 5}]}))
+    assert pack_map_name(folder) is None
 
 
 def test_a_map_folder_in_no_pack_is_named_by_it_with_a_warning(
