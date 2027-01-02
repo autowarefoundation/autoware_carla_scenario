@@ -4,7 +4,9 @@ runs along the lanes (``LanePaths.route_lanes``), the posted speeds along it
 (``_SpeedLimits.spans``) and the junction ahead (``_Junctions.span_ahead``)
 -- answer exactly as they did when every point was tested against every
 lanelet with the arrays rebuilt each time: the lanelets near a point are
-found from a grid, and what the tests ask of a lanelet is worked out once.
+found from a grid, what the tests ask of a lanelet is worked out once, and
+the tests themselves run in the core (``stl_driver._core.LaneGeometry``,
+``SpeedLimitGeometry``, ``EvenOddIndex``), numpy's arithmetic in Rust.
 
 The reference here is that earlier per-point computation, kept as it was.
 Each is run over the rolling windows a session's route is sent as, a step
@@ -21,7 +23,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from stl_driver.lane_paths import LanePaths
+from stl_driver import _core
+from stl_driver.lane_paths import _ALONG_LANELET_RAD, LanePaths
 from stl_driver.lanelet2_osm import read_osm
 from stl_driver.policy import (
     _SPEED_LIMIT_ALONG_DEG,
@@ -69,6 +72,11 @@ def _reference_signed_distance(line: np.ndarray, p: np.ndarray) -> float:
 
 
 class _ReferenceLanePaths(LanePaths):
+    def _along_each(
+        self, points: list[list[float]], headings: list[float]
+    ) -> list[list[tuple[int, float]]]:
+        return [self._along(np.array(p), h) for p, h in zip(points, headings, strict=True)]
+
     def _along(self, p: np.ndarray, heading_rad: float) -> list[tuple[int, float]]:
         b = self._boxes
         near = np.flatnonzero(
@@ -304,3 +312,116 @@ def test_box_grid_finds_what_testing_every_box_does() -> None:
     for x, y in probes.tolist():
         near = (b[:, 0] <= x) & (x <= b[:, 2]) & (b[:, 1] <= y) & (y <= b[:, 3])
         assert grid.holding(x, y) == [int(k) for k in np.flatnonzero(near)]
+
+
+# -- the core's lookups, against the numpy ones ----------------------------------
+
+
+def _bits(values) -> bytes:
+    return np.asarray(values, dtype=np.float64).tobytes()
+
+
+def test_core_ring_is_strictly_inside() -> None:
+    """A lanelet the core has no lines for is named for each point strictly
+    inside its outline: the ring test alone, as ``_Ring`` answers it."""
+    rng = np.random.default_rng(19)
+    for ring in _rings():
+        geometry = _core.LaneGeometry([ring.tolist()], [[-1e9, -1e9, 1e9, 1e9]])
+        points = _probes(ring, rng)
+        shape = _Ring(ring)
+        for x, y in points.tolist():
+            _, missing = geometry.along_each([[x, y]], [0.0], _ALONG_LANELET_RAD)
+            assert (missing == [0]) == shape.strictly_contains(x, y)
+
+
+def test_core_even_odd_is_in_polygon() -> None:
+    rng = np.random.default_rng(23)
+    for ring in _rings():
+        index = _core.EvenOddIndex(
+            [ring.tolist()], [np.roll(ring, 1, axis=0).tolist()], [[-1e9, -1e9, 1e9, 1e9]]
+        )
+        points = _probes(ring, rng)
+        assert index.inside_each(points.tolist()) == [_in_polygon(x, y, ring) for x, y in points]
+
+
+def test_core_nearest_on_is_nearest_on() -> None:
+    """The distance from a lanelet's centreline and the way it runs there,
+    bit for bit: each ring read as the centreline of a lanelet whose
+    outline holds every probe."""
+    rng = np.random.default_rng(29)
+    square = np.array([[-1e6, -1e6], [1e6, -1e6], [1e6, 1e6], [-1e6, 1e6]])
+    for ring in _rings():
+        if len(ring) < 2:
+            continue
+        nearest = _NearestOn(ring)
+        geometry = _core.SpeedLimitGeometry(
+            [square.tolist()],
+            [np.roll(square, 1, axis=0).tolist()],
+            [ring.tolist()],
+            [nearest._ways],
+            [[-1e6, -1e6, 1e6, 1e6]],
+        )
+        points = _probes(ring, rng)
+        for point, found in zip(points, geometry.holding_each(points.tolist()), strict=True):
+            ((k, distance, way),) = found
+            expected = nearest(point)
+            assert (k, _bits(distance), way) == (0, _bits(expected[0]), expected[1])
+
+
+def test_core_lane_readings_are_the_numpy_ones() -> None:
+    """Where a point is along and across each lane it is in, read in the
+    core, is ``_along_numpy``'s and ``_lateral_numpy``'s, bit for bit: at
+    points all over each lane, on its vertices and its edges, every way."""
+    (lanes, _), _, _ = _maps()
+    rng = np.random.default_rng(31)
+    read = 0
+    for k in _starts(lanes, 60):
+        lane = lanes._lanes[k]
+        heading = float(lane.heading[0])
+        for p in _probes(lane.outline, rng):
+            for h in (heading, heading + 0.7, heading + math.pi, float(rng.uniform(-4.0, 4.0))):
+                found = lanes._along(p, h)
+                expected = lanes._along_numpy(p, h)
+                assert [(j, _bits(s)) for j, s in found] == [(j, _bits(s)) for j, s in expected]
+                for j, _ in expected:
+                    assert _bits(lanes._lateral(j, p)) == _bits(lanes._lateral_numpy(j, p))
+                    read += 1
+    assert read > 1000
+
+
+def test_the_core_is_given_a_lanes_lines_once_a_point_is_found_in_it() -> None:
+    """A lane's centreline is computed when a point is first found in it
+    (Lanelet2's is the costly part), and handed to the core then: until it
+    is, a lookup in the lane names it instead of answering, and once it is,
+    it answers."""
+    lanes = LanePaths(read_osm(str(OSM)))
+    geometry = lanes._geometry
+
+    def inside(k: int) -> tuple[np.ndarray, float] | None:
+        """A point in lane ``k``, halfway across it at its left bound's
+        first point, and the way that bound runs there."""
+        left, right = lanes._lanes[k].bounds()
+        p = 0.5 * (left[0] + left[1] + right[0] + right[1]) / 2.0
+        if not _Ring(lanes._lanes[k].outline).strictly_contains(*p):
+            return None
+        return p, math.atan2(left[1, 1] - left[0, 1], left[1, 0] - left[0, 0])
+
+    k, (p, heading) = next((k, at) for k in _starts(lanes, 40) if (at := inside(k)) is not None)
+    lane = lanes._lanes[k]
+    assert not geometry.has_lines(k)
+    assert lane._points is None
+    found, missing = geometry.along_each([p.tolist()], [heading], _ALONG_LANELET_RAD)
+    assert k in missing
+    assert found == [[]]
+    lanes._along(p, heading)
+    assert geometry.has_lines(k)
+    assert lane._points is not None
+    found, missing = geometry.along_each([p.tolist()], [heading], _ALONG_LANELET_RAD)
+    assert k not in missing
+    assert found[0] == lanes._along_numpy(p, heading)
+    with pytest.raises(ValueError, match="lines are not given"):
+        _core.LaneGeometry([lane.outline.tolist()], [lane.box.tolist()]).lateral(0, *p)
+    with pytest.raises(ValueError, match="no lanelet"):
+        geometry.lateral(len(lanes._lanes), *p)
+    with pytest.raises(ValueError, match="stations"):
+        geometry.set_lines(k, lane.points.tolist(), [0.0], lane.heading.tolist(), [], [])
