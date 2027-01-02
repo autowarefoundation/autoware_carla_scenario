@@ -152,6 +152,9 @@ class _Vehicles(_Domain):
     def getPosition3D(self, sumo_id: str) -> tuple[float, float, float]:  # noqa: N802
         return (10.0 * (1 + self.on_road.index(sumo_id)), 0.0, 0.0)
 
+    def getSignals(self, sumo_id: str) -> int:  # noqa: N802
+        return 0
+
     def getAngle(self, sumo_id: str) -> float:  # noqa: N802
         return 90.0
 
