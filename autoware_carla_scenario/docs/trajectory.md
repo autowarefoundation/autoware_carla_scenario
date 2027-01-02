@@ -1319,7 +1319,8 @@ on either. The subject's lane built from each of its lanelets, with each of the
 target's, must read the target, all within 0.3 m of each other. Where either
 runs along no lanelet holding it, it is in no lane. Otherwise, or then, the
 target is not measured, as along the road for two no chain of roads joins,
-and the condition does not hold. That is, it is not measured:
+and the condition does not hold. That is, unless the subject has a route
+([along the subject's route](#along-the-subjects-route)), it is not measured:
 
 - in the lane the other way;
 - behind the subject, on the crossing road and the roads that turn in from
@@ -1357,6 +1358,53 @@ With `in_its_lane` the target is measured only in the subject's lane
 itself, ahead or behind, and not in a lane beside it: what
 scenario_simulator_v2 reads across the lane by its default routing, which
 changes no lanes, and what the ssv2 import gives such a condition.
+
+#### Along the subject's route
+
+A subject that has been **assigned a route** -- a road user a trajectory run
+moves along a path (`routing` in `follow` or `position` mode, a lane change),
+or a `driver` routing paced along the path its driver drives -- is measured
+from along that route instead (`coordinate.assigned_route`), wherever the
+target is abreast of it: OpenSCENARIO's helping route with
+`routingAlgorithm: assignedRoute`, the route already assigned to the entity
+the distance is measured from (ASAM OpenSCENARIO XML, 6.4 "Distances"). The
+lanes alone cannot say which way through a junction the subject is going, and
+a target on a lane crossing the subject's -- the ego crept into its turn
+across an oncoming road user -- is on no chain of lanes from it at all, so
+without the route the lane frame reads nothing there. Along the route both
+are projected onto it: a distance along it (`entity_distance`, a `ttc`, a
+`time_headway`) is the difference of their arc lengths, and across it
+(`distance_type: LATERAL`) the difference of their offsets from it, the
+route's left positive, with `edge_to_edge` each box's reach along or across
+the route off, as above; a `ttc` closes, and a `time_headway` is covered, at
+the rate each one's foot runs along the route (faster inside a bend, as a
+road's `s` is read). So a target in the oncoming lane beside the subject's
+route is measured too. It is the route's from the start of the run that
+assigned it until another run assigns one or that action is closed or reset,
+and only for the actor it was given to. A target past either end of the
+route (by more than 0.5 m), or more than 200 m along it from the subject, is
+measured by the lane chain, as is anything from a subject with no route (a
+route handed to a driver unpaced is its driver's own) and `in_its_lane`,
+which asks about the subject's lane itself.
+
+An oncoming road user's fail rule, its route through the junction:
+
+```yaml
+- type: persistent
+  params: {duration: 0.5}
+  children:
+  - type: all
+    children:
+    - type: entity_distance
+      params: {source: npc1, target: ego, measure: lane, distance_type: LATERAL,
+               edge_to_edge: true, rule: less_than_or_equal, distance: 1.5}
+    - type: ttc
+      params: {source: npc1, target: ego, measure: lane, rule: less_than,
+               seconds: 3.0}
+```
+
+Without `edge_to_edge` the lateral distance is between the two centres: a
+car level with another in the next lane is a lane's width from it.
 
 In the entity frame `signed` keeps the side of a
 `LONGITUDINAL` or `LATERAL` component: ahead of the subject (or to its left)

@@ -118,8 +118,12 @@ def set_scenario_route(
 
 
 def clear_scenario_route() -> None:
-    """Forget the scenario's route."""
+    """Forget the scenario's route, and the routes its entities were
+    assigned (:mod:`~..coordinate.assigned_route`)."""
     global _ROUTE, _FRAME, _EGO_STOPS, _KERB_PASS, _EGO_LENGTH
+    from ..coordinate.assigned_route import clear_assigned_routes  # noqa: PLC0415
+
+    clear_assigned_routes()
     _ROUTE = None
     _FRAME = None
     _EGO_STOPS = ()

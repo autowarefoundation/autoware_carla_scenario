@@ -42,6 +42,12 @@ class DistanceCoordinateSystem(Enum):
             instead how far the target is across the subject's lane, on the
             Lanelet2 map, and only where every lanelet either may be on agrees
             (none where lanelets overlap and disagree).  Needs a loaded map.
+            Measured from an entity that has been assigned a route -- a
+            road user moved along a path -- both are measured along that
+            route instead, where the target is abreast of it:
+            OpenSCENARIO's helping route, ``assignedRoute``
+            (:mod:`autoware_carla_scenario.coordinate.assigned_route`), which
+            says which way through a junction the subject goes.
         ROUTE: Along and across the scenario's route: a longitudinal
             distance is the difference of the two route s (where each
             projects onto the route's reference line), a lateral one of
@@ -95,6 +101,15 @@ def entity_axes(actor: "carla.Actor") -> Optional[tuple[Vector3, Vector3]]:
         return None
     forward_unit = forward / magnitude
     return forward_unit, Vector3(forward_unit.y, -forward_unit.x, 0.0)
+
+
+def actor_id(actor: "carla.Actor") -> Optional[int]:
+    """*actor*'s id, or ``None`` for one with none to tell it by (a test
+    double)."""
+    found = getattr(actor, "id", None)
+    if not isinstance(found, int) or isinstance(found, bool):
+        return None
+    return found
 
 
 class CompositionCondition(BaseCondition):

@@ -20,6 +20,7 @@ from ..action_state import ActionState
 from ..conditions import BaseCondition
 from ..conditions.base import ScenarioResult
 from ..constants import FIXED_DELTA_SECONDS, tick_seconds
+from ..coordinate.assigned_route import assign_route, release_route
 from ..coordinate.poses import CarlaWorldPose
 from ..entity.pedestrian_entity import (
     WALKER_LOOKAHEAD_M,
@@ -552,6 +553,7 @@ class TrajectoryRun(BaseAction):
         is placed, and the entity -- the run's own, spawned anew -- taken
         from its driver, afresh."""
         super().reset()
+        release_route(str(self._entity_name), self)
         self._initial_distance_offset = self._given_offset
         self._timeline = None
         self._waiting = False
@@ -939,6 +941,7 @@ class TrajectoryRun(BaseAction):
         super().close()
         for gate in self._gates():
             gate.close()
+        release_route(str(self._entity_name), self)
 
     def _advance(self, world: "carla.World", actor: "carla.Actor") -> None:
         """Move *actor* one tick along the trajectory of the run begun."""
@@ -1070,6 +1073,9 @@ class TrajectoryRun(BaseAction):
         assert self._resolved is not None
         self._begun = True
         self._finished = False
+        # Its route from now on: what a lane-frame condition measured from
+        # it measures along (coordinate.assigned_route).
+        _assign(self, actor, self._resolved)
         self._braking_to_end = False
         self._end_steer = 0.0
         self._start_time = self._elapsed
@@ -2760,6 +2766,17 @@ def _brake_to(stop: float, distances: list[float], stamps: list[float]) -> list[
         braking = 2.0 * length / both if both > 1e-9 else given
         out.append(out[-1] + max(given, braking))
     return out
+
+
+def _assign(owner: object, actor: "carla.Actor", path: ResolvedTrajectory) -> None:
+    """Assign *path* to the entity of *owner*, a run moving *actor* along it
+    (:func:`~..coordinate.assigned_route.assign_route`); nothing for an actor
+    with no id to tell it by (a test double)."""
+    actor_id = getattr(actor, "id", None)
+    name = getattr(owner, "_entity_name", None)
+    if not isinstance(actor_id, int) or isinstance(actor_id, bool) or name is None:
+        return
+    assign_route(str(name), actor_id, path, owner)
 
 
 class _ReferenceMissing(Exception):

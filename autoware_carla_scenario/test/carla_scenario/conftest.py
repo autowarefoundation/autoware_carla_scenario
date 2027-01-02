@@ -219,6 +219,22 @@ def _entity_registry_left_as_found() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _assigned_routes_forgotten() -> Iterator[None]:
+    """Forget the routes a test's trajectory runs assigned their entities
+    (``coordinate.assigned_route``): module-level, and only a scenario's
+    start clears them, so a route one test's ``npc1`` was given would be
+    measured along by a later test's lane-frame condition from an actor of
+    the same id."""
+    from autoware_carla_scenario.coordinate.assigned_route import (
+        clear_assigned_routes,
+    )
+
+    clear_assigned_routes()
+    yield
+    clear_assigned_routes()
+
+
+@pytest.fixture(autouse=True)
 def _heavy_metrics_decision_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start without, and forget, the heavy metrics decision a run left.
 

@@ -1,5 +1,22 @@
 # Migrating
 
+## A lane-frame condition from a road user measures along its route
+
+`entity_distance`, `ttc` and `time_headway` with `measure: lane`, measured
+from an entity a trajectory run moves along a path (`routing` in `follow` or
+`position` mode, a lane change) or a paced `driver` routing, now measure
+along that path: OpenSCENARIO's `assignedRoute` helping route
+([trajectory.md](trajectory.md#along-the-subjects-route)). Inside a
+junction, and to a target on a lane crossing the subject's or in the
+oncoming lane beside it, the lane chain read nothing (or the distance round
+the junction's connecting roads); the route says which way the subject goes,
+so these are now measured.
+
+- **Check** a fail rule from such a road user that relied on never firing
+  there: an oncoming road user's lateral gate and TTC now measure the ego
+  beside its path. A lateral distance without `edge_to_edge` is between the
+  centres (a lane's width for one in the next lane).
+
 ## An ssv2 entity whose every add is left out is left out
 
 An entity that an ssv2 storyboard brings in during the run with an
