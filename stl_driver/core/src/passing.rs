@@ -436,6 +436,61 @@ pub fn find_stopped_obstacle_in(
     passing: &Passing,
     room: &ShiftRoom,
 ) -> Option<Obstacle> {
+    find_stopped_obstacle_staged(
+        actors,
+        table,
+        station0_m,
+        speed_mps,
+        under_way,
+        geometry,
+        passing,
+        room,
+        &[],
+    )
+}
+
+/// [`find_stopped_obstacle_in`] while a staged pass ([`stage_wait_m`]) goes
+/// round only the vehicles of `stage`: one that is not of the stage is not
+/// joined on to those that are, so the pass lets go of the stage's last
+/// one as it would of a lone vehicle, and the next is a pass of its own.
+/// With `stage` empty, the same as [`find_stopped_obstacle_in`].
+#[allow(clippy::too_many_arguments)]
+pub fn find_stopped_obstacle_staged(
+    actors: &[VehicleBox],
+    table: &RouteTable,
+    station0_m: f64,
+    speed_mps: f64,
+    under_way: bool,
+    geometry: &PassGeometry,
+    passing: &Passing,
+    room: &ShiftRoom,
+    stage: &[BoxXY],
+) -> Option<Obstacle> {
+    let members = stopped_obstacle_members(
+        actors, table, station0_m, speed_mps, under_way, geometry, passing, room, stage,
+    );
+    members
+        .into_iter()
+        .reduce(|obstacle, next| obstacle.joined(next, geometry, passing))
+}
+
+/// The vehicles, one [`Obstacle`] each and nearest first, that
+/// [`find_stopped_obstacle_staged`] joins into the obstacle it finds: empty
+/// where it finds none. Joined in this order ([`Obstacle::joined`]), any
+/// leading run of them is the obstacle a pass round only those would go
+/// round.
+#[allow(clippy::too_many_arguments)]
+pub fn stopped_obstacle_members(
+    actors: &[VehicleBox],
+    table: &RouteTable,
+    station0_m: f64,
+    speed_mps: f64,
+    under_way: bool,
+    geometry: &PassGeometry,
+    passing: &Passing,
+    room: &ShiftRoom,
+    stage: &[BoxXY],
+) -> Vec<Obstacle> {
     // Laid out as perception lays out every actor in view.
     let n_discs = shared_disc_count(
         actors.iter().map(|a| [a.length_m, a.width_m]),
@@ -457,24 +512,67 @@ pub fn find_stopped_obstacle_in(
     let held = |o: &Obstacle| o.front_m >= let_go_m;
     // A joined obstacle is parked if the ones joined are.
     let parked = |o: &Obstacle| is_parked(o, geometry, passing);
+    // Where a staged pass's vehicles end: the next is not of the stage.
+    let staged = |o: &Obstacle| share_a_box(&o.boxes, stage);
     let mut found = found.into_iter().filter(|o| under_way || held(o));
-    let mut obstacle = found.next()?;
+    let Some(first) = found.next() else {
+        return Vec::new();
+    };
+    // The group so far, joined, and the vehicles it stands for.
+    let mut obstacle = first.clone();
+    let mut members = vec![first];
     for next in found {
         let joins = next.offset_m.signum() == obstacle.offset_m.signum()
             && next.rear_m - obstacle.front_m < merge_gap_m(&obstacle, &next)
             && parked(&obstacle)
-            && parked(&next);
-        obstacle = if joins {
-            obstacle.joined(next, geometry, passing)
+            && parked(&next)
+            && (staged(&next) || !staged(&obstacle));
+        if joins {
+            obstacle = obstacle.joined(next.clone(), geometry, passing);
+            members.push(next);
         } else if held(&obstacle) {
             break;
         } else {
-            next
-        };
+            obstacle = next.clone();
+            members = vec![next];
+        }
     }
     let reach = geometry.reach_m(&obstacle, speed_mps, passing);
-    (held(&obstacle) && obstacle.rear_m <= station0_m + geometry.ego_front_m + reach)
-        .then_some(obstacle)
+    if held(&obstacle) && obstacle.rear_m <= station0_m + geometry.ego_front_m + reach {
+        members
+    } else {
+        Vec::new()
+    }
+}
+
+/// Where the ego's rig can wait, back in its lane, between `first` -- the
+/// vehicles a staged pass goes round -- and `next`, the one after them
+/// that they would otherwise be joined with ([`Obstacle::joined`]), m along
+/// the route: where a pass round `next` waits ([`PassGeometry::hold_back_m`]),
+/// or, where that is short of it, where a pass round `first` set out at
+/// `speed_mps` has given its shift all back ([`PassGeometry::run_out_m`]);
+/// if a pass round `next` setting out from rest there clears it all the
+/// way round ([`pass_clears`]). `None` if not: the gap is too short for the
+/// ego to get back into its lane between them and out again round `next`,
+/// and the two are gone round as one. A staged pass looks over the way
+/// round as far as the ego is back in its lane after `first` only, and
+/// waits there for the way round `next` (`docs/RULES.md`, passing).
+#[allow(clippy::too_many_arguments)]
+pub fn stage_wait_m(
+    table: &RouteTable,
+    first: &Obstacle,
+    next: &Obstacle,
+    speed_mps: f64,
+    geometry: &PassGeometry,
+    widen_m: f64,
+    passing: &Passing,
+) -> Option<f64> {
+    let shift = room_shift(first, geometry, widen_m, passing);
+    let back_m = first.front_m + geometry.run_out_m(shift, speed_mps);
+    let wait_m = back_m.max(next.rear_m - geometry.hold_back_m(next, passing));
+    (wait_m + geometry.ego_ahead_m <= next.rear_m
+        && pass_clears(table, wait_m, 0.0, next, geometry, 0.0, passing))
+    .then_some(wait_m)
 }
 
 /// `a`, a stopped vehicle, as an [`Obstacle`] if it is in our corridor
@@ -1418,17 +1516,24 @@ impl WayRound {
     }
 }
 
-/// Whether the way round is clear of moving traffic until the ego is back
-/// in its lane (`docs/RULES.md`, passing): no road user moving at more than
-/// `stopped_speed_mps` -- in the lane the ego moves into, coming up behind
-/// in it or coming the other way -- is forecast, at constant velocity over
-/// `sweep.horizon_s`, to be on the ego's side of where it is now and within
-/// `collision_margin_m` of the band the ego sweeps moving `shift_m` across
-/// from `here_m`, anywhere from beside the ego to as far as it can have got
-/// by then ([`PassSweep::reach_m`]) -- or, coming the other way, within
-/// `passing.oncoming_gap_m` further of it. `velocities` are the actors' velocities
-/// in the rig frame, in `actors`' order; `gone_round`, the obstacle a pass
-/// goes round, is not traffic.
+/// Whether the way round is clear until the ego is back in its lane
+/// (`docs/RULES.md`, passing): no road user -- in the lane the ego moves
+/// into, standing there, coming up behind in it or coming the other way --
+/// is forecast, at constant velocity over `sweep.horizon_s`, to be on the
+/// ego's side of where it is now and within `collision_margin_m` of the
+/// band the ego sweeps moving `shift_m` across from `here_m`, anywhere from
+/// beside the ego to as far as it can have got by then
+/// ([`PassSweep::reach_m`]) -- or, coming the other way (moving against
+/// the route, however slowly), within `passing.oncoming_gap_m` further of
+/// it. `velocities` are the actors' velocities in the rig frame, in
+/// `actors`' order; `gone_round`, the obstacle a pass goes round, is not
+/// traffic.
+///
+/// A road user standing in the band, or creeping through it, counts as
+/// much as one moving: [`find_stopped_obstacle`] gathers only what stands
+/// in the ego's own lane, so one standing in the lane the pass moves into
+/// was checked by nothing, and the ego went round into it and stood head
+/// on to it; one creeping the other way drove on into the ego.
 ///
 /// With `sight`, how far the runtime reports road users, the way round is
 /// also not clear while the sweep needs to see farther than that
@@ -1455,8 +1560,7 @@ pub fn way_round_is_clear(
     let band = WayRound::new(table, here_m, shift_m, sweep, geometry, 0.0)
         .with_oncoming_gap(passing.oncoming_gap_m);
     actors.iter().zip(velocities).all(|(a, v)| {
-        a.speed_mps <= passing.stopped_speed_mps
-            || gone_round.is_some_and(|o| on_any_box(&o.boxes, a.centre))
+        gone_round.is_some_and(|o| on_any_box(&o.boxes, a.centre))
             || band.out_of_reach(a, *v)
             || !band.holds(a, *v, table)
     })
