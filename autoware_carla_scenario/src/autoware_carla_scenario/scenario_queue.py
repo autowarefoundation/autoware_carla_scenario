@@ -1127,6 +1127,7 @@ class ScenarioQueue:
             self._runner.load_map_by_overwriting_xodr(install_xodr, install_name)
         elif self._map_name is not None:
             self._runner.load_map_by_name(self._map_name)
+        self._use_server_boxes()
 
         # Initialise MapManager when both map files are available.
         # Pass the CARLA world so that spawn-point-based z_offset averaging
@@ -1171,6 +1172,27 @@ class ScenarioQueue:
                 carla_world=self._runner._world,
                 projector_type=projector_type,
             )
+
+    def _use_server_boxes(self) -> None:
+        """Keep the vehicle boxes the runs read for every world of this
+        server (:func:`~.entity.fit.use_server`): the map is loaded again
+        before each case, and a blueprint's box is the same in each world of
+        a server with the same version and packs.  Its packs are mounted by
+        now (the map pack's above).  A server that cannot be asked what
+        decides them has each world's read again, as before."""
+        from .entity import fit  # noqa: PLC0415
+
+        runner = self._runner
+        try:
+            key = None if runner is None else fit.server_key(runner._client)
+        except Exception:  # noqa: BLE001 -- only what is read again is at stake
+            logger.warning(
+                "Cannot tell what decides the vehicle boxes on the server: "
+                "reading them again in each world",
+                exc_info=True,
+            )
+            key = None
+        fit.use_server(key)
 
     def _server_down(self) -> bool:
         """Whether the server is the queue's own and needs restarting.
@@ -1299,6 +1321,11 @@ class ScenarioQueue:
         # The map loaded for this queue's runs is not the next queue's: one
         # that loads no lanelet map would read this one's (run_carla_map).
         MapManager.reset()
+        # Nor is its server: the boxes read from now on are one world's,
+        # until a queue names its server again (those read are kept).
+        from .entity import fit  # noqa: PLC0415
+
+        fit.use_server(None)
         try:
             self._close_launchers()
         finally:
