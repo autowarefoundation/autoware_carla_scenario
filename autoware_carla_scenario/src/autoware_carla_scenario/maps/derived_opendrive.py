@@ -157,7 +157,7 @@ def _convert(path: Path, named: Path) -> str:
         raise ImportError(
             f"map.generate_xodr: converting {named} to OpenDRIVE needs roadgen, a "
             "dependency of autoware-carla-scenario on Linux x86_64 and aarch64: "
-            "install it (pip install 'roadgen>=0.69.2'), or give map.xodr_path"
+            "install it (pip install 'roadgen>=0.77.0'), or give map.xodr_path"
         ) from error
     try:
         converted = roadgen.read_lanelet2(str(path))

@@ -425,9 +425,9 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = ">=0.38.1,<0.39" },
     { name = "rerun-sdk", marker = "extra == 'rerun-lidar'", specifier = ">=0.38.1,<0.39" },
-    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = ">=0.69.2" },
-    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'map'", specifier = ">=0.69.2" },
-    { name = "roadgen", marker = "extra == 'sumo'", specifier = ">=0.69.2" },
+    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'", specifier = ">=0.77.0" },
+    { name = "roadgen", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'map'", specifier = ">=0.77.0" },
+    { name = "roadgen", marker = "extra == 'sumo'", specifier = ">=0.77.0" },
     { name = "rtree", marker = "extra == 'sumo'", specifier = ">=1.0" },
     { name = "scipy", specifier = ">=1.10" },
     { name = "sentry-sdk", specifier = ">=2.20,<4" },
@@ -4375,13 +4375,13 @@ wheels = [
 
 [[package]]
 name = "roadgen"
-version = "0.69.2"
+version = "0.77.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ba/db/6b0e578491d03caf019e20d123ac8ae79ac1260e414f2b0dd81609877f60/roadgen-0.69.2.tar.gz", hash = "sha256:7b99cefeac53ab5373cb850d597159d5536ea16dfaa03e1ee82e7bc017631c5d", size = 1575835, upload-time = "2026-12-30T15:46:21.623Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4f/80/3f8bab7bfdb823c6d62eb72fb0abfacd861a543caeef1de6f85dc884788a/roadgen-0.77.0.tar.gz", hash = "sha256:58c247d9a43ae1bed0bb6346ce53a8933233dc384ce55a8b135fb5e0c3913d44", size = 1739151, upload-time = "2027-01-01T23:51:32.153Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/15/8bae27030c273984d1eab9a4b524b7599de42538dad38742cb0f3ed07b73/roadgen-0.69.2-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:5db096b0fcc2892e010d7fe3c2467ba878fdf8610fe40fe64d3e442e4ac56caa", size = 7805955, upload-time = "2026-12-30T15:46:15.043Z" },
-    { url = "https://files.pythonhosted.org/packages/da/f0/c0346b14658e64bf3fada23cff9618ec180603b850f8be3cf2b893c2ff15/roadgen-0.69.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:003ad1406e94e948054909f4a0de7950fe1bea2a64684bf28c9dc3d0ddefbdbc", size = 8440196, upload-time = "2026-12-30T15:46:17.218Z" },
-    { url = "https://files.pythonhosted.org/packages/81/02/41d826b66ec45d81a04783cc0ed87ff164268ad54fa0d5f7ddb03ca2b05c/roadgen-0.69.2-cp39-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:e6620749c89303314a6573107621ace79a09dbaad352e76919a95c8df8dc2873", size = 4948754, upload-time = "2026-12-30T15:46:19.74Z" },
+    { url = "https://files.pythonhosted.org/packages/46/11/c3dae5a3196556781e3a32300e9bfcaf2cf737c07afc276bf6df42f0312e/roadgen-0.77.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0c263b1bae15c4c3505093c0995c4e428def4951c09512f006f36849b4fc0b6c", size = 8858319, upload-time = "2027-01-01T23:51:26.032Z" },
+    { url = "https://files.pythonhosted.org/packages/be/a0/2af8edc54bfb79de2a2878a0c5f3254254ce31941b7a2edb2f4590708caf/roadgen-0.77.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:cac6b21c283ed90b1c705d0219bef5944004136b7328801818198c6fad3faf3b", size = 9567894, upload-time = "2027-01-01T23:51:28.074Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/8e/f1d4f0ddc2563049d82acd93ee98e265df7e9e7919bcb6e45d8199b9f474/roadgen-0.77.0-cp39-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:2e3be1d1cd649d826b44abd4e435a636f2431a2c02bf90e9623ab4cb0ef9210c", size = 5677038, upload-time = "2027-01-01T23:51:30.499Z" },
 ]
 
 [[package]]
