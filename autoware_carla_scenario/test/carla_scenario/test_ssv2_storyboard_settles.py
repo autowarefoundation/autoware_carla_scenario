@@ -1757,26 +1757,26 @@ def _stopped_by_c0(tree: Tree) -> Tree:
         (
             lambda: widened(forward_checks(8), 5),
             "error ['Event[R]', 'Action[r]']: left out: a trigger written out as "
-            "4882811 conditions, more than 500000",
+            "4882811 conditions, more than 200000",
         ),
         # Three conditions on each next check's rising or falling edge:
         # twelve times as large a link.
         (
             lambda: widened(on_edge(forward_checks(5), "risingOrFalling"), 3),
             "error ['Event[R]', 'Action[r]']: left out: a trigger written out as "
-            "12215386 conditions, more than 500000",
+            "12215386 conditions, more than 200000",
         ),
         (
             lambda: _then_exit(
                 widened(on_edge(forward_checks(5), "risingOrFalling"), 3)
             ),
             "error ['Event[R]', 'Action[]']: left out: a trigger written out as "
-            "12215386 conditions, more than 500000",
+            "12215386 conditions, more than 200000",
         ),
         (
             lambda: _stopped_by_c0(widened(forward_checks(8), 5)),
             "error ['Storyboard', 'StopTrigger']: the storyboard's stop trigger is "
-            "left out: written out as 666178385 conditions, more than 500000",
+            "left out: written out as 666178385 conditions, more than 200000",
         ),
     ],
 )
@@ -1834,3 +1834,141 @@ def test_a_trigger_s_size_counts_what_it_shares_each_time() -> None:
         node = convert._node("all", [node, node])
     # Each node is visited once: 2**101 - 1 of them as a tree.
     assert convert._size(node) == 2**101 - 1
+
+
+def _events_of_r(tree: Tree) -> list[Tree]:
+    """The events of the maneuver of *tree* that holds R, in place."""
+    for story in tree["OpenSCENARIO"]["Storyboard"]["Story"]:
+        for act in story["Act"]:
+            for group in act["ManeuverGroup"]:
+                for maneuver in group["Maneuver"]:
+                    if any(e["name"] == "R" for e in maneuver["Event"]):
+                        return maneuver["Event"]
+    raise AssertionError("no event R")
+
+
+def _r_again(tree: Tree, copies: int) -> Tree:
+    """*tree* with *copies* more events like R, R1..R<copies>, each setting
+    its own speed (r1..r<copies>) on what R waits on."""
+    events = _events_of_r(tree)
+    (r,) = [e for e in events if e["name"] == "R"]
+    for i in range(1, copies + 1):
+        again = copy.deepcopy(r)
+        again["name"] = f"R{i}"
+        again["Action"] = [_speed(f"r{i}", 8)]
+        events.append(again)
+    return tree
+
+
+def _r_sets_the_weather(tree: Tree) -> Tree:
+    """*tree* with R's action an environment action, which the document has
+    none of."""
+    (r,) = [e for e in _events_of_r(tree) if e["name"] == "R"]
+    r["Action"] = [
+        {
+            "name": "r",
+            "GlobalAction": {"EnvironmentAction": {"Environment": {"name": "env"}}},
+        }
+    ]
+    return tree
+
+
+def test_a_document_too_large_to_write_leaves_out_its_later_triggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Each trigger under the limit, but nine of 196 000 conditions ran out of
+    # memory together (#4702).  Forty R triggers of 2045 conditions here, and
+    # a document of five and room for the run's ends: the rest are left out,
+    # in the storyboard's order, without being written (31 MB at most, where
+    # writing them all takes 240 MB), and the ends after them, which fit,
+    # are written.
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", 5 * 2045 + 10)
+    tree = _r_again(widened(forward_checks(8), 2), 39)
+    _convert(later_act())  # the map, read once for the process
+    start = time.perf_counter()
+    conversion = _convert(tree)
+    seconds = time.perf_counter() - start
+    said = _summary(conversion)
+    written = [a.id for a in conversion.document.actions if a.id.startswith("npc_r")]
+    assert written == ["npc_r", "npc_r1", "npc_r2", "npc_r3", "npc_r4"]
+    assert all(
+        _written(a.trigger) == 2045
+        for a in conversion.document.actions
+        if a.id.startswith("npc_r")
+    )
+    left_out = [
+        f"error ['Event[R{i}]', 'Action[r{i}]']: left out: a trigger written out as "
+        "2045 conditions, which would bring the document's triggers to 12270, "
+        "more than 10235"
+        for i in range(5, 40)
+    ]
+    assert [line for line in said if line.startswith("error")] == left_out
+    assert "pass: time>30" in said and "fail: time>55" in said
+    assert seconds < 10, seconds
+    # The same document leaves out the same triggers.
+    tracemalloc.start()
+    try:
+        again = _convert(tree)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 120e6, peak
+    assert dump_document_yaml(again.document) == dump_document_yaml(conversion.document)
+    assert _summary(again) == said
+
+
+def test_a_document_up_to_its_limit_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    # At the limit the document is written as it was; a condition below it,
+    # the last trigger written, the run's exitFailure, is left out.
+    tree = _r_again(widened(forward_checks(8), 2), 2)
+    before = _convert(tree)
+    total = sum(_written(a.trigger) for a in before.document.actions if a.trigger)
+    total += sum(
+        _written(x)
+        for x in before.document.assertions.pass_conditions
+        + before.document.assertions.fail_conditions
+    )
+    convert = _converter()
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", total)
+    at = _convert(tree)
+    assert dump_document_yaml(at.document) == dump_document_yaml(before.document)
+    assert _summary(at) == _summary(before)
+    monkeypatch.setattr(convert, "_LARGEST_DOCUMENT", total - 1)
+    said = _summary(_convert(tree))
+    assert [line for line in said if line.startswith(("error", "fail:"))] == [
+        "error ['Event[failure]', 'Action[]']: left out: a trigger written out as "
+        f"1 conditions, which would bring the document's triggers to {total}, "
+        f"more than {total - 1}"
+    ]
+    assert [line for line in said if line.startswith("npc_r")] == [
+        line for line in _summary(before) if line.startswith("npc_r")
+    ]
+
+
+@pytest.mark.parametrize(
+    "build, said",
+    [
+        # R's trigger grows past the limit on the ninth pass, when the chain
+        # is learned: its id list, missing until then, was empty, which read
+        # as ids still changing, and the passes fell back to what the eighth
+        # learned, where $f0 was not yet set.
+        (
+            lambda: widened(forward_flags(8), 5),
+            "error ['Event[R]', 'Action[r]']: left out: a trigger written out as "
+            "4882811 conditions, more than 200000",
+        ),
+        (
+            lambda: _r_sets_the_weather(forward_flags(8)),
+            "error ['Event[R]', 'Action[r]']: left out: an environment action "
+            "(ssv2 does not simulate weather)",
+        ),
+    ],
+)
+def test_an_action_left_out_once_a_chain_is_learned_says_why(
+    build: Callable[[], Tree], said: str
+) -> None:
+    lines = _summary(_convert(build()))
+    assert said in lines, lines
+    assert not any("not set as a flag" in line for line in lines), lines
+    assert not any(line.startswith("npc_r:") for line in lines)

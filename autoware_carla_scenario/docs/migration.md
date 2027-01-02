@@ -7,17 +7,31 @@ in one condition group -- is written out in the document wherever it is, so
 a chain of checks or flags that waits on each link so can double its trigger
 or more a link, well within the depth the import carries. Writing such a
 document ran out of memory (a `MemoryError`, or a `PanicException` from
-pydantic), or took minutes and gigabytes. An action, an `exitSuccess` or
+pydantic), or took minutes and gigabytes: converting and writing a document
+takes some 0.17 ms and 5.7 KB a condition. An action, an `exitSuccess` or
 `exitFailure`, or the storyboard's stop trigger whose trigger would be
-written out as more than 500 000 conditions is now left out with an error
+written out as more than 200 000 conditions is now left out with an error
 instead (`left out: a trigger written out as 4882811 conditions, more than
-500000`), in a second (#4702). No storyboard of the tests comes near it: the
-largest writes 9 conditions.
+200000`), in a second (#4702). So is one that would bring the document's
+triggers, together, past 500 000 conditions: nine triggers of 196 000 each
+ran out of memory all the same. They are counted in the storyboard's order,
+so the later ones are left out (`left out: a trigger written out as 195952
+conditions, which would bring the document's triggers to 587856, more than
+500000`), and one that still fits after them is written. No storyboard of
+the tests comes near either: the largest writes 9 conditions, and the
+longest chains the depth guard carries 76 455.
+
+An action left out once a long chain of flags is learned -- too large, or
+one the document has none of -- now says so. Its storyboard used to settle
+on what the eighth pass learned, and say instead that the chain's first flag
+was not set (`a parameter condition on $f0, which is not set as a flag`).
 
 What to do:
 
 - **Shorten the chain** an action's trigger is left out for: wait on each
   link once, on one edge, or on a time.
+- **Wait on fewer of them**: a document that is too large leaves out its
+  later triggers; have fewer events wait on the longest chain.
 
 ## A junction loop is no `u_turn`; a U-turn prefers the road's own other way
 
