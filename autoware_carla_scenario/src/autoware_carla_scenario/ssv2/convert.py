@@ -57,6 +57,7 @@ from typing import (
     Iterable,
     Literal,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Union,
@@ -220,11 +221,24 @@ def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "Conditio
     ssv2 evaluates an event's start trigger only while its act runs, so a
     ``conditionEdge: sticky`` there latches on what happens after the act
     started -- not on a standstill at the scenario's start, say, before the
-    act it guards began."""
-    children = [_latched_after(c, started) for c in node.children]
-    if node.type == "sticky":
-        children = [_node("all", [started.model_copy(deep=True), *children])]
-    return node.model_copy(update={"children": children})
+    act it guards began.
+
+    *started* is shared by each ``sticky``, not copied, and a node *node*
+    shares is latched once (:func:`_simplify`): a chain of checks or flags,
+    each latching the one before, would otherwise copy twice as much a
+    link (#4687)."""
+    latched: dict[int, "ConditionNode"] = {}
+
+    def latch(each: "ConditionNode") -> "ConditionNode":
+        found = latched.get(id(each))
+        if found is None:
+            children = [latch(c) for c in each.children]
+            if each.type == "sticky":
+                children = [_node("all", [started, *children])]
+            found = latched[id(each)] = each.model_copy(update={"children": children})
+        return found
+
+    return latch(node)
 
 
 def _walk_straight_command(action: Node) -> bool:
@@ -580,18 +594,19 @@ def _on_edge(node: "ConditionNode", edge: str) -> "ConditionNode":
     when the run starts never rises.  The framework evaluates a condition by
     its value, so the edge is the value now against one seen before: risen,
     once it has been false (``sticky(not c)``) and is true; fallen, once it
-    has been true and is false."""
+    has been true and is false.  *node* is shared, not copied
+    (:func:`_simplify`)."""
 
     def negated(c: "ConditionNode") -> "ConditionNode":
         # Whether the child holds, not its verdict: a condition that does not
         # hold has no verdict yet (NotCondition's holds_when_pending).
-        return _node("not", [c.model_copy(deep=True)], holds_when_pending=True)
+        return _node("not", [c], holds_when_pending=True)
 
     def sticky(c: "ConditionNode") -> "ConditionNode":
         return _node("sticky", [c])
 
-    rising = _node("all", [sticky(negated(node)), node.model_copy(deep=True)])
-    falling = _node("all", [sticky(node.model_copy(deep=True)), negated(node)])
+    rising = _node("all", [sticky(negated(node)), node])
+    falling = _node("all", [sticky(node), negated(node)])
     if edge == "rising":
         return rising
     if edge == "falling":
@@ -606,10 +621,32 @@ def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
     ssv2 starts most acts on ``SimulationTime > 0``: true from the first tick,
     and a zero duration the framework refuses.  So ``elapsed_time`` past 0 is
     dropped, an ``all`` drops what is dropped, an ``any`` with a dropped child
-    holds at once, and a ``sticky`` of nothing is nothing."""
-    if node is None:
-        return None
-    node = node.model_copy(deep=True)
+    holds at once, and a ``sticky`` of nothing is nothing.
+
+    The translation shares a condition where it repeats one -- an edge, an
+    act's trigger in each latch, a check or a flag in each trigger that
+    waits on it -- rather than copying it: no condition is changed once it
+    is made, and the document is read again from its dump
+    (:meth:`_Translation.document`), which copies each.  So a trigger is a
+    graph -- written out as a tree, a chain's would double a link -- and
+    this, as :func:`_latched_after`, :func:`_depth` and the passes'
+    comparison (:func:`_shape`) do, visits each node once (#4687)."""
+    simplified: dict[int, Optional["ConditionNode"]] = {}
+
+    def simplify(each: "ConditionNode") -> Optional["ConditionNode"]:
+        key = id(each)
+        if key not in simplified:
+            simplified[key] = _simplified(each, simplify)
+        return simplified[key]
+
+    return None if node is None else simplify(node)
+
+
+def _simplified(
+    node: "ConditionNode",
+    simplify: Callable[["ConditionNode"], Optional["ConditionNode"]],
+) -> Optional["ConditionNode"]:
+    """:func:`_simplify` of *node*, its children by *simplify*."""
     t = node.type
     if t == "elapsed_time":
         duration = node.params.get("duration_seconds", 0.0)
@@ -622,7 +659,7 @@ def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
     if t == "always_true":
         return None
     if t in ("all", "any", "sticky"):
-        kids = [_simplify(c) for c in node.children]
+        kids = [simplify(c) for c in node.children]
         if t == "any" and any(c is None for c in kids):
             return None
         kept = [c for c in kids if c is not None]
@@ -630,13 +667,15 @@ def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
             return None
         if len(kept) == 1 and t != "sticky":
             return kept[0]
-        node.children = kept
-        return node
-    node.children = [
-        c if (c := _simplify(k)) is not None else _node("always_true")
-        for k in node.children
-    ]
-    return node
+        return node.model_copy(update={"children": kept})
+    return node.model_copy(
+        update={
+            "children": [
+                c if (c := simplify(k)) is not None else _node("always_true")
+                for k in node.children
+            ]
+        }
+    )
 
 
 class _Never:
@@ -709,6 +748,25 @@ def _signal_colour(state: str) -> str:
         if colour in words:
             return "yellow" if colour == "amber" else colour
     raise Unsupported(f"the signal state {state!r}")
+
+
+class _Learned(NamedTuple):
+    """What a storyboard pass learned, which the next reads
+    (:meth:`_Translation._storyboard`)."""
+
+    #: The action ids and the event ids, by name.
+    ids: tuple[dict[str, list[str]], dict[str, list[str]]]
+    #: The scopes' action ids: element type -> name -> ids.
+    elements: dict[str, dict[str, list[str]]]
+    #: The flags: parameter -> (value, setting event's trigger) each.
+    sets: dict[str, list[tuple[str, Any]]]
+    #: The checks: element type -> name -> when each is done.
+    done: dict[str, dict[str, list["ConditionNode"]]]
+    #: The SpeedActions' ends (:meth:`_Translation._speed_end`).
+    speed_ends: dict[str, tuple[str, Any]]
+    #: :meth:`_Translation._content` and :meth:`_Translation._known`.
+    content: dict[tuple[str, ...], str]
+    known: frozenset[tuple[str, str]]
 
 
 @dataclass
@@ -795,9 +853,12 @@ class _Translation:
         self.element_ids: dict[str, dict[str, list[str]]] = {}
         self._open_scopes: list[list[str]] = []
         #: Storyboard element type -> name -> when its no-op commands are done
-        #: (:meth:`_no_op_event`); each open scope's list, by the scope's id.
+        #: (:meth:`_no_op_event`); each open scope's list, by the scope's id,
+        #: with the (type, name)s it is the list of.
         self.element_done: dict[str, dict[str, list["ConditionNode"]]] = {}
-        self._done_of: dict[int, list["ConditionNode"]] = {}
+        self._done_of: dict[
+            int, tuple[list["ConditionNode"], list[tuple[str, str]]]
+        ] = {}
         self._learned_done: dict[str, dict[str, list["ConditionNode"]]] = {}
         self._learned: tuple[dict[str, list[str]], dict[str, list[str]]] = ({}, {})
         self._learned_elements: dict[str, dict[str, list[str]]] = {}
@@ -812,16 +873,18 @@ class _Translation:
         #: what it found (:meth:`_known`).
         self._learned_content: dict[tuple[str, ...], str] = {}
         self._learned_known: frozenset[tuple[str, str]] = frozenset()
+        #: Each shape of a condition the passes compared (:func:`_shape`).
+        self._shapes: dict[str, int] = {}
         #: The flags (``("flag", ref)``) and checks (``("check", type,
         #: name)``) a trigger read as it was translated, this pass: the
         #: current one's, the act's, and the event's with its act's; and what
-        #: each flag's setting events and each check's (by its list of dones)
+        #: each flag's setting events and each check's (by its type and name)
         #: read.
         self._reads: set[tuple[str, ...]] = set()
         self._act_reads: set[tuple[str, ...]] = set()
         self._event_reads: set[tuple[str, ...]] = set()
         self._flag_reads: dict[str, set[tuple[str, ...]]] = {}
-        self._done_reads: dict[int, set[tuple[str, ...]]] = {}
+        self._done_reads: dict[tuple[str, str], set[tuple[str, ...]]] = {}
         #: The flags and checks that wait on themselves, this pass.
         self._endless: set[tuple[str, ...]] = set()
         self._used_action_ids: set[str] = set()
@@ -1959,8 +2022,8 @@ class _Translation:
         settled = False
         #: What the pass that first learned the ids again was made from, and
         #: what the eighth pass learned.
-        since: Optional[tuple[Any, ...]] = None
-        eighth: Optional[tuple[Any, ...]] = None
+        since: Optional[_Learned] = None
+        eighth: Optional[_Learned] = None
         #: The passes since the ids settled.
         steady = 0
         passes = 0
@@ -2024,13 +2087,13 @@ class _Translation:
             self._translate_once()
         self._stop_trigger()
 
-    def _hold(self, since: tuple[Any, ...]) -> None:
+    def _hold(self, since: _Learned) -> None:
         """Keep each flag and check that waits on itself (:meth:`_content`)
         as the pass that first learned the ids again read it, so that the
         passes that learn the others do not make it a level deeper each."""
         if not self._endless:
             return
-        sets, done = since[2], since[3]
+        sets, done = since.sets, since.done
         self._learned_done = {k: dict(v) for k, v in self._learned_done.items()}
         for key in self._endless:
             if key[0] == "flag" and key[1] in sets:
@@ -2047,32 +2110,30 @@ class _Translation:
         elements = len(_walk(storyboard, "Event")) + len(_walk(storyboard, "Act"))
         return max(8, elements + 2)
 
-    def _learned_now(self) -> tuple[Any, ...]:
-        return (
-            self._learned,
-            self._learned_elements,
-            self._learned_sets,
-            self._learned_done,
-            self._learned_speed_ends,
-            self._learned_content,
-            self._learned_known,
+    def _learned_now(self) -> _Learned:
+        return _Learned(
+            ids=self._learned,
+            elements=self._learned_elements,
+            sets=self._learned_sets,
+            done=self._learned_done,
+            speed_ends=self._learned_speed_ends,
+            content=self._learned_content,
+            known=self._learned_known,
         )
 
-    def _learn(self, learned: tuple[Any, ...]) -> None:
-        (
-            self._learned,
-            self._learned_elements,
-            self._learned_sets,
-            self._learned_done,
-            self._learned_speed_ends,
-            self._learned_content,
-            self._learned_known,
-        ) = learned
+    def _learn(self, learned: _Learned) -> None:
+        self._learned = learned.ids
+        self._learned_elements = learned.elements
+        self._learned_sets = learned.sets
+        self._learned_done = learned.done
+        self._learned_speed_ends = learned.speed_ends
+        self._learned_content = learned.content
+        self._learned_known = learned.known
 
     def _content(self) -> dict[tuple[str, ...], str]:
         """What this pass learned beyond the ids: what each flag's setting
         events wait on and when each check is done, as conditions without
-        their ids (in JSON) -- but for a flag or a check that waits on
+        their ids (:func:`_shape`) -- but for a flag or a check that waits on
         itself, through others or not, or on one that does: that one holds
         a level more of itself each pass, and settles only by the ids."""
         waits: dict[tuple[str, ...], set[tuple[str, ...]]] = {
@@ -2080,7 +2141,7 @@ class _Translation:
         }
         for kind, table in self.element_done.items():
             for name, done in table.items():
-                waits[("check", kind, name)] = self._done_reads.get(id(done), set())
+                waits[("check", kind, name)] = self._done_reads.get((kind, name), set())
         endless: dict[tuple[str, ...], bool] = {}
 
         def loops(key: tuple[str, ...], path: set[tuple[str, ...]]) -> bool:
@@ -2092,13 +2153,10 @@ class _Translation:
                 path.discard(key)
             return endless[key]
 
-        def shape(node: Optional["ConditionNode"]) -> str:
-            dumped = (
-                None
-                if node is None
-                else _without_condition_ids(node.model_dump(mode="json"), inside=True)
-            )
-            return json.dumps(dumped, sort_keys=True, separators=(",", ":"))
+        shapes: dict[int, int] = {}
+
+        def shape(node: Optional["ConditionNode"]) -> Optional[int]:
+            return None if node is None else _shape(node, shapes, self._shapes)
 
         self._endless = {key for key in waits if loops(key, set())}
         found: dict[tuple[str, ...], str] = {}
@@ -2818,8 +2876,11 @@ class _Translation:
         for name in names:
             table.setdefault(name, ids)
             done_table.setdefault(name, done)
+        # The names it is the list of: not one an element before it with the
+        # same path has.
+        keys = [(element_type, n) for n in names if done_table[n] is done]
         self._open_scopes.append(ids)
-        self._done_of[id(ids)] = done
+        self._done_of[id(ids)] = (done, keys)
         return ids
 
     def _group(
@@ -2899,7 +2960,7 @@ class _Translation:
             self.error(path, "the event cannot start in the document; left out")
             return
         if act_trigger is not None and own is not None:
-            started = _node("sticky", [act_trigger.model_copy(deep=True)])
+            started = _node("sticky", [act_trigger])
             trigger: Optional["ConditionNode"] = _node(
                 "all", [started, _latched_after(own, started)]
             )
@@ -2946,15 +3007,17 @@ class _Translation:
         actions = children(event, "Action")
         if not actions or not all(_no_op_command(a) for a in actions):
             return False
-        done = _node(
-            "sticky", [(trigger or _node("always_true")).model_copy(deep=True)]
-        )
+        done = _node("sticky", [trigger or _node("always_true")])
         table = self.element_done.setdefault("event", {})
-        lists = [table.setdefault(n, []) for n in {event_name, full_name} - {""}]
+        lists = [
+            (table.setdefault(n, []), [("event", n)])
+            for n in {event_name, full_name} - {""}
+        ]
         lists += [self._done_of[id(scope)] for scope in self._open_scopes]
-        for done_list in lists:
+        for done_list, keys in lists:
             done_list.append(done)
-            self._done_reads.setdefault(id(done_list), set()).update(self._event_reads)
+            for key in keys:
+                self._done_reads.setdefault(key, set()).update(self._event_reads)
         self.info(
             path,
             "a check that runs no command: done once its trigger holds, for the "
@@ -3813,7 +3876,7 @@ class _Translation:
                     f"nests more than {_deepest()} conditions deep"
                 )
             nodes = [self._element_state(i, state) for i in ids or []]
-            nodes += [d.model_copy(deep=True) for d in done]
+            nodes += done
             return nodes[0] if len(nodes) == 1 else _node("all", nodes)
         if kind == "TrafficSignalCondition":
             colour = _signal_colour(v.text(attr(body, "state"))).capitalize()
@@ -4360,7 +4423,7 @@ class _Translation:
         nodes = [
             _node(
                 "sticky",
-                [t.model_copy(deep=True) if t is not None else _node("always_true")],
+                [t if t is not None else _node("always_true")],
             )
             for _, t in sets
         ]
@@ -4512,13 +4575,27 @@ def _walk(node: Any, name: str) -> list[Node]:
 
 
 def _depth(node: "ConditionNode") -> int:
-    """How many conditions deep *node* nests (itself one)."""
-    deepest, stack = 0, [(node, 1)]
+    """How many conditions deep *node* nests (itself one), each node it
+    shares measured once (:func:`_simplify`)."""
+    depths: dict[int, int] = {}
+    stack = [(node, False)]
     while stack:
-        each, depth = stack.pop()
-        deepest = max(deepest, depth)
-        stack.extend((c, depth + 1) for c in each.children)
-    return deepest
+        each, visited = stack.pop()
+        if id(each) in depths:
+            continue
+        if visited:
+            depths[id(each)] = 1 + max(
+                (depths[id(c)] for c in each.children), default=0
+            )
+            continue
+        stack.append((each, True))
+        stack.extend((c, False) for c in each.children if id(c) not in depths)
+    return depths[id(node)]
+
+
+#: The least :func:`_deepest` is, however low the recursion limit: a check
+#: or a flag on a condition, with its act's latch and an edge.
+_DEEPEST_FLOOR = 8
 
 
 def _deepest() -> int:
@@ -4528,8 +4605,38 @@ def _deepest() -> int:
     a condition recurses once a level, several frames each.  Deeper than
     this and the conversion would run out of stack (``RecursionError``);
     the condition group is left out instead.  121 at Python's default
-    limit of 1000, which nine links of checks reach."""
-    return (sys.getrecursionlimit() - 150) // 7
+    limit of 1000, which nine links of checks reach; never less than
+    :data:`_DEEPEST_FLOOR`, which a recursion limit below 206 would make it
+    (zero at 150, and less below)."""
+    return max(_DEEPEST_FLOOR, (sys.getrecursionlimit() - 150) // 7)
+
+
+def _shape(node: "ConditionNode", shapes: dict[int, int], known: dict[str, int]) -> int:
+    """What *node* is without its conditions' ids, as a number: two
+    conditions have the same one exactly when they dump the same (in JSON,
+    but for the ids).  *known* numbers each shape met, *shapes* each node
+    met (by node), so that a node shared is read once where a dump would
+    write it out at each place (:func:`_simplify`)."""
+    stack = [(node, False)]
+    while stack:
+        each, visited = stack.pop()
+        if id(each) in shapes:
+            continue
+        if not visited:
+            stack.append((each, True))
+            stack.extend((c, False) for c in each.children if id(c) not in shapes)
+            continue
+        own = each.model_dump(mode="json", exclude={"id", "children"})
+        text = json.dumps(
+            [
+                {k: _without_condition_ids(v, inside=True) for k, v in own.items()},
+                [shapes[id(c)] for c in each.children],
+            ],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        shapes[id(each)] = known.setdefault(text, len(known))
+    return shapes[id(node)]
 
 
 def _without_condition_ids(value: Any, inside: bool = False) -> Any:
