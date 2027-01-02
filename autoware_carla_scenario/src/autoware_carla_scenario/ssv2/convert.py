@@ -226,7 +226,10 @@ def _latched_after(node: "ConditionNode", started: "ConditionNode") -> "Conditio
     *started* is shared by each ``sticky``, not copied, and a node *node*
     shares is latched once (:func:`_simplify`): a chain of checks or flags,
     each latching the one before, would otherwise copy twice as much a
-    link (#4687)."""
+    link (#4687).  A *started* that always holds (:func:`_simplify`) changes
+    nothing, so *node* is as it was."""
+    if _simplify(started) is None:
+        return node
     latched: dict[int, "ConditionNode"] = {}
 
     def latch(each: "ConditionNode") -> "ConditionNode":
@@ -614,7 +617,9 @@ def _on_edge(node: "ConditionNode", edge: str) -> "ConditionNode":
     return _node("any", [rising, falling])
 
 
-def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
+def _simplify(
+    node: Optional["ConditionNode"], keep_latches: bool = False
+) -> Optional["ConditionNode"]:
     """*node* without what always holds once the run has started; ``None``
     when nothing is left (the trigger holds at once).
 
@@ -630,13 +635,17 @@ def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
     (:meth:`_Translation.document`), which copies each.  So a trigger is a
     graph -- written out as a tree, a chain's would double a link -- and
     this, as :func:`_latched_after`, :func:`_depth` and the passes'
-    comparison (:func:`_shape`) do, visits each node once (#4687)."""
+    comparison (:func:`_shape`) do, visits each node once (#4687).
+
+    *keep_latches* keeps a ``sticky`` of nothing, as one of ``always_true``:
+    a trigger that is waited on is yet to be latched after an act's start
+    (:func:`_latched_after`), which that ``sticky`` then holds from."""
     simplified: dict[int, Optional["ConditionNode"]] = {}
 
     def simplify(each: "ConditionNode") -> Optional["ConditionNode"]:
         key = id(each)
         if key not in simplified:
-            simplified[key] = _simplified(each, simplify)
+            simplified[key] = _simplified(each, simplify, keep_latches)
         return simplified[key]
 
     return None if node is None else simplify(node)
@@ -645,6 +654,7 @@ def _simplify(node: Optional["ConditionNode"]) -> Optional["ConditionNode"]:
 def _simplified(
     node: "ConditionNode",
     simplify: Callable[["ConditionNode"], Optional["ConditionNode"]],
+    keep_latches: bool,
 ) -> Optional["ConditionNode"]:
     """:func:`_simplify` of *node*, its children by *simplify*."""
     t = node.type
@@ -664,6 +674,8 @@ def _simplified(
             return None
         kept = [c for c in kids if c is not None]
         if not kept:
+            if t == "sticky" and keep_latches:
+                return _node("sticky", [_node("always_true")])
             return None
         if len(kept) == 1 and t != "sticky":
             return kept[0]
@@ -3065,6 +3077,10 @@ class _Translation:
             )
         else:
             trigger = own if own is not None else act_trigger
+        # Simplified here, not only as it is written: a check or a flag is
+        # kept as this, and each that waits on one would nest what is dropped
+        # deeper, until the depth guard cut the chain (#4702).
+        trigger = _simplify(trigger, keep_latches=True)
         event_name = attr(event, "name") or ""
         if self._no_op_event(event, trigger, path, event_name, full_name):
             return
@@ -4996,9 +5012,8 @@ def _size(node: "ConditionNode") -> int:
 #: and dumping a document takes some 0.17 ms and 5.7 KB a condition (0.4 ms
 #: on a loaded machine): a trigger of 196 000 conditions took 33 s and
 #: 1.1 GB (14 s and 0.6 GB to convert).  The tests' storyboards write at
-#: most 9, and the chains of checks and flags the depth guard carries at
-#: most 763 on one edge and 76 455 on both (six links on
-#: ``risingOrFalling``), which this keeps with room to spare.  Past this a
+#: most 9, and a chain of checks each on the next's rising edge 196 603 at
+#: 14 links, the longest this keeps.  Past this a
 #: trigger is left out, said in a second rather than after minutes of
 #: writing.  It is checked where a trigger is written
 #: (:meth:`_Translation._add`, an ``exitSuccess`` or ``exitFailure``, the
@@ -5051,11 +5066,11 @@ _DEEPEST_FLOOR = 8
 def _deepest() -> int:
     """How deep a check's or a flag's trigger may nest to be waited on: a
     chain of checks or flags, each waiting on the one before, nests its
-    triggers deeper a link (a few levels more each), and copying or writing
+    triggers deeper a link (two levels, simplified: :func:`_simplify`), and copying or writing
     a condition recurses once a level, several frames each.  Deeper than
     this and the conversion would run out of stack (``RecursionError``);
     the condition group is left out instead.  121 at Python's default
-    limit of 1000, which nine links of checks reach; never less than
+    limit of 1000, which 58 links of checks reach; never less than
     :data:`_DEEPEST_FLOOR`, which a recursion limit below 206 would make it
     (zero at 150, and less below)."""
     return max(_DEEPEST_FLOOR, (sys.getrecursionlimit() - 150) // 7)

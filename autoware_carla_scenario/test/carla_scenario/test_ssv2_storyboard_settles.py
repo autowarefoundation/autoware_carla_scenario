@@ -1440,8 +1440,8 @@ def backward_checks(links: int) -> Tree:
 @pytest.fixture
 def shallow_stack() -> Any:
     """A recursion limit of 500, so that a chain reaches the depth the
-    importer carries in a few links (at the default, nine links of checks
-    nest 121 deep, and take half a minute to convert)."""
+    importer carries in fewer links (at the default, 58 links of checks
+    nest 121 deep)."""
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(500)
     yield
@@ -1450,13 +1450,13 @@ def shallow_stack() -> Any:
 
 @pytest.mark.parametrize(
     "build, links",
-    [(forward_checks, 10), (forward_checks, 12), (backward_checks, 10)],
+    [(forward_checks, 25), (forward_checks, 30), (backward_checks, 25)],
 )
 @pytest.mark.usefixtures("shallow_stack")
 def test_a_chain_of_checks_too_deep_to_carry_is_cut(
     build: Callable[[int], Tree], links: int
 ) -> None:
-    # Each check's trigger holds the one it waits on, a few levels deeper a
+    # Each check's trigger holds the one it waits on, two levels deeper a
     # link: copying it once ran out of stack (RecursionError), for ten links
     # of checks at the default limit -- backward ones, and forward ones once
     # the passes learned the whole chain.  The condition group is left out
@@ -1558,17 +1558,15 @@ def _timed(tree: Tree) -> tuple[list[str], float]:
     return said, time.perf_counter() - start
 
 
-@pytest.mark.parametrize(
-    "build", [forward_checks, forward_flags, flags_and_checks, rising_checks]
-)
+@pytest.mark.parametrize("build", [forward_checks, forward_flags, flags_and_checks])
 def test_a_long_forward_chain_converts_in_time(build: Callable[[int], Tree]) -> None:
     # Each link latches the trigger it waits on after its act's start, which
     # was copied into each sticky there: twice as large a link, and twice as
     # long to convert -- 10 links of flags and checks took 125 s
     # (#4687); an edge copied it twice more, and five links of checks on
     # their rising edges took over a minute.  A condition shared is now read
-    # once.  The depth guard still cuts each chain where it did.
-    said, seconds = _timed(build(20))
+    # once.
+    said, seconds = _timed(build(65))
     assert seconds < 10, seconds
     assert any(line.endswith("nests more than 121 conditions deep") for line in said)
     assert (
@@ -1577,12 +1575,56 @@ def test_a_long_forward_chain_converts_in_time(build: Callable[[int], Tree]) -> 
     )
 
 
-def test_a_forward_chain_the_guard_carries_converts_in_time() -> None:
-    # Nine links of checks, all carried: 50 s before.
-    said, seconds = _timed(forward_checks(9))
+def test_a_long_chain_on_edges_is_too_large_to_write() -> None:
+    # An edge writes what it is of twice, so size ends this one, not depth.
+    said, seconds = _timed(rising_checks(20))
     assert seconds < 10, seconds
-    assert "npc_r: " + "sticky(" * 10 + "time>1" + ")" * 10 in said
+    assert any("more than 200000" in line for line in said)
+
+
+@pytest.mark.parametrize("links", [9, 10, 40])
+@pytest.mark.parametrize("build", [forward_checks, backward_checks, forward_flags])
+def test_a_chain_the_guard_carries_converts_in_time(
+    build: Callable[[int], Tree], links: int
+) -> None:
+    # Nine links of checks took 50 s (#4687), and ten were cut as too deep,
+    # what the written trigger drops counted in (#4702).
+    said, seconds = _timed(build(links))
+    assert seconds < 10, seconds
+    assert "npc_r: " + "sticky(" * (links + 1) + "time>1" + ")" * (links + 1) in said
     assert not [line for line in said if line.startswith("error")]
+
+
+@pytest.mark.parametrize("act_at", [0, 5])
+def test_what_is_kept_simplified_is_written_as_it_was(act_at: int) -> None:
+    # A latch of nothing still latches from the start of the act that waits
+    # on it: dropped early, the act's start would be lost from it.
+    convert = _converter()
+    nothing = convert._node("sticky", [convert._node("always_true")])
+    late = convert._node("elapsed_time", rule="greater_than", duration_seconds=2.0)
+    start = convert._node(
+        "elapsed_time", rule="greater_than", duration_seconds=float(act_at)
+    )
+    started = convert._node("sticky", [start])
+    for waited in (
+        nothing,
+        convert._node("not", [nothing]),
+        convert._node("any", [nothing, late]),
+        convert._node("sticky", [convert._node("all", [nothing, late])]),
+    ):
+        kept = convert._simplify(waited, keep_latches=True)
+        assert kept is not None
+        known: dict[str, int] = {}
+        shapes = [
+            convert._shape(
+                convert._simplify(convert._latched_after(n, started))
+                or convert._node("always_true"),
+                {},
+                known,
+            )
+            for n in (waited, kept)
+        ]
+        assert shapes[0] == shapes[1]
 
 
 def test_a_condition_shared_is_read_once() -> None:
@@ -1592,12 +1634,18 @@ def test_a_condition_shared_is_read_once() -> None:
     for _ in range(100):
         node = convert._node("all", [node, node])
     assert convert._depth(node) == 101
-    started = convert._node("sticky", [convert._node("always_true")])
+    started = convert._node(
+        "sticky",
+        [convert._node("elapsed_time", rule="greater_than", duration_seconds=3.0)],
+    )
+    # Numbers only: a node in an assertion would be written out.
     latched = convert._latched_after(convert._node("sticky", [node]), started)
     assert convert._depth(latched) == 103
     simplified = convert._simplify(latched)
-    assert simplified is not None and simplified.type == "sticky"
-    assert convert._depth(simplified) == 102
+    assert convert._depth(simplified) == 103
+    always = convert._node("sticky", [convert._node("always_true")])
+    unchanged = convert._latched_after(latched, always)
+    assert convert._depth(unchanged) == 103
     known: dict[str, int] = {}
     again = convert._node("elapsed_time", rule="greater_than", duration_seconds=1.0)
     other = convert._node("elapsed_time", rule="greater_than", duration_seconds=2.0)
@@ -1765,7 +1813,7 @@ def _stopped_by_c0(tree: Tree) -> Tree:
         (
             lambda: _stopped_by_c0(widened(forward_checks(8), 5)),
             "error ['Storyboard', 'StopTrigger']: the storyboard's stop trigger is "
-            "left out: written out as 666178385 conditions, more than 200000",
+            "left out: written out as 2441405 conditions, more than 200000",
         ),
     ],
 )

@@ -69,8 +69,8 @@ waiting on an action the document does not write. Whatever the translation
 settles on, the document names only actions it writes: anything else that
 names one it does not is left out too (`left out: npc_k1 waits on action
 'npc_k2', which the document does not write`). No storyboard of the tests
-comes near either: the largest writes 9 conditions, and the longest chains
-the depth guard carries 76 455.
+comes near either: the largest writes 9 conditions. A chain of checks, each
+on the next's rising edge, comes to 196 603 at 14 links.
 
 An action left out once a long chain of flags is learned -- too large, or
 one the document has none of -- now says so. Its storyboard used to settle
@@ -197,13 +197,13 @@ A flag or check that waits on itself (a check on `$flag` whose setter waits
 on that check) still reads as it did, as does everything else.
 
 A chain of checks or flags, each waiting on the one before, nests each
-trigger in the next, a few levels deeper a link. Past the depth the
+trigger in the next, two levels deeper a link. Past the depth the
 conversion can copy (121 conditions at Python's default recursion limit,
-which nine links of checks reach) the import used to stop with a
+which 58 links of checks reach; nine before #4702) the import used to stop with a
 `RecursionError`: for a chain of ten backward links, and now for forward
 ones too, since the import makes them whole. Such a condition group is now
 left out with an error instead (`condition group left out: the state of
-event 'c10', a check whose trigger nests more than 121 conditions deep`), and
+event 'c60', a check whose trigger nests more than 121 conditions deep`), and
 so are the events that can then no longer start.
 
 What to do:
