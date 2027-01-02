@@ -321,6 +321,14 @@ kinematic simulator that speaks CARLA's client API. So:
 - The run uses the maps loaded in the editor and the document as stored; a
   sweep is not expanded.
 
+A draft is a copy of the template it was made from, and stays as it was when
+the template changes. One without the ego's `specified_vehicle`, or without the
+bounds of a vehicle, bicycle or motorcycle it places (`parameters`), gets the
+starter's values when it is previewed, as the driver has no default for them.
+They go into the document, as one undo step, and a message says so. A
+pedestrian's bounds, and the size of an ego of another model than the
+starter's, are left to you.
+
 The preview is a check of the story of a scenario; the CARLA run is the
 result.
 
