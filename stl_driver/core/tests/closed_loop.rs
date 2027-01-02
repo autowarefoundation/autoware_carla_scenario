@@ -597,9 +597,7 @@ fn right_turn_route(s: f64) -> ([f64; 2], f64) {
 /// [`turn_with_a_cyclist`] under a 10 km/h cap, from 40 m short of it at
 /// 6 m/s, across a truck [`TRUCK_SIZE`] coming the other way, `start_m`
 /// along its lane from where the junction starts, going straight on in the
-/// oncoming lane 3.5 m right of the ego's at 8 m/s, never giving way. Where
-/// the ego would stop in the turn, the route runs some 25 degrees off the
-/// truck's lane: its length, not only its width, reaches across the route.
+/// oncoming lane 3.5 m right of the ego's at 8 m/s, never giving way.
 fn turn_across_a_truck(start_m: f64) -> OncomingRun {
     let mut config = common::ego_config();
     config.turning.speed_mps = Some(2.778);
@@ -692,7 +690,7 @@ const TRUCK_SIZE: [f64; 2] = [8.2, 2.5];
 
 /// The ego of [`turn_across_a_truck`], the truck started where the ego
 /// stops for it inside the turn as it comes by, yields to it -- short of
-/// where the truck's whole body, skewed to the route, reaches across it --
+/// where the truck's box, swept along its lane, reaches the ego's way --
 /// stands clear of it as it goes by, then turns.
 #[test]
 fn stands_clear_of_a_long_truck_coming_the_other_way_at_a_turn_across_it() {

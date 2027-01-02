@@ -549,8 +549,7 @@ the turn, over `turning.speed_mps`.  One is given way to while it is
 * going to reach the ego's way before the ego could be past: going straight
   on as it goes now, it enters the band the ego's body sweeps through the
   junction -- where it drives along the route, out to half the ego's width
-  and half of what the road user's body covers across the route either
-  side (below) -- or is in it already, sooner than the ego's rear
+  either side -- its body reaching it (below) -- or is in it already, sooner than the ego's rear
   could pass where it leaves the band, speeding up from its speed at
   `limits.pace_accel_mps2` to the speed the turn's cap is held at (or the
   target speed).
@@ -590,20 +589,26 @@ way.  A road user is given way to while it is
   it is on and every lanelet that follows, through the first junction they go
   through, which the policy reads off the map, `lane_paths.py`), driven at
   the speed it has now, enters the band the ego's body sweeps through the
-  junction, out to half the ego's width and half of what the road user's
-  body covers across the route either side, sooner than the ego's rear could
-  pass where that way leaves the band.
+  junction, out to half the ego's width either side -- its body reaching it
+  -- sooner than the ego's rear could pass where that way leaves the band.
 
-What a road user's body covers across the route is read at each station
-from the angle θ between its way there (its lane's, or for a hook's road
-user its velocity) and the route: `W |cos θ| + L |sin θ|` for a body `L`
-long and `W` wide -- its width where the two run alike, its length where it
-crosses square.  Its width alone, read whatever the angle, missed a long
-vehicle skewed to the route: an 8 m truck on an oncoming lane some 14
-degrees off the route beside where the ego stopped reached about a metre
-further across it than its width, and drove into the ego standing where the
-band read clear.  A road user whose heading is unknown (`heading_unknown`)
-reads its size's side, the square that covers it at any heading.
+A road user's body reaches the band as its box does, centred on its way and
+headed along it, swept along the way (`hook::Band`): at each station, the
+stretch across the route the ego's body covers there is met where a straight
+run of the way brings the box over it, read exactly in the box's axes.  On a
+straight way this is the strip its width sweeps, `W / cos θ` across a route
+at θ to it; on a bend the box's outer front corner runs on along its heading
+while the way turns off it, beyond that strip.  Its centre, with half its
+width either side, missed that: a truck on an oncoming lane that curved in
+and then ran on alongside the ego's flank, its centre within a few
+centimetres of the lane's centreline throughout, swept its width's strip
+clear of an ego standing beside it, and its front corner, round the bend,
+reached into the ego.  The station the way's body first reaches
+the band at is found between the route table's stations (the last it does
+not reach and the first it does, halved until the halves no longer shrink),
+not at the first station reached, which stood up to a station's step into
+its way.  A road user whose heading is unknown (`heading_unknown`) is the
+square its size is, which covers it at any heading.
 
 Its way is its lane's, not a straight line from its velocity: a truck on a
 curved oncoming lane turns into the ego's way off its line, and ran into an
@@ -625,7 +630,7 @@ the driving side tells them apart.  A U-turn is a turn across.
 
 The ego stops with its front where its route meets the band of the nearest
 such way: the stop station is that station less `ego_front_m`, with no
-margin (the band is the bodies' own, at the angle the two ways meet).  The stop is given way as a
+margin (the band is the bodies' own, the road user's swept along its way).  The stop is given way as a
 crosswalk's (the nearest of the crosswalk's, the hook's and this one).
 Unlike a hook's road user, an oncoming one the ego can no longer stop short
 of (`limits.stop_room_m`), or whose band the ego's front is already in, is
