@@ -18,6 +18,7 @@ use std::time::Instant;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use serde_json::Value;
+use stl_driver_core::lane_geometry;
 use stl_driver_core::optimizer::Clock;
 use stl_driver_core::passing::PASSING_COLUMNS;
 use stl_driver_core::road::RoadMap;
@@ -227,6 +228,8 @@ struct PyRoad {
     /// unmapped painted area.
     bridges: bool,
     raised: Option<PyErr>,
+    /// How long the calls to the map took, s, when the step is profiled.
+    asked_s: Option<f64>,
 }
 
 impl PyRoad {
@@ -255,6 +258,35 @@ impl RoadMap for PyRoad {
         headings: &[f64],
         reach_m: f64,
     ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        let started = self.asked_s.map(|_| Instant::now());
+        let answer = self.ask_extent(points, headings, reach_m);
+        if let (Some(asked), Some(started)) = (self.asked_s.as_mut(), started) {
+            *asked += started.elapsed().as_secs_f64();
+        }
+        answer
+    }
+
+    fn can_bridge(&self) -> bool {
+        self.bridges
+    }
+
+    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+        let started = self.asked_s.map(|_| Instant::now());
+        let answer = self.ask_barriers(from, to);
+        if let (Some(asked), Some(started)) = (self.asked_s.as_mut(), started) {
+            *asked += started.elapsed().as_secs_f64();
+        }
+        answer
+    }
+}
+
+impl PyRoad {
+    fn ask_extent(
+        &mut self,
+        points: &[[f64; 2]],
+        headings: &[f64],
+        reach_m: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
         Python::attach(|py| {
             let answer = self
                 .callable
@@ -273,11 +305,7 @@ impl RoadMap for PyRoad {
         })
     }
 
-    fn can_bridge(&self) -> bool {
-        self.bridges
-    }
-
-    fn barriers_across(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
+    fn ask_barriers(&mut self, from: &[[f64; 2]], to: &[[f64; 2]]) -> Result<Vec<bool>, Error> {
         Python::attach(|py| {
             let answer = self
                 .callable
@@ -296,14 +324,30 @@ impl RoadMap for PyRoad {
     }
 }
 
+/// A step's phases and the seconds each took, in order.
+type Spans = Vec<(String, f64)>;
+
+/// Each point's lanes, each with the station of its foot, and the lanes
+/// whose lines are missing (`LaneGeometry.along_each`).
+type AlongEach = (Vec<Vec<(usize, f64)>>, Vec<usize>);
+
 /// One session's driver: the core's `StlDriver`, its memory carried between
 /// steps. Thread-safe; a step holds it, and releases the GIL, for the step.
 #[pyclass(frozen, module = "stl_driver._core")]
 struct Driver {
     inner: Mutex<StlDriver>,
+    /// The phases of the last step and how long each took, s, while the
+    /// steps are profiled (`set_profiling`); `None` while they are not.
+    profile: Mutex<Option<Spans>>,
 }
 
 impl Driver {
+    fn profile_lock(&self) -> PyResult<std::sync::MutexGuard<'_, Option<Spans>>> {
+        self.profile
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("a step of this driver panicked"))
+    }
+
     fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, StlDriver>> {
         self.inner
             .lock()
@@ -335,6 +379,7 @@ impl Driver {
         driver.set_clock(Some(Box::new(WallClock(Instant::now()))));
         Ok(Driver {
             inner: Mutex::new(driver),
+            profile: Mutex::new(None),
         })
     }
 
@@ -365,7 +410,10 @@ impl Driver {
     /// `barriers_across(from, to)` that says no barrier lies across it.
     #[pyo3(signature = (input, road = None))]
     fn step(&self, py: Python<'_>, input: &str, road: Option<Py<PyAny>>) -> PyResult<String> {
+        let profiled = self.profile_lock()?.is_some();
+        let started = profiled.then(Instant::now);
         let input: StepInput = parse(input, "step input")?;
+        let parsed_s = started.map(|t| t.elapsed().as_secs_f64());
         let bridges = match &road {
             Some(callable) => {
                 let callable = callable.bind(py);
@@ -375,7 +423,7 @@ impl Driver {
             }
             None => false,
         };
-        let (output, raised) = py.detach(|| -> PyResult<_> {
+        let output = py.detach(|| -> PyResult<_> {
             let mut driver = self.lock()?;
             Ok(match road {
                 Some(callable) => {
@@ -383,17 +431,55 @@ impl Driver {
                         callable,
                         bridges,
                         raised: None,
+                        asked_s: profiled.then_some(0.0),
                     };
                     let output = driver.step_with_road(&input, Some(&mut map));
-                    (output, map.raised)
+                    (output, map.raised, map.asked_s, driver.take_profile())
                 }
-                None => (driver.step(&input), None),
+                None => (driver.step(&input), None, None, driver.take_profile()),
             })
         })?;
+        let (output, raised, asked_s, core_spans) = output;
         if let Some(error) = raised {
             return Err(error);
         }
-        to_json(&output)
+        let serialize_from = profiled.then(Instant::now);
+        let text = to_json(&output)?;
+        if let (Some(parsed_s), Some(from)) = (parsed_s, serialize_from) {
+            let mut spans = vec![("core.parse".to_string(), parsed_s)];
+            spans.extend(core_spans.into_iter().map(|(n, s)| (n.to_string(), s)));
+            spans.push(("core.serialize".to_string(), from.elapsed().as_secs_f64()));
+            if let Some(asked) = asked_s {
+                // Spent inside the phases above, asking the map.
+                spans.push(("core.map_queries".to_string(), asked));
+            }
+            *self.profile_lock()? = Some(spans);
+        }
+        Ok(text)
+    }
+
+    /// Time each step's phases from now on (`True`), or no longer
+    /// (`False`, the default): `profile` gives the last step's.
+    fn set_profiling(&self, on: bool) -> PyResult<()> {
+        let clock: Option<Box<dyn Clock + Send>> = if on {
+            Some(Box::new(WallClock(Instant::now())))
+        } else {
+            None
+        };
+        self.lock()?.set_profile_clock(clock);
+        *self.profile_lock()? = on.then(Vec::new);
+        Ok(())
+    }
+
+    /// The phases of the last step, `(name, seconds)` in order, while the
+    /// steps are profiled (`set_profiling`): `core.parse` (its input read),
+    /// the core's own (`core.route`, `core.inputs`, `core.search`,
+    /// `core.output`), `core.serialize` (its output written) and, when a
+    /// map was given, `core.map_queries` -- the time spent asking it,
+    /// inside the core's phases. Empty before the first such step, `None`
+    /// while the steps are not profiled.
+    fn profile(&self) -> PyResult<Option<Spans>> {
+        Ok(self.profile_lock()?.clone())
     }
 
     /// Forget everything carried between steps, as at a session's start.
@@ -443,10 +529,258 @@ impl Driver {
     }
 }
 
+// -- map lookups -------------------------------------------------------------
+
+/// The lanelets of a map, for `stl_driver.lane_paths.LanePaths`: which hold
+/// a point, and where a point is along and across one
+/// (`stl_driver_core::lane_geometry`, numpy's arithmetic). Each lanelet's
+/// outline and box are given up front, its centreline and bounds once the
+/// Python side has computed them (`set_lines`): a lookup that needs lines
+/// not given yet names the lanelets instead of answering.
+#[pyclass(frozen, module = "stl_driver._core")]
+struct LaneGeometry {
+    inner: std::sync::RwLock<lane_geometry::LaneGeometry>,
+}
+
+impl LaneGeometry {
+    fn read(&self) -> PyResult<std::sync::RwLockReadGuard<'_, lane_geometry::LaneGeometry>> {
+        self.inner
+            .read()
+            .map_err(|_| PyRuntimeError::new_err("a lane lookup panicked"))
+    }
+
+    fn lane(&self, k: usize) -> PyResult<()> {
+        let count = self.read()?.len();
+        if k >= count {
+            return Err(PyValueError::new_err(format!(
+                "no lanelet {k}: there are {count}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[pymethods]
+impl LaneGeometry {
+    /// `outlines[k]` (`[[x, y], ...]`) and `boxes[k]` (`[x0, y0, x1, y1]`)
+    /// are lanelet `k`'s.
+    #[new]
+    fn new(outlines: Vec<Vec<[f64; 2]>>, boxes: Vec<[f64; 4]>) -> PyResult<LaneGeometry> {
+        if outlines.len() != boxes.len() {
+            return Err(PyValueError::new_err(format!(
+                "{} outlines for {} boxes",
+                outlines.len(),
+                boxes.len()
+            )));
+        }
+        Ok(LaneGeometry {
+            inner: std::sync::RwLock::new(lane_geometry::LaneGeometry::new(&outlines, boxes)),
+        })
+    }
+
+    /// Give lanelet `k`'s centreline (its points, the station of each and
+    /// the way each segment runs) and its left and right bounds.
+    fn set_lines(
+        &self,
+        k: usize,
+        points: Vec<[f64; 2]>,
+        stations: Vec<f64>,
+        heading: Vec<f64>,
+        left: Vec<[f64; 2]>,
+        right: Vec<[f64; 2]>,
+    ) -> PyResult<()> {
+        self.lane(k)?;
+        if stations.len() != points.len() || heading.len() + 1 != points.len().max(1) {
+            return Err(PyValueError::new_err(format!(
+                "lanelet {k}: {} stations and {} headings for {} points",
+                stations.len(),
+                heading.len(),
+                points.len()
+            )));
+        }
+        let lines = lane_geometry::LaneLines::new(&points, stations, heading, &left, &right);
+        self.inner
+            .write()
+            .map_err(|_| PyRuntimeError::new_err("a lane lookup panicked"))?
+            .set_lines(k, lines);
+        Ok(())
+    }
+
+    /// Whether lanelet `k`'s lines are given.
+    fn has_lines(&self, k: usize) -> PyResult<bool> {
+        self.lane(k)?;
+        Ok(self.read()?.has_lines(k))
+    }
+
+    /// For each point, the lanelets strictly holding it that run its way
+    /// (within `tolerance_rad` of its heading), ascending, each with the
+    /// station of its foot on the centreline (`LanePaths._along`); and the
+    /// lanelets, ascending, that hold a point and whose lines are not given.
+    /// While any are, the answers are not all there.
+    fn along_each(
+        &self,
+        points: Vec<[f64; 2]>,
+        headings: Vec<f64>,
+        tolerance_rad: f64,
+    ) -> PyResult<AlongEach> {
+        if points.len() != headings.len() {
+            return Err(PyValueError::new_err(format!(
+                "{} headings for {} points",
+                headings.len(),
+                points.len()
+            )));
+        }
+        let geometry = self.read()?;
+        let mut found = Vec::with_capacity(points.len());
+        let mut missing: Vec<usize> = Vec::new();
+        for (p, heading) in points.iter().zip(&headings) {
+            match geometry.along(*p, *heading, tolerance_rad) {
+                lane_geometry::Along::Found(lanes) => found.push(lanes),
+                lane_geometry::Along::Missing(lanes) => {
+                    found.push(Vec::new());
+                    missing.extend(lanes);
+                }
+            }
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        Ok((found, missing))
+    }
+
+    /// The station of `(x, y)`'s foot on lanelet `k`'s centreline, and how
+    /// far left of the middle between its bounds it is (`LanePaths._lateral`).
+    fn lateral(&self, k: usize, x: f64, y: f64) -> PyResult<(f64, f64)> {
+        self.lane(k)?;
+        self.read()?
+            .lateral(k, [x, y])
+            .ok_or_else(|| PyValueError::new_err(format!("lanelet {k}'s lines are not given")))
+    }
+}
+
+/// Outlines, for `stl_driver.policy._Junctions`: which hold a point, by
+/// the even-odd rule.
+#[pyclass(frozen, module = "stl_driver._core")]
+struct EvenOddIndex {
+    inner: lane_geometry::EvenOddIndex,
+}
+
+/// Each outline of `outlines` with its `previous` vertices (the outline
+/// rolled by one), checked to match.
+fn even_odd_of(
+    outlines: &[Vec<[f64; 2]>],
+    previous: &[Vec<[f64; 2]>],
+) -> PyResult<Vec<lane_geometry::EvenOdd>> {
+    if outlines.len() != previous.len() {
+        return Err(PyValueError::new_err(format!(
+            "{} outlines and {} lists of previous vertices",
+            outlines.len(),
+            previous.len()
+        )));
+    }
+    outlines
+        .iter()
+        .zip(previous)
+        .enumerate()
+        .map(|(k, (outline, previous))| {
+            if outline.len() != previous.len() {
+                return Err(PyValueError::new_err(format!(
+                    "outline {k}: {} previous vertices for {}",
+                    previous.len(),
+                    outline.len()
+                )));
+            }
+            Ok(lane_geometry::EvenOdd::new(outline, previous))
+        })
+        .collect()
+}
+
+#[pymethods]
+impl EvenOddIndex {
+    /// Outline `k` (`[[x, y], ...]`), each of its vertices' previous one
+    /// (the outline rolled by one) and its box (`[x0, y0, x1, y1]`).
+    #[new]
+    fn new(
+        outlines: Vec<Vec<[f64; 2]>>,
+        previous: Vec<Vec<[f64; 2]>>,
+        boxes: Vec<[f64; 4]>,
+    ) -> PyResult<EvenOddIndex> {
+        if boxes.len() != outlines.len() {
+            return Err(PyValueError::new_err(format!(
+                "{} outlines for {} boxes",
+                outlines.len(),
+                boxes.len()
+            )));
+        }
+        Ok(EvenOddIndex {
+            inner: lane_geometry::EvenOddIndex::new(even_odd_of(&outlines, &previous)?, boxes),
+        })
+    }
+
+    /// For each point, whether any outline holds it.
+    fn inside_each(&self, points: Vec<[f64; 2]>) -> Vec<bool> {
+        points.iter().map(|p| self.inner.inside(*p)).collect()
+    }
+}
+
+/// The lanelets of a map with a posted speed, for
+/// `stl_driver.policy._SpeedLimits`: which hold a point, and how far it is
+/// from each one's centreline.
+#[pyclass(frozen, module = "stl_driver._core")]
+struct SpeedLimitGeometry {
+    inner: lane_geometry::SpeedLimitGeometry,
+}
+
+#[pymethods]
+impl SpeedLimitGeometry {
+    /// Lanelet `k`'s outline (`[[x, y], ...]`), each vertex's previous one
+    /// (the outline rolled by one), its centreline, the way each of the
+    /// centreline's segments runs (rad) and its box (`[x0, y0, x1, y1]`).
+    #[new]
+    fn new(
+        outlines: Vec<Vec<[f64; 2]>>,
+        previous: Vec<Vec<[f64; 2]>>,
+        centres: Vec<Vec<[f64; 2]>>,
+        ways: Vec<Vec<f64>>,
+        boxes: Vec<[f64; 4]>,
+    ) -> PyResult<SpeedLimitGeometry> {
+        let n = outlines.len();
+        if [centres.len(), ways.len(), boxes.len()] != [n; 3] {
+            return Err(PyValueError::new_err(
+                "outlines, centres, ways and boxes differ in number",
+            ));
+        }
+        let even_odd = even_odd_of(&outlines, &previous)?;
+        let mut nearest = Vec::with_capacity(n);
+        for k in 0..n {
+            if centres[k].len() < 2 || ways[k].len() + 1 != centres[k].len() {
+                return Err(PyValueError::new_err(format!(
+                    "lanelet {k}: {} ways for a centreline of {}",
+                    ways[k].len(),
+                    centres[k].len()
+                )));
+            }
+            nearest.push(lane_geometry::NearestOn::new(&centres[k], ways[k].clone()));
+        }
+        Ok(SpeedLimitGeometry {
+            inner: lane_geometry::SpeedLimitGeometry::new(even_odd, nearest, boxes),
+        })
+    }
+
+    /// For each point, the lanelets whose outline holds it (even-odd),
+    /// ascending, each with its distance from their centreline and the way
+    /// that runs where it is nearest.
+    fn holding_each(&self, points: Vec<[f64; 2]>) -> Vec<Vec<(usize, f64, f64)>> {
+        points.iter().map(|p| self.inner.holding(*p)).collect()
+    }
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<Driver>()?;
+    m.add_class::<LaneGeometry>()?;
+    m.add_class::<SpeedLimitGeometry>()?;
+    m.add_class::<EvenOddIndex>()?;
     m.add_function(wrap_pyfunction!(config_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(config_from_mapping, m)?)?;
     m.add_function(wrap_pyfunction!(validate_config, m)?)?;

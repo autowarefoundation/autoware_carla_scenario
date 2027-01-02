@@ -361,6 +361,46 @@ it (`driver.address`, no `driver.policy`):
 cd stl_driver && uv run stl-driver serve --port 50051
 ```
 
+### Profiling
+
+`STL_DRIVER_PROFILE` times each step's phases (`stl_driver/profile.py`). Set it
+in the environment of the process the policy runs in, before the policy is made:
+
+- `1` (or `true`, `on`, `log`): each session's summary is logged at INFO when
+  the session closes;
+- a file path: a JSON line is appended for every step (`"kind": "step"`, the
+  seconds of each phase) and for every session's summary (`"kind": "summary"`),
+  besides the log. `{pid}` in the path is replaced with the process id, so the
+  workers of a batch can each write their own file.
+
+Unset, empty or `0`, nothing is timed, and a step pays one empty call for each
+phase. The phases run in this order, each timed from where the last ended:
+
+- `snapshot`: the session state, read under its lock;
+- `observation`: the step input;
+- `junction`, `stop_lines`, `speed_limits`, `crosswalks`, `route_lanes`,
+  `actor_lanes`, `driving_side`: the map lookups along the route. A map's
+  indexes are built on the first step that needs them, which is why that
+  step's `max` is high;
+- `encode`: the step input written as JSON;
+- `core`: the Rust step;
+- `decode`: its output read back.
+
+The core times its own phases, which are inside `core`: `core.parse`,
+`core.route` (the ego on its route, going round something, the indicator),
+`core.inputs` (the rollout's inputs), `core.search` (the optimizer),
+`core.output` (the trajectories and debug scalars) and `core.serialize`.
+`core.map_queries` is the time the core spent asking the runtime's map where
+the road is. It is already counted in those phases. The timing reads a clock
+of its own, so a profiled step plans the same as one that is not. To sum up
+the files:
+
+```bash
+STL_DRIVER_PROFILE=/tmp/prof/steps-{pid}.jsonl uv run scenario ...
+uv run stl-driver profile /tmp/prof/steps-*.jsonl          # a table
+uv run stl-driver profile --json /tmp/prof/steps-*.jsonl   # the same, as JSON
+```
+
 ### Settings
 
 Every tunable is a field of `STLDriverConfig` (`stl_driver/config.py`): the

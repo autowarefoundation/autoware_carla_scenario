@@ -57,6 +57,7 @@ from stl_driver.config import (
 )
 from stl_driver.lane_paths import LanePaths, RouteLanes
 from stl_driver.lanelet2_osm import Osm, read_osm
+from stl_driver.profile import NO_TIMER, profiler_from_env
 from stl_driver.rules import build_passing_rules, build_rules, build_signalling_rules
 from stl_driver.stl import RuleSet
 from stl_driver.stop_lines import (
@@ -284,9 +285,21 @@ class _Junctions:
         ).reshape(-1, 4)
         self._grid = _BoxGrid(self.boxes)
         self._even_odd = [_EvenOdd(o) for o in outlines]
+        # `inside`, in the core: `_even_odd`'s arithmetic, without a numpy
+        # call per junction lanelet per point.
+        self._index = _core.EvenOddIndex(
+            [o.tolist() for o in outlines],
+            [np.roll(o, 1, axis=0).tolist() for o in outlines],
+            self.boxes.tolist(),
+        )
 
     def inside(self, points: np.ndarray) -> np.ndarray:
         """Whether each ``(N, 2)`` point lies in a junction."""
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        return np.array(self._index.inside_each(points.tolist()), dtype=bool)
+
+    def inside_numpy(self, points: np.ndarray) -> np.ndarray:
+        """:meth:`inside`, in numpy: what the core's lookup is checked against."""
         inside = np.zeros(len(points), dtype=bool)
         for i, (x, y) in enumerate(points):
             inside[i] = any(self._even_odd[k](x, y) for k in self._grid.holding(x, y))
@@ -966,10 +979,40 @@ class _SpeedLimits:
         self._grid = _BoxGrid(self.boxes)
         self._even_odd = [_EvenOdd(o.points, o.previous) for o in outlines]
         self._nearest = [_NearestOn(c) for c in centres]
+        # Which lanelets hold a point and how far it is from each one's
+        # centreline, in the core: `_even_odd` and `_nearest`'s arithmetic,
+        # without a numpy call per lanelet per point.
+        self._geometry = _core.SpeedLimitGeometry(
+            [o.points.tolist() for o in outlines],
+            [o.previous.tolist() for o in outlines],
+            [c.tolist() for c in centres],
+            [n._ways for n in self._nearest],
+            self.boxes.tolist(),
+        )
 
     def limit_at(self, point: np.ndarray, heading: float) -> float | None:
         """The posted speed (m/s) at ``point`` driving at ``heading`` (rad):
         the lanelet's it lies in and runs along; ``None`` where none says."""
+        holding = self._geometry.holding_each([[float(point[0]), float(point[1])]])[0]
+        return self._limit_of(holding, heading)
+
+    def _limit_of(self, holding: list[tuple[int, float, float]], heading: float) -> float | None:
+        """The posted speed of the lanelet, of those ``holding`` a point
+        (each with its distance from the point and the way it runs there),
+        that the point runs along and is nearest the centreline of."""
+        best: tuple[float, float] | None = None
+        for k, distance, along in holding:
+            if (
+                math.degrees(abs(math.remainder(heading - along, math.tau)))
+                > _SPEED_LIMIT_ALONG_DEG
+            ):
+                continue
+            if best is None or distance < best[0]:
+                best = (distance, self.speeds[k])
+        return None if best is None else best[1]
+
+    def limit_at_numpy(self, point: np.ndarray, heading: float) -> float | None:
+        """:meth:`limit_at`, in numpy: what the core's lookup is checked against."""
         x, y = float(point[0]), float(point[1])
         best: tuple[float, float] | None = None
         for k in self._grid.holding(x, y):
@@ -997,7 +1040,10 @@ class _SpeedLimits:
         d = np.diff(route_local, axis=0)
         headings = np.arctan2(d[:, 1], d[:, 0])
         headings = np.append(headings, headings[-1])
-        limits = [self.limit_at(p, float(h)) for p, h in zip(route_local, headings, strict=True)]
+        holding = self._geometry.holding_each(np.asarray(route_local, dtype=np.float64).tolist())
+        limits = [
+            self._limit_of(found, float(h)) for found, h in zip(holding, headings, strict=True)
+        ]
         found: list[dict[str, float]] = []
         for i, speed in enumerate(limits):
             if speed is None:
@@ -1329,13 +1375,20 @@ class EgoPolicy(BaseDriver):
         # How far the runtime reports road users, m, by session uuid
         # (`lend_actor_range`); guarded by `_rollouts_lock`.
         self._lent_actor_range: dict[str, float] = {}
+        # Each step's phases timed, when `STL_DRIVER_PROFILE` asks
+        # (`stl_driver.profile`); `None` otherwise.
+        self._profiler = profiler_from_env()
 
     def _new_driver(self, config: STLDriverConfig | None = None) -> _core.Driver:
         """A core driver for one session, with this policy's rules and its
         config (`config`, by default this policy's)."""
         if config is None:
-            return _core.Driver(*self._driver_args)
-        return _core.Driver(config_to_json(config), *self._driver_args[1:])
+            driver = _core.Driver(*self._driver_args)
+        else:
+            driver = _core.Driver(config_to_json(config), *self._driver_args[1:])
+        if self._profiler is not None:
+            driver.set_profiling(True)
+        return driver
 
     def lend_vehicle_steering(self, session_uuid: str, steering: Mapping[str, Any]) -> None:
         """Take the ego's steering for session *session_uuid*, which the
@@ -1506,6 +1559,8 @@ class EgoPolicy(BaseDriver):
 
     def on_session_close(self, session: SessionState) -> None:
         """Forget this rollout's state, and only this one's."""
+        if self._profiler is not None:
+            self._profiler.close_session(session.uuid)
         with self._rollouts_lock:
             self._rollouts.pop(session.uuid, None)
             self._lent_steering.pop(session.uuid, None)
@@ -1590,6 +1645,8 @@ class EgoPolicy(BaseDriver):
 
     def drive(self, ctx: DriveContext) -> DriveResult:
         session = ctx.session
+        profiler = self._profiler
+        timer = NO_TIMER if profiler is None else profiler.timer()
         # This rollout's driver, held for the whole step: should the session
         # close meanwhile, the step finishes on it and it is dropped with it.
         driver = self._memory(session.uuid, session)
@@ -1601,6 +1658,7 @@ class EgoPolicy(BaseDriver):
             speed_mps = float(session.speed_mps())
             state = session.latest_dynamic_state()
             accel_mps2 = float(state.linear_acceleration.x) if state is not None else None
+        timer.mark("snapshot")
 
         notes: list[str] = []
         step_input = _step_input(ctx, route, anchor, speed_mps, accel_mps2, notes)
@@ -1616,18 +1674,22 @@ class EgoPolicy(BaseDriver):
             self.config.road_users.check(kind)
         if notes:
             self._actor_readings.record(notes)
+        timer.mark("observation")
         junction = _junction_ahead(ctx, route, anchor)
         if junction is not None:
             step_input["junction_ahead_m"] = junction.entry_m
             step_input["junction_exit_m"] = junction.exit_m
             if junction.turn in ("left", "right", "straight"):
                 step_input["junction_turn"] = junction.turn
+        timer.mark("junction")
         stop_lines = _stop_lines_ahead(ctx, route, anchor)
         if stop_lines:
             step_input["stop_lines"] = stop_lines
+        timer.mark("stop_lines")
         speed_limits = _speed_limits_ahead(ctx, route, anchor)
         if speed_limits:
             step_input["speed_limits"] = speed_limits
+        timer.mark("speed_limits")
         half_width_m = 0.5 * (
             self.config.limits.ego_width_m
             if session.bounding_box is None
@@ -1637,6 +1699,7 @@ class EgoPolicy(BaseDriver):
         crosswalks = _crosswalks_ahead(ctx, route, anchor, half_width_m)
         if crosswalks:
             step_input["crosswalks"] = crosswalks
+        timer.mark("crosswalks")
         route_lanes = _route_lanes(ctx, route, anchor)
         if route_lanes is not None:
             step_input["lane_change_offsets_m"] = route_lanes.offsets_m
@@ -1647,27 +1710,39 @@ class EgoPolicy(BaseDriver):
                 # Which way the lanes beside run: a pass into one that runs
                 # the route's way reckons unseen traffic from behind in it.
                 step_input["lanes_beside"] = [list(pair) for pair in route_lanes.beside]
+        timer.mark("route_lanes")
         actor_lanes = _actor_lanes(ctx, route, anchor, step_input.get("actors", []))
         if actor_lanes:
             step_input["actor_lanes"] = actor_lanes
+        timer.mark("actor_lanes")
         if self.config.driving_side is None:
             # Which turn crosses the oncoming flow: the config's side wins.
             side = _map_driving_side(ctx.map)
             if side is not None:
                 step_input["driving_side"] = side
+        timer.mark("driving_side")
         road = None if ctx.map is None else _RoadQuery(ctx.map)
         unreadable_before = road is not None and driver.road_unreadable
         # `allow_nan=False`: a non-finite number would be written as a bare
         # `NaN`/`Infinity` token, which the core refuses with only a column
         # number to go on (#3626). Every reading is checked above; should one
         # slip through, this fails naming the cause instead.
-        output = json.loads(driver.step(json.dumps(step_input, allow_nan=False), road))
+        encoded = json.dumps(step_input, allow_nan=False)
+        timer.mark("encode")
+        stepped = driver.step(encoded, road)
+        timer.mark("core")
+        output = json.loads(stepped)
         if road is not None and road.error is not None and not unreadable_before:
             logger.warning(
                 "the map cannot say where the road is; lateral offsets are driven as asked",
                 exc_info=road.error,
             )
-        return _drive_result(output)
+        result = _drive_result(output)
+        if profiler is not None:
+            timer.mark("decode")
+            timer.extend(driver.profile() or ())
+            profiler.record(session.uuid, int(ctx.time_now_us), timer)
+        return result
 
 
 def _number(value: Any) -> float:

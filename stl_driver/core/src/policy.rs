@@ -614,6 +614,17 @@ pub struct StlDriver {
     pass_geometry: PassGeometry,
     memory: Memory,
     clock: Option<Box<dyn Clock + Send>>,
+    /// The step's phases, timed when a clock is given for them
+    /// ([`StlDriver::set_profile_clock`]).
+    profile: Option<StepProfile>,
+}
+
+/// How long the phases of the last step took, s, read off a clock of its
+/// own: nothing on the decision path reads it.
+struct StepProfile {
+    clock: Box<dyn Clock + Send>,
+    last_s: f64,
+    spans: Vec<(&'static str, f64)>,
 }
 
 impl std::fmt::Debug for StlDriver {
@@ -695,6 +706,7 @@ impl StlDriver {
             config,
             memory: Memory::default(),
             clock: None,
+            profile: None,
         })
     }
 
@@ -737,6 +749,40 @@ impl StlDriver {
         self.clock = clock;
     }
 
+    /// Time each step's phases on `clock` (`None`: time none, the default):
+    /// [`StlDriver::take_profile`] hands them over. Only the timing reads
+    /// it, so a step plans the same with it as without.
+    pub fn set_profile_clock(&mut self, clock: Option<Box<dyn Clock + Send>>) {
+        self.profile = clock.map(|clock| StepProfile {
+            clock,
+            last_s: 0.0,
+            spans: Vec::new(),
+        });
+    }
+
+    /// The phases of the last step, in order, each with the seconds it
+    /// took: `core.route` (where the ego is on its route, going round, the
+    /// indicator), `core.inputs` (the rollout's inputs: the road users'
+    /// predictions, the rules' gates), `core.search` (the optimizer's) and
+    /// `core.output` (the plan's trajectories and debug scalars). A step
+    /// with no plan to make has only the phases it went through. Empty
+    /// while no profile clock is set.
+    pub fn take_profile(&mut self) -> Vec<(&'static str, f64)> {
+        self.profile
+            .as_mut()
+            .map(|p| std::mem::take(&mut p.spans))
+            .unwrap_or_default()
+    }
+
+    /// Ends the phase `name` of the step being profiled, if one is.
+    fn mark(&mut self, name: &'static str) {
+        if let Some(p) = self.profile.as_mut() {
+            let now = p.clock.now_s();
+            p.spans.push((name, now - p.last_s));
+            p.last_s = now;
+        }
+    }
+
     /// One policy step, reading the road from `input.road_extents`.
     pub fn step(&mut self, input: &StepInput) -> StepOutput {
         self.step_traced(input).output
@@ -771,8 +817,19 @@ impl StlDriver {
     pub fn step_traced_with_road(
         &mut self,
         input: &StepInput,
-        mut road: Option<&mut dyn RoadMap>,
+        road: Option<&mut dyn RoadMap>,
     ) -> StepTrace {
+        if let Some(p) = self.profile.as_mut() {
+            p.spans.clear();
+            p.last_s = p.clock.now_s();
+        }
+        let trace = self.planned_step(input, road);
+        self.mark("core.output");
+        trace
+    }
+
+    /// [`StlDriver::step_traced_with_road`], its phases marked.
+    fn planned_step(&mut self, input: &StepInput, mut road: Option<&mut dyn RoadMap>) -> StepTrace {
         let config = self.config.clone();
         let speed_mps = input.speed_mps;
         let accel =
@@ -1156,16 +1213,19 @@ impl StlDriver {
                 });
             }
         };
+        self.mark("core.route");
         let mut inputs =
             self.build_inputs(&anchor, input, speed_mps, accel, velocity_limit, &frame);
         inputs.offset_curve0 = offset_curve0.unwrap_or(0.0);
         if let Some(room) = lane_room {
             inputs.lane_room_m = lane_room_rows(&frame.0, &route, &room);
         }
+        self.mark("core.inputs");
 
         let warm_start = self.memory.warm_start;
         let clock = self.clock.as_deref_mut().map(|c| c as &mut dyn Clock);
         let solution = self.optimizer.solve(&inputs, warm_start.as_ref(), clock);
+        self.mark("core.search");
         if passing && held.is_none() {
             self.track_pass_stall(input, &inputs, &solution);
         }
