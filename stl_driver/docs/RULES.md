@@ -591,6 +591,11 @@ way.  A road user is given way to while it is
   the speed it has now, enters the band the ego's body sweeps through the
   junction, out to half the ego's width either side -- its body reaching it
   -- sooner than the ego's rear could pass where that way leaves the band.
+  It comes when its body is first over the band anywhere between where its
+  way enters the band and where it leaves it: a way running in across the
+  turn reaches that stretch's far end, where the ego is last, first.  Read
+  where the way enters the band, a slow van coming in so was taken to come
+  after the ego had gone through, when it came before.
 
 A road user's body reaches the band as its box does, centred on its way and
 headed along it, swept along the way (`hook::Band`): at each station, the
@@ -635,7 +640,9 @@ crosswalk's (the nearest of the crosswalk's, the hook's and this one).
 Unlike a hook's road user, an oncoming one the ego can no longer stop short
 of (`limits.stop_room_m`), or whose band the ego's front is already in, is
 not stopped for: stopped there the ego would stand where the road user is to
-go, so it goes on through and `collision_free` keeps clear.  Once it stops
+go, so it goes on through and `collision_free` keeps clear -- of the road
+user's way, too, past the horizon (`collision_free`, *a plan that ends in a
+way*).  Once it stops
 for one, it keeps stopping for every road user whose way still crosses its
 own while it is to come: one slowing for the stopped ego is let by, not cut
 off.  The debug scalars `oncoming_yielding_to` and `oncoming_arrives_s` are
@@ -830,6 +837,35 @@ ego then brakes from 0.3 s into the shift, not 0.7 s, and at most at 2.9
 m/s^2 against 7.0 m/s^2.  `tools/measure_errors.py prediction` predicts
 each plan's actors afresh, with no sightings before, so it measures the
 decay alone.
+
+**A plan that ends in a way.**  The forecast reaches 4 s.  A road user
+coming along its way across the ego's turn (the oncoming road users the
+oncoming yield reads, above `yield_at_crosswalk`, whether it yields to them
+or not) may reach the ego only after that, or the forecast -- along the
+ego's route, not the road user's lane -- may not meet it there: a plan that
+stops inside the turn, in its way, then reads as clear as going on, or
+clearer.  Going first across a slow oncoming van (2.2 m/s), the ego's plans
+swung between going on and stopping: the stop inside the turn never met
+the van within the horizon, 2.87 m clear, against 0.6 m going on; the ego
+stood with its front corner past the van's centreline and was hit.  So the
+policy passes the rollout every such way the ego's body is still to sweep
+(`RolloutInputs::crossing_ways`, from `oncoming::read_oncoming`): the
+ego's stations from where its front reaches the way to where its rear is
+past it (the road user's box swept along its way, as the yield reads it),
+and the soonest the road user's body is over it.  A plan's last row that
+is in a way -- its front past where it reaches it, its rear not past it by
+the time the road user comes, going on at the speed it ends at (from the
+horizon's end, if it comes sooner) -- is a breach, and the row's clearance
+reads it: how far the rear is short of being past, saturated at the
+clearance (`limits.clearance_m()`), as a touch within it, never an
+overlap, so a plan that runs into something within the horizon never ranks
+above one that stands in a way a road user is yet to come along.  A plan
+ending short of every way, or past it in time, reads as before; no margin
+is added.  A road user standing (at or under `crosswalk.walking_mps`) has
+no way read, and one gone past has none left.  Only the last row reads it,
+which is within the fallback window only where a comfortable stop from the
+ego's speed takes the whole horizon: otherwise it changes which plan is
+driven, and does not summon the emergency stop.
 
 **Road users coming up from behind keep their own gap.** A road user moving
 on along the route faster than the ego is going that is not yet clear ahead

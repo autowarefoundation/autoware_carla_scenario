@@ -606,19 +606,31 @@ fn right_turn_route(s: f64) -> ([f64; 2], f64) {
 /// 30 degrees, so that coming round it the truck heads in towards the ego's
 /// route ahead, as an S-curved oncoming lane does.
 fn turn_across_a_truck(start_m: f64, bend: Option<f64>) -> OncomingRun {
+    turn_across(start_m, bend, 8.0, TRUCK_SIZE, (20.0, 6.0))
+}
+
+/// [`turn_across_a_truck`] with a road user `size` m driving its lane at
+/// `speed` m/s.
+fn turn_across(
+    start_m: f64,
+    bend: Option<f64>,
+    speed: f64,
+    size: [f64; 2],
+    (ego_x, ego_speed): (f64, f64),
+) -> OncomingRun {
     let mut config = common::ego_config();
     config.turning.speed_mps = Some(2.778);
     config.driving_side = Some("left".to_string());
     let limits = config.limits.clone();
     let mut driver = StlDriver::new(config).unwrap();
     let mut world = World::new();
-    world.x = 20.0;
-    world.speed = 6.0;
+    world.x = ego_x;
+    world.speed = ego_speed;
     world.lead_x = None;
     world.green_at_s = 0.0;
     world.stop_line_x = 1e6;
     let (entry_x, exit_x) = (60.0, 80.0);
-    let truck_speed = 8.0;
+    let truck_speed = speed;
     // Where the truck is `m` along its lane from where the junction
     // starts, and its heading, driving it towards the junction.
     let on_way = |m: f64| -> ([f64; 2], f64) {
@@ -668,7 +680,7 @@ fn turn_across_a_truck(start_m: f64, bend: Option<f64>) -> OncomingRun {
         input.actors = vec![Actor {
             pose: Pose::from_xyz_yaw(at[0], at[1], 0.0, truck_yaw - heading),
             velocity_mps: [cos * v[0] + sin * v[1], -sin * v[0] + cos * v[1], 0.0],
-            size_m: TRUCK_SIZE,
+            size_m: size,
             heading_unknown: false,
             pedestrian: false,
             two_wheeler: false,
@@ -709,7 +721,7 @@ fn turn_across_a_truck(start_m: f64, bend: Option<f64>) -> OncomingRun {
             xy,
             yaw,
             speed: truck_speed,
-            size: TRUCK_SIZE,
+            size,
         };
         run.nearest = run.nearest.min(ego.gap(&truck));
     }
@@ -743,6 +755,37 @@ fn stands_clear_of_a_long_truck_coming_the_other_way_at_a_turn_across_it() {
 /// width of the route, ahead -- `safe_headway` never takes it for the
 /// vehicle ahead. (It did: it kept a following distance behind it as
 /// behind one standing there.)
+/// A van 5 m long and 1.9 m wide.
+const VAN_SIZE: [f64; 2] = [5.0, 1.9];
+
+/// The ego of [`turn_across`] setting out from rest `ego_x` m along the road
+/// (the junction starts at 60 m) across a slow van coming the other way at
+/// `speed` (1.5 or 2.2 m/s), `start_m` along its lane from where the
+/// junction starts, never giving way: far enough off that the ego may be
+/// taken to go first, near enough that it is not far first. Its plans stopped
+/// in the van's way inside the turn, the van reaching it there only after
+/// the horizon, which such a plan read as clear -- or taken to come where
+/// its way enters the ego's, not where it first reaches it, the van came
+/// before the ego had gone through -- and the van ran into it standing
+/// there, every time. It goes on through, or waits short of the van's way,
+/// and is never hit.
+#[test]
+fn does_not_stop_in_the_way_of_a_slow_van_coming_the_other_way() {
+    for (ego_x, start_m, speed) in [
+        (50.0, 38.0, 2.2),
+        (56.0, 30.0, 2.2),
+        (60.0, 26.0, 2.2),
+        (48.0, 32.0, 1.5),
+        (56.0, 28.0, 1.5),
+    ] {
+        let run = turn_across(start_m, None, speed, VAN_SIZE, (ego_x, 0.0));
+        let case = format!("from {ego_x} m, the van at {speed} m/s from {start_m} m: {run:?}");
+        assert!(run.nearest > 0.0, "the van ran into the ego: {case}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {case}");
+        assert!(run.final_x > 90.0, "stuck: {case}");
+    }
+}
+
 #[test]
 fn a_truck_coming_the_other_way_round_a_bend_is_not_followed() {
     for bend in [None, Some(25.0)] {

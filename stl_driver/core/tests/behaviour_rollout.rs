@@ -12,7 +12,7 @@ use common::scenario::{curved_route, straight_into_a_bend, straight_route, Scena
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
     self, braking_need_mps2, knot_params, knot_step_limit, knot_times_s, speed_reference,
-    ActorRole, Envelope, Params, RolloutInputs, N_PARAMS,
+    ActorRole, CrossingWay, Envelope, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -968,6 +968,60 @@ fn the_longitudinal_gradient_points_the_right_way() {
     assert!(0.0 < min(&clearance) && min(&clearance) < 2.0);
     let g = gradient(&HOLD, |s| rules.objective(s, Eval::Softmax(4.0)), &inputs);
     assert!(g[..4].iter().sum::<f64>() < 0.0);
+}
+
+/// A plan that ends in a road user's way ([`CrossingWay`]) -- its front
+/// past where it reaches the way, its rear not past it by the time the road
+/// user comes, going on at the speed it ends at -- reads a breach on its
+/// last row's clearance, however far past the horizon the road user comes:
+/// no more than a touch within the clearance. One ending short of the way,
+/// or past it in time, reads as before; no other row changes.
+#[test]
+fn a_plan_that_ends_in_a_way_a_road_user_is_yet_to_come_along_reads_a_breach() {
+    let config = config();
+    let floor = config.limits.clearance_m();
+    // The ways' stations from where the ego is.
+    let scene = |speed: f64, ways: Vec<CrossingWay>| {
+        let mut inputs = Scenario::at(speed).inputs(&config);
+        let s0 = inputs.station0_m;
+        inputs.crossing_ways = ways
+            .into_iter()
+            .map(|w| CrossingWay {
+                enter_m: s0 + w.enter_m,
+                leave_m: s0 + w.leave_m,
+                ..w
+            })
+            .collect();
+        rollout(&constant_accel(0.0, 0.0), &inputs, &config).column(col::CLEARANCE)
+    };
+    let way = |from: f64, to: f64, arrives_s: f64| CrossingWay {
+        enter_m: from,
+        leave_m: to,
+        arrives_s,
+    };
+    let close = |a: f64, b: f64, tol: f64| assert!((a - b).abs() <= tol, "{a} vs {b}");
+    let clear = scene(0.0, Vec::new());
+    let n = clear.len();
+    // At rest, the ego's front 1 m into a way the road user reaches in 10 s,
+    // or within the horizon: a breach, how far short of past the rear is,
+    // saturated at the clearance.
+    for arrives_s in [10.0, 2.0] {
+        let stood = scene(0.0, vec![way(-1.0, 8.0, arrives_s)]);
+        assert_eq!(stood[..n - 1], clear[..n - 1]);
+        let last = stood[n - 1];
+        assert!(last < 0.0 && last > -floor, "{last}");
+        close(last, saturate(-8.0, floor), 1e-12);
+    }
+    // Short of it, or past it: as before.
+    assert_eq!(scene(0.0, vec![way(0.5, 8.0, 10.0)]), clear);
+    assert_eq!(scene(0.0, vec![way(-9.0, -0.5, 10.0)]), clear);
+    // At 3 m/s, 12 m on at the end, the rear 20 m short of past the way at
+    // the start: the road user coming in 10 s, the ego is past by then
+    // (12 + 3 x 6 > 20); coming in 5 s, it is not (12 + 3 < 20).
+    let moving = scene(3.0, Vec::new());
+    assert_eq!(scene(3.0, vec![way(-1.0, 20.0, 10.0)]), moving);
+    let late = scene(3.0, vec![way(-1.0, 20.0, 5.0)]);
+    close(late[n - 1], saturate(12.0 + 3.0 - 20.0, floor), 1e-9);
 }
 
 #[test]

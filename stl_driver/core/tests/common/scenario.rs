@@ -166,6 +166,7 @@ impl Scenario {
             braking_need_mps2: None,
             turning_m: None,
             lane_room_m: Vec::new(),
+            crossing_ways: Vec::new(),
         }
     }
 }

@@ -174,6 +174,30 @@ pub struct RolloutInputs {
     /// side.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lane_room_m: Vec<[f64; 2]>,
+    /// The ways of road users coming across the route ahead
+    /// ([`CrossingWay`], `oncoming::read_oncoming`): what `collision_free`
+    /// reads the plan's last row against, the ego taken to go on at the
+    /// speed it ends at (`stood_in_a_way`). Usually none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crossing_ways: Vec<CrossingWay>,
+}
+
+/// A road user's way across the route ahead, as the ego's rig stations
+/// read it: from `enter_m`, where the ego's front reaches the way (the road
+/// user's body swept along it, `hook::Band`), to `leave_m`, where its rear
+/// is past it; the road user's body reaching it `arrives_s` from now,
+/// driving on at the speed it has.
+///
+/// A plan that ends in it, its rear not past it by the time the road user
+/// comes, leaves the ego standing where the road user is to go. Within the
+/// horizon the forecast may not meet it there -- the road user still on its
+/// way, or met only after -- and stopping in the way read as clearer than
+/// going on through, so the ego stood in it and was hit.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CrossingWay {
+    pub enter_m: f64,
+    pub leave_m: f64,
+    pub arrives_s: f64,
 }
 
 impl RolloutInputs {
@@ -1700,8 +1724,12 @@ pub fn turnable_rollout<R: Real>(
             velocity_mps: speed.v() * state.offset_s[t].v(),
             step_s: config.horizon.step_s,
         };
-        let (clearance, obstruction) =
+        let (mut clearance, obstruction) =
             clearance(position, heading, t, inputs, roles, &lateral, config);
+        if t + 1 == n {
+            let end_s = n as f64 * config.horizon.step_s;
+            clearance = stood_in_a_way(clearance, station, speed, end_s, inputs, limits);
+        }
         let headway = headway_slack(station, speed, t, inputs, limits);
         let lead_room = headway_slack(
             station,
@@ -1808,6 +1836,42 @@ pub fn turnable_rollout<R: Real>(
         data.extend_from_slice(&row);
     }
     (Signal::new(col::N_COLUMNS, data), turnable)
+}
+
+/// `clearance` on a plan's last row, at `end_s`, the ego at `station` and
+/// `speed` there, read against the ways crossing the route ahead
+/// ([`CrossingWay`]). A plan that ends in a way -- its front past where the
+/// ego reaches it, and its rear not past it by the time its road user comes,
+/// the ego going on at the speed it ends at (from the horizon's end, if the
+/// road user comes before it) -- is one that leaves the ego where the road
+/// user is to go: its clearance reads no more than that breach, how far the
+/// ego's rear is short of being past, saturated at `limits.clearance_m()`
+/// -- as a touch within the clearance, never as an overlap, so no plan
+/// that runs into something within the horizon ranks above one that stands
+/// in a way a road user is yet to come along. A plan that ends short of
+/// every way, or past it in time, reads as before.
+fn stood_in_a_way<R: Real>(
+    clearance: R,
+    station: R,
+    speed: R,
+    end_s: f64,
+    inputs: &RolloutInputs,
+    limits: &Limits,
+) -> R {
+    let floor = limits.clearance_m().max(f64::EPSILON);
+    let mut least = clearance;
+    for way in &inputs.crossing_ways {
+        let short = -station + way.enter_m;
+        let past = speed * (way.arrives_s - end_s).max(0.0) + station - way.leave_m;
+        if short.v() >= 0.0 || past.v() >= 0.0 {
+            continue;
+        }
+        let breach = saturate(past, floor);
+        if breach.v() < least.v() {
+            least = breach;
+        }
+    }
+    least
 }
 
 /// A limit less a speed, capped above only: further under the limit than
