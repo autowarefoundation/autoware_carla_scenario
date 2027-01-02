@@ -1623,14 +1623,19 @@ def _vehicle_type(entity: Entity, world: "carla.World") -> str:
         return picked
     if entity.size is not None:
         length, width = entity.size.metres
-        chosen = fitted_vehicle(world, length, width, base_type=base_type)
+        height = entity.size.bounds.height[0]
+        # A height only where there is one: without, the fit is by the
+        # length and width alone, as before.
+        extra = {} if height is None else {"height": height}
+        chosen = fitted_vehicle(world, length, width, base_type=base_type, **extra)
         if chosen is not None:
             logger.info(
-                "%s: %s, the vehicle nearest %.2f x %.2f m",
+                "%s: %s, the vehicle nearest %.2f x %.2f%s m",
                 entity.id,
                 chosen,
                 length,
                 width,
+                "" if height is None else f" x {height:.2f}",
             )
             return chosen
     if two_wheeler is not None:

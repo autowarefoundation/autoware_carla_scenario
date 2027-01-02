@@ -437,3 +437,61 @@ def test_a_map_folder_in_no_pack_is_named_by_it_with_a_warning(
 def test_a_map_of_a_group_keeps_it() -> None:
     (c,) = convert(_first_parity(), map_files=NISHISHINJUKU)
     assert c.document.map.group == "nishishinjuku"
+
+
+def _npc_size(text: str) -> tuple[Any, list[str]]:
+    path = PARITY / "stop_behind.yaml"
+    (c,) = convert_text(text, path.name, map_files=NISHISHINJUKU)
+    npc = next(e for e in c.document.entities if e.id == "npc")
+    warnings = [d.message for d in c.diagnostics if d.severity == "warning"]
+    return npc, warnings
+
+
+def _npc_dimensions(text: str, old: str, new: str) -> str:
+    """*text* with *old* replaced by *new* in the npc's part alone."""
+    head, npc = text.split("    - name: npc", 1)
+    assert old in npc
+    return head + "    - name: npc" + npc.replace(old, new, 1)
+
+
+def test_a_vehicle_s_size_is_its_length_width_and_height() -> None:
+    """A 5.3 x 2.0 x 2.3 m van is to be a van, not a car of its footprint:
+    ``vehicle_type: auto`` is given the height as well."""
+    van = _npc_dimensions(
+        (PARITY / "stop_behind.yaml").read_text(),
+        "            width: 1.8\n            length: 4.5\n            height: 1.5\n",
+        "            width: 2.0\n            length: 5.3\n            height: 2.3\n",
+    )
+    npc, warnings = _npc_size(van)
+    assert npc.vehicle_type == "auto"
+    assert npc.size is not None
+    assert (npc.size.length, npc.size.width, npc.size.height) == (5.3, 2.0, 2.3)
+    assert not any("height" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    ("height", "reason"),
+    [
+        ("", "a value is missing"),
+        ("            height: 0\n", "not a positive size"),
+        ("            height: $undeclared\n", "not declared"),
+    ],
+    ids=["missing", "zero", "undeclared"],
+)
+def test_a_height_that_cannot_be_read_leaves_the_length_and_width(
+    height: str, reason: str
+) -> None:
+    vehicle, warnings = _npc_size(
+        _npc_dimensions(
+            (PARITY / "stop_behind.yaml").read_text(),
+            "            height: 1.5\n",
+            height,
+        )
+    )
+    assert vehicle.vehicle_type == "auto"
+    assert vehicle.size is not None
+    assert (vehicle.size.length, vehicle.size.width) == (4.5, 1.8)
+    assert vehicle.size.height is None
+    assert any(
+        "its height is left out of its size" in w and reason in w for w in warnings
+    )

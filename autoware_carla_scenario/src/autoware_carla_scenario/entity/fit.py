@@ -274,6 +274,7 @@ def fitted_vehicle(
     width: float,
     *,
     base_type: Optional[str] = None,
+    height: Optional[float] = None,
 ) -> Optional[str]:
     """The candidate vehicle of *world* whose box is nearest *length* x
     *width* (m): the least sum of the squared relative differences of the
@@ -281,18 +282,30 @@ def fitted_vehicle(
     and a width each finite and above 0 (a NaN would make every gap NaN, and
     ``min`` pick the first vehicle, #2761).  With *base_type*, among that
     base type's blueprints (:func:`base_type_sizes`): a motorcycle's or a
-    bicycle's."""
+    bicycle's.
+
+    With a *height* (finite and above 0; any other is as none), its squared
+    relative difference is added to the gap of each vehicle whose height is
+    known, so that a tall van is not taken for a car of its footprint.  A
+    vehicle whose height is unknown is fitted by its length and width alone,
+    as :func:`bounded_vehicles` fits one to a height that is no range."""
     if not (math.isfinite(length) and length > 0.0):
         return None
     if not (math.isfinite(width) and width > 0.0):
         return None
-    sizes, _heights = _sizes_and_heights(world, base_type)
+    sizes, heights = _sizes_and_heights(world, base_type)
     if len(sizes) == 0:
         return None
+    if height is not None and not (math.isfinite(height) and height > 0.0):
+        height = None
 
     def gap(name: str) -> float:
         size_l, size_w = sizes[name]
-        return ((size_l - length) / length) ** 2 + ((size_w - width) / width) ** 2
+        value = ((size_l - length) / length) ** 2 + ((size_w - width) / width) ** 2
+        size_h = heights.get(name)
+        if height is not None and size_h is not None:
+            value += ((size_h - height) / height) ** 2
+        return value
 
     return min(sorted(sizes), key=gap)
 

@@ -73,7 +73,7 @@ import on a map waits for it to load.
 
 | ssv2 | document |
 | --- | --- |
-| `ScenarioObject` (inline or from a catalog, with parameter assignments) | entity: the ego when its controller is Autoware's (or `isEgo`), else a vehicle, motorcycle, bicycle, pedestrian or prop; `BoundingBox`, `Axles` and `Performance` as its size and its driver's bounds |
+| `ScenarioObject` (inline or from a catalog, with parameter assignments) | entity: the ego when its controller is Autoware's (or `isEgo`), else a vehicle, motorcycle, bicycle, pedestrian or prop; `BoundingBox`, `Axles` and `Performance` as its size and its driver's bounds (a vehicle's `Dimensions` length, width and height as its `size`, so `vehicle_type: auto` picks a model of its height as well as its footprint; a height it cannot read is left out, warned of) |
 | `TeleportAction` (lane, world, relative positions) | the entity's spawn |
 | `SpeedAction` (absolute, relative; step or rate) | `set_speed` / `set_relative_speed` / `walk_straight` |
 | `LaneChangeAction` | `lane_change`: a side, crossing from halfway along the distance it gives; to the lane it is on, `keep` |

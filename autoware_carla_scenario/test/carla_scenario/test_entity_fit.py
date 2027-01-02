@@ -199,6 +199,59 @@ class TestFitting:
         assert fit.fitted_vehicle(world, length, width) is None
 
 
+class TestAHeight:
+    """A height is fitted too, where the vehicle's is known: a tall van is
+    not taken for a car of its footprint."""
+
+    _SIZES = {"vehicle.low.car": (5.25, 2.0), "vehicle.tall.van": (5.4, 2.0)}
+    _HEIGHTS = {"vehicle.low.car": 1.5, "vehicle.tall.van": 2.3}
+
+    def _fit(self, heights: dict[str, float], **kwargs: Any) -> str | None:
+        with patch.object(
+            fit, "_sizes_and_heights", return_value=(self._SIZES, heights)
+        ):
+            return fit.fitted_vehicle(object(), 5.3, 2.0, **kwargs)
+
+    def test_without_a_height_the_footprint_decides(self) -> None:
+        assert self._fit(self._HEIGHTS) == "vehicle.low.car"
+
+    def test_a_van_s_height_picks_the_van(self) -> None:
+        assert self._fit(self._HEIGHTS, height=2.3) == "vehicle.tall.van"
+
+    @pytest.mark.parametrize("height", [0.0, -2.3, math.nan, math.inf])
+    def test_a_height_not_finite_and_positive_is_as_none(self, height: float) -> None:
+        assert self._fit(self._HEIGHTS, height=height) == "vehicle.low.car"
+
+    def test_a_vehicle_of_unknown_height_is_fitted_by_its_footprint(self) -> None:
+        # The van's height unread: the car's height term (1.5 against 2.3)
+        # now counts against it, and the van is fitted by length and width.
+        assert self._fit({"vehicle.low.car": 1.5}, height=2.3) == "vehicle.tall.van"
+        assert self._fit({}, height=2.3) == "vehicle.low.car"
+
+    def test_the_spawn_passes_the_entity_s_height(self) -> None:
+        from autoware_carla_scenario.declarative import _vehicle_type
+
+        entity = Entity(
+            id="van",
+            vehicle_type=AUTO_MODEL,
+            size=EntitySize(length=5.3, width=2.0, height=2.3),
+        )
+        with patch.object(fit, "fitted_vehicle", return_value="vehicle.tall.van") as f:
+            assert _vehicle_type(entity, object()) == "vehicle.tall.van"
+        assert f.call_args.args[1:] == (5.3, 2.0)
+        assert f.call_args.kwargs["height"] == 2.3
+
+    def test_the_spawn_passes_no_height_without_one(self) -> None:
+        from autoware_carla_scenario.declarative import _vehicle_type
+
+        entity = Entity(
+            id="car", vehicle_type=AUTO_MODEL, size=EntitySize(length=4.5, width=1.8)
+        )
+        with patch.object(fit, "fitted_vehicle", return_value="vehicle.low.car") as f:
+            _vehicle_type(entity, object())
+        assert "height" not in f.call_args.kwargs
+
+
 class TestTheProbes:
     """#940: the probes are gone once the boxes are read."""
 
